@@ -178,6 +178,7 @@ bool (*g_ardia_allows_hidden_navigate)(const BrowserWindowInterface*) = nullptr;
 namespace content { class WebContents; }
 int (*g_ardia_linux_tab_shown)(content::WebContents*) = nullptr;
 void (*g_ardia_linux_drag_ended)(BrowserWindowInterface*) = nullptr;
+int (*g_ardia_linux_app_window_size)(const BrowserWindowInterface*) = nullptr;
 bool host_hooks = false;
 namespace ardia::desktop {
 void UninstallDesktopHostHooks() { host_hooks = false; }
@@ -263,10 +264,11 @@ int main() {
     assert(live_keep_alives == 2);
     host_hooks = true;
     g_ardia_linux_drag_ended = [](BrowserWindowInterface*) {};
+    g_ardia_linux_app_window_size = [](const BrowserWindowInterface*) { return 1; };
     ardia::SetCliVisibleHoldObserver(&ardia::WatchHolds);
     host.StopLibrary();
     assert(app_stops == 1 && host.library_stopped_ && host.quit_committed_);
-    assert(!host_hooks && !g_ardia_linux_drag_ended);
+    assert(!host_hooks && !g_ardia_linux_drag_ended && !g_ardia_linux_app_window_size);
     assert(!ardia::cli_hold_observer);
     assert(extension_install_prompt_uninstalls == 1);
     assert(extension_side_panel_uninstalls == 1);
@@ -282,12 +284,13 @@ int main() {
     LinuxAppHost host;
     host_hooks = true;
     g_ardia_linux_drag_ended = [](BrowserWindowInterface*) {};
+    g_ardia_linux_app_window_size = [](const BrowserWindowInterface*) { return 1; };
     ardia::SetCliVisibleHoldObserver(&ardia::WatchHolds);
     host.FailStart("library missing");
     assert(extension_install_prompt_uninstalls == 2);
     assert(extension_side_panel_uninstalls == 2);
     assert(extension_request_uninstalls == 2);
-    assert(!host_hooks && !g_ardia_linux_drag_ended);
+    assert(!host_hooks && !g_ardia_linux_drag_ended && !g_ardia_linux_app_window_size);
     assert(!ardia::cli_hold_observer);
     assert(!host.keep_alive_ && !remote_debugging_keep_alive && live_keep_alives == 0);
   }

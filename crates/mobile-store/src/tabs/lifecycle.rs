@@ -56,9 +56,16 @@ impl TabsData {
             } else {
                 Vec::new()
             },
+            openers: self.openers.clone(),
             space_filter: self.spaces.clone(),
             policy: LifecyclePolicy::mobile(),
         }
+    }
+
+    pub(crate) fn end_links(&mut self, beside: &str) {
+        let mut lifecycle = self.to_lifecycle();
+        lifecycle.end_links(beside);
+        self.openers = lifecycle.openers;
     }
 
     pub(super) fn run_lifecycle(
@@ -128,6 +135,7 @@ impl TabsData {
         }
 
         self.spaces = lifecycle.space_filter.clone();
+        self.openers.clone_from(&lifecycle.openers);
         if let Some(lookup) = &undo_lookup {
             self.sync_undo(&lifecycle.undo, lookup);
         }
@@ -147,6 +155,7 @@ impl TabsData {
         self.privates.clear();
         self.selected_id = None;
         self.undo.clear();
+        self.openers.clear();
         if let Some(archive) = &mut self.archive {
             archive.clear();
         }

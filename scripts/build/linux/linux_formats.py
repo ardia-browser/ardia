@@ -885,7 +885,7 @@ def process_tree(pid):
 
 def process_running(pid):
     try:
-        return process_stat(pid)[0] != 'Z'
+        return process_stat(pid)[0] not in ('Z', 'X', 'x')
     except (OSError, IndexError):
         return False
 

@@ -291,7 +291,7 @@ abandoned_hold() {
   local recorded
   [[ "$(awk '{print $1; exit}' "$1" 2>/dev/null)" == pid ]] || return 1
   recorded=$(awk '{print $2; exit}' "$1" 2>/dev/null)
-  if pid_alive "$recorded" && [[ "$(ps -o stat= -p "$recorded" 2>/dev/null)" != Z* ]]; then return 1; fi
+  if pid_alive "$recorded" && [[ "$(ps -o stat= -p "$recorded" 2>/dev/null)" != [ZXx]* ]]; then return 1; fi
   echo "$recorded"
 }
 

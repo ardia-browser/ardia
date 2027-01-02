@@ -370,6 +370,29 @@ test("an Apple Silicon archive keeps appcast.xml and the bundler's arguments", o
   assert.doesNotMatch(readFileSync(join(dist, "provenance.txt"), "utf8"), /^arch /m);
 });
 
+test("verify.sh refuses an app that would unpack an update before checking its signature", onMac, () => {
+  const { result, dist, work } = archiveFor({ arch: "arm64", binaryArch: "arm64" });
+  assert.equal(result.status, 0, `${result.stderr}\n${result.stdout}`);
+  const archived = join(dist, "Ardia.xcarchive");
+  const app = join(archived, "Products/Applications/Ardia.app");
+  const plist = join(app, "Contents/Info.plist");
+  for (const use of ["Camera", "Microphone", "BluetoothAlways", "Location", "LocalNetwork"]) runTool("plutil", ["-replace", `NS${use}UsageDescription`, "-string", "a", plist]);
+  const fakeBin = join(work, "bin");
+  writeFileSync(join(fakeBin, "python3"), "#!/bin/sh\nexit 0\n");
+  chmodSync(join(fakeBin, "python3"), 0o755);
+  const refusal = () =>
+    spawnSync("bash", [join(root, "scripts/release/verify.sh"), app, archived, "0.2.52-nightly.1", "150"], {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...process.env, ARDIA_ARCH: "arm64", PATH: `${fakeBin}:${process.env.PATH}` },
+    }).stderr;
+  assert.match(refusal(), /the GPUI app has no HSTS preload list/, "an app archived from the release Info.plist passes the update checks");
+  runTool("plutil", ["-replace", "SUVerifyUpdateBeforeExtraction", "-bool", "NO", plist]);
+  assert.match(refusal(), /SUVerifyUpdateBeforeExtraction isn't on/);
+  runTool("plutil", ["-remove", "SUVerifyUpdateBeforeExtraction", plist]);
+  assert.match(refusal(), /SUVerifyUpdateBeforeExtraction isn't on/);
+});
+
 test("an Intel archive refuses binaries without an x86_64 slice", onMac, (t) => {
   const { result } = archiveFor({ arch: "x86_64", binaryArch: "arm64" });
   assert.notEqual(result.status, 0);

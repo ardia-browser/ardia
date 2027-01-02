@@ -33,17 +33,20 @@ fn only_zombies_left(belongs: impl Fn(i32, i32) -> bool) -> bool {
     else {
         return false;
     };
-    listing.status.success()
-        && String::from_utf8_lossy(&listing.stdout).lines().all(|row| {
-            let mut fields = row.split_whitespace();
-            let pid = fields.next().and_then(|field| field.parse().ok());
-            let pgid = fields.next().and_then(|field| field.parse().ok());
-            let state = fields.next().unwrap_or_default();
-            match (pid, pgid) {
-                (Some(pid), Some(pgid)) if belongs(pid, pgid) => state.starts_with('Z'),
-                _ => true,
-            }
-        })
+    listing.status.success() && only_ended(&String::from_utf8_lossy(&listing.stdout), belongs)
+}
+
+fn only_ended(listing: &str, belongs: impl Fn(i32, i32) -> bool) -> bool {
+    listing.lines().all(|row| {
+        let mut fields = row.split_whitespace();
+        let pid = fields.next().and_then(|field| field.parse().ok());
+        let pgid = fields.next().and_then(|field| field.parse().ok());
+        let state = fields.next().unwrap_or_default();
+        match (pid, pgid) {
+            (Some(pid), Some(pgid)) if belongs(pid, pgid) => state.starts_with(['Z', 'X', 'x']),
+            _ => true,
+        }
+    })
 }
 
 #[cfg(test)]
@@ -74,6 +77,16 @@ mod tests {
             })),
             "the unreaped child turns into a zombie"
         );
+    }
+
+    #[test]
+    fn a_process_being_reaped_has_ended_like_a_zombie() {
+        let in_group = |_, pgid| pgid == 42;
+        assert!(super::only_ended(
+            "1 42 Z+\n2 42 X\n3 42 x\n4 43 S",
+            in_group
+        ));
+        assert!(!super::only_ended("1 42 X\n2 42 S", in_group));
     }
 
     #[test]

@@ -14,10 +14,23 @@ const gitCommands = (run) =>
 const movesCheckout = (run) =>
   gitCommands(run).some(({ name, folders }) => MOVES.has(name) && !(folders.length === 1 && folders[0] === '"$RUNNER_TEMP/metadata"'));
 
-function runsOnlyReleaseScripts(run) {
-  const added = gitCommands(run).find(({ name }) => name === "worktree");
+const isWorkspaceDir = (dir) => {
+  if (dir == null) return true;
+  const trimmed = String(dir).trim();
+  return (
+    trimmed === "" ||
+    trimmed === "." ||
+    trimmed === "./" ||
+    /^\$\{\{\s*github\.workspace\s*\}\}$/i.test(trimmed) ||
+    trimmed === "$GITHUB_WORKSPACE" ||
+    trimmed === "${GITHUB_WORKSPACE}"
+  );
+};
+
+function runsOnlyReleaseScripts(run, workspaceAnchored) {
+  const added = gitCommands(run).find(({ name }) => name === "worktree") ?? /\bworktree\b/.exec(run);
   if (!added) return true;
-  const before = run.slice(0, added.index).split(/\bcd\b/)[0];
+  const before = workspaceAnchored ? run.slice(0, added.index).split(/\b(?:cd|pushd)\b/)[0] : "";
   const anchored = [...before.matchAll(/^(\w+)="\$PWD\/scripts\/[\w/-]+\.mjs"$/gm)];
   const names = anchored.map((match) => match[1]).filter((name) => run.split(`${name}=`).length === 2);
   const rest = anchored.reduce((text, [line]) => text.replace(line, ""), run);
@@ -45,11 +58,16 @@ function problems({ release, ...platforms }) {
     check(!repository || index === source || index > moved, `generalized-tests runs ${step.name ?? step.uses} on the picked commit`);
     check(!isCheckout(step) || index === checkout, "generalized-tests checks out once");
   });
-  for (const { name, run = "" } of jobs.publish.steps) {
-    const text = run.replaceAll("\\\n", " ");
+  const defaultWd = jobs.publish.defaults?.run?.["working-directory"] ?? release.defaults?.run?.["working-directory"];
+  let worktreeStepName = null;
+  jobs.publish.steps.forEach((step, index) => {
+    const name = (typeof step.name === "string" && step.name.trim()) || step.uses || `step ${index + 1}`;
+    const text = (step.run ?? "").replaceAll("\\\n", " ");
     check(!movesCheckout(text), `publish stays on the picked commit in ${name}`);
-    check(runsOnlyReleaseScripts(text), `publish runs only the picked commit's scripts in ${name}`);
-  }
+    check(runsOnlyReleaseScripts(text, isWorkspaceDir(step["working-directory"] ?? defaultWd)), `publish runs only the picked commit's scripts in ${name}`);
+    if (worktreeStepName !== null) check(false, `publish runs no steps after ${worktreeStepName} creates a main worktree (found ${name})`);
+    if (worktreeStepName === null && /\bworktree\b/.test(text)) worktreeStepName = name;
+  });
   for (const [id, job] of Object.entries(jobs)) {
     const refs = job.uses ? [job.with?.ref] : job.steps.filter(isCheckout).map((step) => step.with?.ref);
     for (const ref of refs) check(ref === PICKED, `release/${id} builds the picked commit`);
@@ -115,9 +133,83 @@ test("the release commit check catches each way back to the dispatched commit", 
     [call, `bash scripts/release/feed.sh && ${call}`],
     ['validated="$PWD/', 'validated="$site/'],
     ['validated="$PWD/', 'cd "$RUNNER_TEMP/site"\nvalidated="$PWD/'],
+    ['validated="$PWD/', 'pushd "$RUNNER_TEMP/site"\nvalidated="$PWD/'],
     [fetched, `${fetched}validated="$site/version.mjs"\n`],
   ])
     assert.deepEqual(siteStep(from, to), [`publish runs only the picked commit's scripts in ${site}`], to);
   assert.ok(broken(({ release }) => release.jobs["generalized-tests"].steps.splice(3, 1)).length > 0, "no switch to the picked commit");
   assert.ok(broken(({ release }) => release.jobs["generalized-tests"].steps.splice(1, 0, { uses: "./.github/actions/checks" })).length > 0, "checks before the switch");
+});
+
+test("the release commit check requires the main worktree step to be last in publish", () => {
+  const nix = "Update Nix pins and site downloads";
+  const broken = (change) => {
+    const files = real();
+    change(files);
+    return problems(files);
+  };
+  const atNix = (offset, step) => ({ release }) => {
+    const list = release.jobs.publish.steps;
+    list.splice(list.findIndex(({ name }) => name === nix) + offset, 0, step);
+  };
+  const replaceNix = (from, to) => ({ release }) => {
+    const step = release.jobs.publish.steps.find(({ name }) => name === nix);
+    assert.ok(step.run.includes(from), from);
+    step.run = step.run.replace(from, () => to);
+  };
+  const scriptsMsg = (name) => `publish runs only the picked commit's scripts in ${name}`;
+  const afterMsg = (name) => `publish runs no steps after ${nix} creates a main worktree (found ${name})`;
+
+  for (const [step, expected] of [
+    [{ name: "Cross-cd", run: 'cd "$RUNNER_TEMP/site" && ls' }, [afterMsg("Cross-cd")]],
+    [{ name: "Cross-node", run: 'node "$RUNNER_TEMP/site/scripts/release/extra.mjs"' }, [afterMsg("Cross-node")]],
+    [{ name: "Refresh site metadata", run: 'cd "$RUNNER_TEMP/site"\nnode scripts/release/site-version.mjs "$VERSION"' }, [afterMsg("Refresh site metadata")]],
+    [{ name: "Local-action", uses: "./local-action" }, [afterMsg("Local-action")]],
+  ])
+    assert.deepEqual(broken(atNix(1, step)), expected, step.name);
+
+  for (const [label, from, to, step] of [
+    ["rel", 'site="$RUNNER_TEMP/site"', 'site="main-wt"', { name: "Read-rel", run: "cat main-wt/data.json" }],
+    ["quoted-git", 'git worktree add --detach "$site" FETCH_HEAD', `'git' worktree add --detach "$site" FETCH_HEAD`, { name: "After-quoted", run: 'echo "later"' }],
+    ["move", "gh workflow run", 'git worktree move "$site" /tmp/moved\ngh workflow run', { name: "After-move", run: "bash /tmp/moved/run.sh" }],
+  ])
+    assert.deepEqual(
+      broken((files) => {
+        replaceNix(from, to)(files);
+        atNix(1, step)(files);
+      }),
+      [afterMsg(step.name)],
+      label,
+    );
+
+  assert.deepEqual(
+    broken((files) => {
+      replaceNix('git worktree add --detach "$site" FETCH_HEAD', `'git' worktree add --detach "$site" FETCH_HEAD`)(files);
+      replaceNix('node "$validated"', "node scripts/release/site-version.mjs")(files);
+    }),
+    [scriptsMsg(nix)],
+  );
+  assert.deepEqual(
+    broken((files) => {
+      const steps = files.release.jobs.publish.steps;
+      const index = steps.findIndex(({ name }) => name === nix);
+      steps[index].name = "";
+      steps.splice(index + 1, 0, { name: "After-empty-name", run: 'cd "$RUNNER_TEMP/site" && ls' });
+    }),
+    [`publish runs no steps after step ${real().release.jobs.publish.steps.findIndex(({ name }) => name === nix) + 1} creates a main worktree (found After-empty-name)`],
+  );
+  assert.deepEqual(broken(atNix(0, { name: "Notify", run: 'echo "done"' })), []);
+  for (const [wd, expected] of [
+    [".", []],
+    ["./", []],
+    ["${{ github.workspace }}", []],
+    ["site", [scriptsMsg(nix)]],
+  ])
+    assert.deepEqual(
+      broken(({ release }) => {
+        release.jobs.publish.defaults = { run: { "working-directory": wd } };
+      }),
+      expected,
+      wd,
+    );
 });

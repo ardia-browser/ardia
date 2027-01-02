@@ -16,6 +16,8 @@ use stateright::{Checker, Model, Property};
 
 #[path = "stateright_sync/bookmarks.rs"]
 mod bookmarks;
+#[path = "stateright_sync/deleted_profiles.rs"]
+mod deleted_profiles;
 
 const DEVICES: [&str; 2] = ["A", "B"];
 const KEY: &str = "bm:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";

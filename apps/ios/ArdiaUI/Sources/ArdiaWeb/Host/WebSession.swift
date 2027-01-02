@@ -33,6 +33,7 @@ public final class WebSession {
   @ObservationIgnored weak var model: AppModel?
   #if os(iOS)
   @ObservationIgnored private let wallet = WalletPresenter()
+  @ObservationIgnored private lazy var fullPageScreenshots = FullPageScreenshots(session: self)
   #endif
   @ObservationIgnored private var liveOwnerID: UUID?
   @ObservationIgnored private var tabs: [String: WebTab] = [:]
@@ -328,6 +329,7 @@ public final class WebSession {
   private func appDidBecomeActive() {
     #if os(iOS)
     wallet.isActive = true
+    fullPageScreenshots.adoptScenes()
     #endif
     cancelVideoDeparture()
     mediaDeparture.returned()

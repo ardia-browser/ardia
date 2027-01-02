@@ -11,7 +11,7 @@ const scratch = mkdtempSync(join(tmpdir(), "deadline-test-"));
 test.after(() => rmSync(scratch, { recursive: true, force: true }));
 
 const exits = (pid) =>
-  spawnSync("bash", ["-c", 'for _ in $(seq 400); do state="$(ps -o stat= -p "$1")"; [[ -z "$state" || "$state" == Z* ]] && exit 0; sleep 0.05; done; exit 1', "-", String(pid)]).status === 0;
+  spawnSync("bash", ["-c", 'for _ in $(seq 400); do state="$(ps -o stat= -p "$1")"; [[ -z "$state" || "$state" == [ZXx]* ]] && exit 0; sleep 0.05; done; exit 1', "-", String(pid)]).status === 0;
 const stopped = (pid) => exits(pid) || (process.kill(pid, "SIGKILL"), false);
 
 const shellQuoted = (text) => `'${text.replaceAll("'", `'\\''`)}'`;
@@ -125,7 +125,7 @@ while True:
     except ChildProcessError:
         break
 `;
-  const helperExited = `helper="$(cat ${shellQuoted(pidFile)})"\nfor _ in $(seq 400); do state="$(ps -o stat= -p "$helper")"; [[ -z "$state" || "$state" == Z* ]] && exit 0; ${shellQuoted(realSleep)} 0.05; done`;
+  const helperExited = `helper="$(cat ${shellQuoted(pidFile)})"\nfor _ in $(seq 400); do state="$(ps -o stat= -p "$helper")"; [[ -z "$state" || "$state" == [ZXx]* ]] && exit 0; ${shellQuoted(realSleep)} 0.05; done`;
   const { env, waits } = recordedStopWaits("zombie-helper-bin", helperExited);
   const run = spawnSync("python3", ["-c", subreaper, pidFile, deadline, "--timeout", "60", "--", "bash", "-c", 'sleep 600 & echo $! > "$1"; exit 0', "-", pidFile], { encoding: "utf8", env, timeout: 40000 });
   assert.ifError(run.error);
@@ -134,6 +134,18 @@ while True:
   assert.equal(status, "0");
   assert.equal(helper, "stopped");
   assert.equal(waits(), 1, "deadline kept waiting on a helper that was already a zombie");
+});
+
+test("only processes that have ended let deadline stop waiting, whether ps lists them as zombies or as being reaped", { skip: process.platform === "win32" && "needs bash" }, () => {
+  const look = `eval "$(sed -n '/^  only_zombies() {/,/^  }/p' "$1")"; kill() { true; }; ps() { printf '%s\\n' "$rows"; }
+leader=42 leader_reaped=1 listing_complete=1 pids=50
+for states in "Z Z" "X Z" "Z x" "X X" "S X" "X S" "Zl Z"; do
+  read -r first second <<< "$states"
+  rows="43 42 $first"$'\\n'"50 50 $second"$'\\n'"60 60 S"
+  only_zombies && echo "$states: ended" || echo "$states: running"
+done`;
+  const run = spawnSync("bash", ["-c", look, "-", deadline], { encoding: "utf8", timeout: 25000 });
+  assert.deepEqual(run.stdout.trim().split("\n"), ["Z Z: ended", "X Z: ended", "Z x: ended", "X X: ended", "S X: running", "X S: running", "Zl Z: running"], run.stderr);
 });
 
 test("a passing command exits 0 at once instead of waiting for its deadline", () => {

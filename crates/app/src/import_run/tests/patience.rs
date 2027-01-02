@@ -366,6 +366,159 @@ fn read_with_one_stuck(family: &str, stuck: &'static str) -> Vec<ReadProfile> {
 }
 
 #[test]
+fn unreadable_arc_sidebar_keeps_work_out_of_a_personal_import() {
+    use crate::import_readers::{arc_sidebar::SIDEBAR_FILE, copy_tree};
+    let root = tempfile::tempdir().unwrap();
+    let arc = root.path().join("Arc");
+    copy_tree(&fixture("home/Library/Application Support/Arc"), &arc);
+    let mut plan = arc_plan(&["S-PERSONAL"]);
+    plan.profiles[0].path = arc.join("User Data/Default").display().to_string();
+    plan.kinds
+        .extend(["archive", "linkRules"].map(str::to_owned));
+    let sidebar = arc.join(SIDEBAR_FILE);
+    std::fs::remove_file(&sidebar).unwrap();
+    let read = || read_plan(&plan, None, &AtomicBool::new(false)).unwrap();
+    let missing = read();
+    assert!(matches!(missing[0].arc_archive, Some(Ok(_))));
+    assert!(matches!(missing[0].arc_routing, Some(Ok(_))));
+
+    std::fs::write(sidebar, "{").unwrap();
+    let broken = read();
+    let app = coordinator(|_| {});
+    apply(&app, plan, broken);
+    let state = app.store().snapshot();
+    let cleaned: Vec<_> = state
+        .closed
+        .cleaned_tabs
+        .iter()
+        .map(|entry| entry.tab.url.as_str())
+        .collect();
+    assert!(cleaned.is_empty(), "unexpected archived tabs: {cleaned:?}");
+    let progress = app.import_progress().unwrap();
+    for kind in ["spaces", "archive", "linkRules"] {
+        assert!(
+            matches!(progress.stage(kind).unwrap().state, StageState::Failed(_)),
+            "{kind}"
+        );
+    }
+}
+
+#[test]
+fn unreadable_dia_profiles_do_not_make_work_a_folderless_profile() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("User Data");
+    let plan = case(
+        "dia",
+        root.path(),
+        "User Data",
+        "Default",
+        &["tabs", "pinnedTabs"],
+        &[],
+    )
+    .plan;
+    let read = || {
+        read_plan_reading(
+            &plan,
+            None,
+            &AtomicBool::new(false),
+            None,
+            true,
+            &dia_answer,
+        )
+        .unwrap()
+    };
+    std::fs::create_dir(&folder).unwrap();
+    assert_eq!(read()[1].name, "Work");
+
+    for profile in ["Default", "Profile 1"] {
+        std::fs::create_dir(folder.join(profile)).unwrap();
+        std::fs::write(folder.join(profile).join("Preferences"), "{}").unwrap();
+    }
+    std::fs::write(
+        folder.join("Local State"),
+        r#"{"profile":{"info_cache":{"Default":{"name":"Personal"},"Profile 1":{"name":"Work"}}}}"#,
+    )
+    .unwrap();
+    assert_eq!(read().len(), 1);
+    let fails = |what: &str| {
+        let broken = read();
+        let names: Vec<_> = broken.iter().map(|profile| profile.name.as_str()).collect();
+        assert_eq!(names, ["Personal"], "{what}");
+        assert!(matches!(broken[0].tabs, Some(Err(_))), "{what}");
+    };
+    #[cfg(unix)]
+    {
+        let work = folder.join("Profile 1");
+        if locked(&work) {
+            fails("a profile folder that can't be opened");
+        }
+        unlock(&work);
+    }
+    let local_state = folder.join("Local State");
+    let names = std::fs::read(&local_state).unwrap();
+    std::fs::write(&local_state, "{").unwrap();
+    fails("damaged profile names");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::remove_file(&local_state).unwrap();
+        assert_eq!(read().len(), 1);
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o300)).unwrap();
+        if std::fs::read_dir(&folder).is_err() {
+            fails("a folder that opens its files but can't be listed");
+        }
+        unlock(&folder);
+    }
+    std::fs::write(&local_state, names).unwrap();
+    assert!(matches!(read()[0].tabs, Some(Ok(_))));
+    let (work, outside) = (folder.join("Profile 1"), root.path().join("outside"));
+    std::fs::rename(&work, &outside).unwrap();
+    if crate::import_readers::link_dir(&outside, &work) {
+        fails("a profile folder linked out of Dia's");
+    }
+    std::fs::rename(&folder, root.path().join("moved")).unwrap();
+    std::fs::write(folder, "").unwrap();
+    fails("a file where the folder was");
+}
+
+#[test]
+fn unreadable_zen_spaces_keep_a_left_out_space_out_of_the_open_tabs() {
+    let saved = fixture("home/Library/Application Support/zen/Profiles/zen12345.Default (release)");
+    let root = tempfile::tempdir().unwrap();
+    let mut plan = case("zen", root.path(), "", "Personal", &["tabs"], &["spaces"]).plan;
+    let profile = root.path().join("Personal");
+    std::fs::create_dir(&profile).unwrap();
+    std::fs::copy(
+        saved.join("sessionstore-backups/recovery.jsonlz4"),
+        profile.join("sessionstore.jsonlz4"),
+    )
+    .unwrap();
+    std::fs::write(profile.join("zen-sessions.jsonlz4"), "damaged").unwrap();
+    plan.profiles[0].spaces = ["personal", "work"]
+        .map(|id| ui::host_data::ImportSpace {
+            id: id.into(),
+            name: id.into(),
+            color: None,
+            emoji: None,
+            pinned_count: 0,
+            tab_count: 1,
+            container_name: None,
+        })
+        .into();
+    plan.spaces_chosen = true;
+    let mut tabs = |spaces: &[&str]| {
+        plan.spaces = spaces.iter().map(|id| (*id).to_owned()).collect();
+        read_plan(&plan, None, &AtomicBool::new(false))
+            .unwrap()
+            .remove(0)
+            .tabs
+    };
+    assert!(matches!(tabs(&["personal", "work"]), Some(Ok(found)) if !found.is_empty()));
+    assert!(matches!(tabs(&["personal"]), Some(Err(_))));
+    assert!(matches!(tabs(&[]), Some(Err(_))));
+}
+
+#[test]
 fn a_stuck_arc_sidebar_brings_nothing_whose_space_it_would_name() {
     let read = read_with_one_stuck("arc", "Sidebar");
     assert!(

@@ -11,6 +11,8 @@ import { osCrash } from "../crash.ts";
 import { pythonOsError } from "../printable.ts";
 import { flock, libcLoaded, processBasicInfo, socketInfoAt, strerror } from "../libc.ts";
 
+export const SESSION_USAGE = "Usage: ardia browse session | info | list | id [--scope cwd|worktree] [--prefix p]";
+
 export const DIR_NAME = "Browse";
 const { ELOOP, ENOTDIR, ENOENT } = constants.errno;
 const { S_IFMT, S_IFSOCK } = fsConstants;

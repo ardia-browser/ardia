@@ -42,8 +42,10 @@ pub use glyphs::{
     glyph, refresh_arrow_spinner, refresh_spinner, sf,
 };
 pub use recording::has_folders;
+pub(super) use recording::{
+    FoldedPinned, PinnedMark, folded_pinned, folding, requires_live_render, take_drawn,
+};
 use recording::{FolderBlock, folders, note_drawn};
-pub(super) use recording::{PinnedMark, folding, requires_live_render, take_drawn};
 use rows::{
     Completion, Folder, FolderData, Item, Note, Row, Section, active_live_tab, entry_anchor,
     folder_item_tabs, folder_note, folder_rows, keep_key, place_live, pr_badge, service_icon,
@@ -181,6 +183,7 @@ pub(crate) struct HoverSwap {
     pub(crate) key: GroupId,
     pub(crate) rest: Option<AnyElement>,
     pub(crate) over: Option<AnyElement>,
+    pub(crate) keeps_room: bool,
 }
 
 impl RenderOnce for HoverSwap {
@@ -193,10 +196,11 @@ impl RenderOnce for HoverSwap {
         if moving {
             window.request_animation_frame();
         }
+        let has_room = self.keeps_room || (self.over.is_some() && (hovered || shown > 0.0));
         div()
             .relative()
             .flex_none()
-            .min_w(px(SLOT))
+            .when(has_room, |this| this.min_w(px(SLOT)))
             .h_full()
             .flex()
             .items_center()
@@ -233,7 +237,9 @@ impl RenderOnce for CompletingRow {
             let t = (elapsed - delay).as_secs_f64() / LIVE_FOLD.as_secs_f64();
             1.0 - ease_out_cubic(t) as f32
         };
-        if fold > 0.0 {
+        if elapsed < delay {
+            crate::primitives::ambient::recheck(window.current_view(), delay - elapsed, window, cx);
+        } else if fold > 0.0 {
             window.request_animation_frame();
         }
         div()
@@ -587,6 +593,7 @@ fn live_item_row(x: &Ctx, item: &Item, in_stack: bool) -> AnyElement {
                 key,
                 rest: slot_rest,
                 over: slot_over,
+                keeps_room: true,
             })
         });
     let hover = {
@@ -856,6 +863,7 @@ fn stack_block(x: &Ctx, id: &str, repo: &str, items: &[Item]) -> (AnyElement, f3
         key: key.clone(),
         rest: Some(badge(items.len().to_string(), c.p).into_any_element()),
         over: hide,
+        keeps_room: true,
     }))
     .child(StackChevron {
         key: key.clone(),
@@ -1007,6 +1015,7 @@ fn header(x: &Ctx) -> AnyElement {
             key: key.clone(),
             rest,
             over: Some(over),
+            keeps_room: true,
         }
         .into_any_element()
     };
@@ -1223,8 +1232,8 @@ pub fn live_folder_block(
 
 #[derive(Debug, Default)]
 pub struct LiveFeed {
-    pub(crate) source: std::sync::Weak<state::live::LiveState>,
     pub folders: Vec<(Folder, FolderData)>,
+    pub(crate) drawn: crate::live::feed::DrawnState,
 }
 
 impl PartialEq for LiveFeed {
@@ -1252,38 +1261,19 @@ pub fn pinned_list(
         .filter(|(_, (f, _))| &f.profile_id == profile)
         .map(|(i, (f, _))| (f.clone(), usize::MAX - i))
         .collect();
-    let folded = (!pinned.is_empty() || !shown.is_empty())
-        && crate::sidebar::clear_divider::pinned_collapsed(c, profile);
-    let kept = if folded {
-        let active = c.active.map(|tab| &tab.id);
-        let live = c.active.and_then(|tab| {
-            let item = tab.live_item.as_ref()?;
-            shown
-                .iter()
-                .find(|(folder, _)| folder.id == item.folder_id)
-                .map(|(_, slot)| (*slot, &tab.id))
-        });
-        live.or_else(|| {
-            pinned
-                .iter()
-                .enumerate()
-                .filter_map(|(slot, entry)| Some((slot, entry.most_recent_tab(active)?)))
-                .max_by_key(|(_, tab)| (Some(&tab.id) == active, tab.last_active_at))
-                .filter(|(_, tab)| {
-                    Some(&tab.id) == active || !state::closed::is_closed_pin(c.state, &tab.id)
-                })
-                .map(|(slot, tab)| (slot, &tab.id))
-        })
-    } else {
-        None
+    let retained = folded_pinned(c, profile, pinned);
+    let folded = !matches!(retained, FoldedPinned::Expanded);
+    let (kept_slot, kept_id) = match retained {
+        FoldedPinned::Expanded | FoldedPinned::Empty => (None, None),
+        FoldedPinned::LiveFolder { slot, tab } => (Some(slot), Some(tab)),
+        FoldedPinned::Entry { index, tab } => (Some(index), Some(tab)),
     };
-    let kept_id = kept.map(|(_, id)| id);
     let (placed, tail_from) = place_live(entries, &shown);
     let trailing: HashSet<usize> = placed[tail_from..].iter().copied().collect();
     let slots: Vec<usize> = placed
         .into_iter()
         .filter(|slot| *slot < pinned.len() || folders.get(usize::MAX - slot).is_some())
-        .filter(|slot| !folded || kept.is_some_and(|(index, _)| index == *slot))
+        .filter(|slot| !folded || kept_slot == Some(*slot))
         .collect();
     if slots.is_empty() {
         return None;
@@ -1790,6 +1780,7 @@ mod ui_tests {
         visual.run_until_parked();
         for _ in 0..30 {
             motion_clock::advance(Duration::from_millis(25));
+            visual.executor().advance_clock(Duration::from_millis(25));
             visual.update(|window, cx| window.simulate_next_frame(cx));
             visual.run_until_parked();
         }

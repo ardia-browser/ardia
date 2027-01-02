@@ -1,11 +1,11 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
 
 use state::live::{
-    CheckState as StateCheck, CompletionState, FolderState, LiveCommand as StateCommand,
-    LiveErrorKind, LiveFolder, LiveFolderKind, LiveItem, LiveSourceId, LiveState,
-    Mergeable as StateMergeable, PullRequestSection, ReviewState,
+    CalendarSettings, CheckState as StateCheck, CompletionState, FolderState,
+    LiveCommand as StateCommand, LiveErrorKind, LiveFolder, LiveFolderKind, LiveItem, LiveSourceId,
+    LiveState, MeetingGroup, Mergeable as StateMergeable, PullRequestSection, ReviewState,
 };
 use state::{ProfileId, WindowId};
 
@@ -273,8 +273,36 @@ pub fn command(
     })
 }
 
+#[derive(Debug, Default)]
+pub(crate) struct DrawnState {
+    items: BTreeMap<String, Vec<LiveItem>>,
+    calendar: CalendarSettings,
+    dismissed_now: BTreeMap<String, i64>,
+    meeting_groups: BTreeMap<String, MeetingGroup>,
+}
+
+impl DrawnState {
+    fn of(live: &LiveState) -> Self {
+        Self {
+            items: live.items.clone(),
+            calendar: live.calendar.clone(),
+            dismissed_now: live.dismissed_now.clone(),
+            meeting_groups: live.meeting_groups.clone(),
+        }
+    }
+
+    fn matches(&self, live: &LiveState) -> bool {
+        self.items == live.items
+            && self.calendar == live.calendar
+            && self.dismissed_now == live.dismissed_now
+            && self.meeting_groups == live.meeting_groups
+    }
+}
+
 #[derive(Default)]
-struct Feeds(Vec<Weak<LiveFeed>>);
+struct Feeds {
+    entries: Vec<(Weak<state::live::LiveState>, Weak<LiveFeed>)>,
+}
 
 impl gpui::Global for Feeds {}
 
@@ -288,23 +316,37 @@ pub fn for_host(host: &dyn UiHost, cx: &mut gpui::App) -> Option<Arc<LiveFeed>> 
     let source = Arc::downgrade(&live);
     if let Some(feeds) = cx.try_global::<Feeds>()
         && let Some(feed) = feeds
-            .0
+            .entries
             .iter()
-            .filter_map(Weak::upgrade)
-            .find(|feed| feed.source.ptr_eq(&source))
+            .find(|(src, _)| src.ptr_eq(&source))
+            .and_then(|(_, feed)| feed.upgrade())
     {
         return Some(feed);
     }
-    let folders = live
+    let folders: Vec<(Folder, FolderData)> = live
         .folder_order
         .iter()
         .filter_map(|id| live.folders.get(id))
         .map(|f| (folder(f), folder_data(&live, f, None)))
         .collect();
-    let feed = Arc::new(LiveFeed { source, folders });
+    let reused = cx.try_global::<Feeds>().and_then(|feeds| {
+        feeds
+            .entries
+            .iter()
+            .filter_map(|(_, feed)| feed.upgrade())
+            .find(|feed| feed.folders == folders && feed.drawn.matches(&live))
+    });
+    let feed = reused.unwrap_or_else(|| {
+        Arc::new(LiveFeed {
+            folders,
+            drawn: DrawnState::of(&live),
+        })
+    });
     let feeds = cx.default_global::<Feeds>();
-    feeds.0.retain(|entry| entry.strong_count() != 0);
-    feeds.0.push(Arc::downgrade(&feed));
+    feeds
+        .entries
+        .retain(|(src, feed)| src.strong_count() != 0 && feed.strong_count() != 0);
+    feeds.entries.push((source, Arc::downgrade(&feed)));
     Some(feed)
 }
 
@@ -382,6 +424,90 @@ mod tests {
                 }
             )
             .is_some_and(|m| matches!(m, Msg::Menu(Some(_))))
+        );
+    }
+
+    #[gpui::test]
+    fn for_host_reuses_the_feed_when_unrelated_live_state_changes(cx: &mut gpui::TestAppContext) {
+        let host = crate::mock::MockUiHost::fresh();
+        let mut live = LiveState::default();
+        let id = live.create_folder(
+            "lf".into(),
+            "default",
+            LiveFolderKind::PullRequests,
+            None,
+            0,
+        );
+        let item = LiveItem {
+            id: "github:o/r#1".into(),
+            source: LiveSourceId::Github,
+            url: "https://github.com/o/r/pull/1".into(),
+            title: "One".into(),
+            subtitle: String::new(),
+            icon: None,
+            updated_at: 1,
+            section: None,
+            pr: None,
+            doc: None,
+        };
+        live.items.insert(id.clone(), vec![item]);
+        host.set_live(live.clone());
+        let first = cx
+            .update(|cx| for_host(host.as_ref(), cx))
+            .expect("feed exists for staged live state");
+
+        let mut unrelated = live.clone();
+        unrelated.dismissed_alerts.push("meeting-1".into());
+        host.set_live(unrelated);
+        let second = cx
+            .update(|cx| for_host(host.as_ref(), cx))
+            .expect("feed exists after unrelated update");
+        assert!(
+            Arc::ptr_eq(&first, &second),
+            "an unrelated LiveState change must reuse the same Arc<LiveFeed> so the sidebar stays cached"
+        );
+
+        type Change = (&'static str, fn(&mut LiveState));
+        let redraws: [Change; 4] = [
+            ("the countdown setting", |live| {
+                live.calendar.show_time_to_next = !live.calendar.show_time_to_next
+            }),
+            ("a dismissed Now badge", |live| {
+                live.dismissed_now.insert("meeting-1".into(), 1);
+            }),
+            ("a meeting group", |live| {
+                let group = state::live::MeetingGroup {
+                    group_id: "g".into(),
+                    call_tab_id: "t".into(),
+                    occurrence: None,
+                    title: "Standup".into(),
+                    start: None,
+                    end: Some(1),
+                    ended_at: None,
+                };
+                live.set_meeting_group(Some(group), None);
+            }),
+            ("a hover card's details", |live| {
+                live.items.get_mut("lf").unwrap()[0].updated_at += 1
+            }),
+        ];
+        for (what, change) in redraws {
+            let mut next = live.clone();
+            change(&mut next);
+            host.set_live(next);
+            let feed = cx.update(|cx| for_host(host.as_ref(), cx)).expect("a feed");
+            assert!(!Arc::ptr_eq(&first, &feed), "{what} must redraw");
+        }
+
+        let mut changed = live;
+        changed.folders.get_mut(&id).unwrap().name = "Renamed".into();
+        host.set_live(changed);
+        let third = cx
+            .update(|cx| for_host(host.as_ref(), cx))
+            .expect("feed exists after folder change");
+        assert!(
+            !Arc::ptr_eq(&first, &third),
+            "a real folder change must produce a fresh LiveFeed"
         );
     }
 }

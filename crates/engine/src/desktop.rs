@@ -47,6 +47,7 @@ mod host_questions;
 #[path = "desktop_ops.rs"]
 mod ops;
 mod page_chrome;
+mod page_drag;
 #[path = "desktop_peek.rs"]
 mod peek;
 mod profile_folder;
@@ -975,17 +976,15 @@ fn origin_of(url: &str) -> Option<String> {
     if !scheme_ok {
         return None;
     }
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    let host = authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, host)| host);
-    (!host.is_empty()).then(|| {
-        format!(
-            "{}://{}",
-            scheme.to_ascii_lowercase(),
-            host.to_ascii_lowercase()
-        )
-    })
+    let scheme = scheme.to_ascii_lowercase();
+    let rest = if matches!(scheme.as_str(), "http" | "https" | "ws" | "wss" | "ftp") {
+        rest.trim_start_matches(['/', '\\'])
+    } else {
+        rest
+    };
+    let authority = rest.split(['/', '\\', '?', '#']).next().unwrap_or_default();
+    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    (!host.is_empty()).then(|| format!("{scheme}://{}", host.to_ascii_lowercase()))
 }
 
 struct DesktopShared {
@@ -3056,6 +3055,9 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
             command @ (WindowCommand::SetInternal { .. } | WindowCommand::SetAutomation { .. }) => {
                 self.set_window_flag(window, command)
             }
+            ref command @ WindowCommand::SetPageArea { ref keep, .. } => {
+                self.set_page_area(window, command, keep)
+            }
             command @ (WindowCommand::ShowInactive | WindowCommand::SetActedFullScreen { .. }) => {
                 self.window_op_command(window, command)
             }
@@ -3442,6 +3444,10 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
         self.app_window_closed_now(native)
     }
 
+    fn page_window_drag_hit(&self, tab: EngineTabId, _press: f64, code: &str) -> Reply<bool> {
+        self.page_drag_hit(tab, code)
+    }
+
     fn evaluate_js(&self, tab: EngineTabId, code: &str) -> Reply<Option<Value>> {
         let prepared = self
             .on_owner()
@@ -3675,7 +3681,10 @@ mod tests {
             done(Ok(match (verb, method) {
                 ("tab.create", _) => json!({ "tab": 77 }),
                 ("tab.call", "navigationEntries") => {
-                    json!({ "entries": [{ "url": "https://a.test/", "title": "A", "committed": true, "current": true }] })
+                    json!({ "entries": [
+                        { "id": 41, "url": "https://a.test/", "title": "A", "committed": true, "current": true },
+                        { "url": "https://b.test/", "title": "B", "committed": false, "current": false }
+                    ] })
                 }
                 ("tab.call", "getSecurityInfo") => {
                     json!({ "level": "secure", "url": "https://a.test/" })
@@ -4660,6 +4669,15 @@ mod tests {
             origin_of("HTTPS://X.Test:8443/p"),
             Some("https://x.test:8443".into())
         );
+        assert_eq!(
+            origin_of("https://evil.example\\@good.example/x"),
+            Some("https://evil.example".into())
+        );
+        assert_eq!(
+            origin_of("https://\\user@Example.com:8443/p"),
+            Some("https://example.com:8443".into())
+        );
+        assert_eq!(origin_of("https://\\"), None);
         assert_eq!(origin_of("file:///etc/hosts"), None);
         assert_eq!(origin_of("1http://x/"), None);
         assert_eq!(origin_of("blob:https://x.test/1"), None);
@@ -4975,7 +4993,11 @@ mod tests {
         assert_eq!(methods, ["loadUrl", "forceReload", "find", "showDevTools"]);
         assert_eq!(calls[1].1["userInitiated"], json!(true));
         assert_eq!(calls[4].1["panel"], json!("console"));
-        assert_eq!(engine.navigation_entries(tab).unwrap()[0].title, "A");
+        let entries = engine.navigation_entries(tab).unwrap();
+        assert_eq!(entries[0].title, "A");
+        assert_eq!(entries[0].id, Some(41));
+        assert_eq!(entries[1].id, None);
+        assert!(json!(entries[1]).get("id").is_none());
         assert_eq!(
             engine.security_info(tab).unwrap().level,
             SecurityLevel::Secure

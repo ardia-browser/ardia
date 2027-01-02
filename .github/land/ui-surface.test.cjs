@@ -1084,3 +1084,99 @@ test("renaming a check declaration alone cannot offset the first rendered check"
   checkBothSources(column + check, trailing + inline + placed + check + placed, "needs_approval");
   checkBothSources(column + check, trailing + placed + check, "needs_approval");
 });
+
+test("wrapping an existing scroll container in follows_tab passes while new visible chrome inside or after it still requires sign-off", () => {
+  const before = [
+    "div().py(px(gutter)).child(",
+    '    div().id("report-sheet-scroll").max_h(px(max_height)).overflow_y_scroll().child(body),',
+    ")",
+  ].join("\n");
+  for (const fn of ["follows_tab", "crate::primitives::focus_reveal::follows_tab"]) {
+    const wrapped = [
+      "div().py(px(gutter)).child(",
+      `    ${fn}(`,
+      '        div().id("report-sheet-scroll").max_h(px(max_height)).overflow_y_scroll(),',
+      "        &self.scroll,",
+      "        gpui::Pixels::ZERO,",
+      "        gpui::Pixels::ZERO,",
+      "    )",
+      "    .child(body),",
+      ")",
+    ].join("\n");
+    checkBothSources(before, wrapped, "clean");
+    checkBothSources(
+      'div().flex().child(div().id("list").flex().child(body))',
+      `div().flex().child(${fn}(div().id("list").flex(), &self.scroll, Pixels::ZERO, Pixels::ZERO).child(body))`,
+      "clean",
+    );
+    checkBothSources(
+      "div().flex().child(scroll_area)",
+      `div().flex().child(${fn}(scroll_area, &self.scroll, Pixels::ZERO, Pixels::ZERO))`,
+      "clean",
+    );
+    for (const addition of [
+      `${fn}(div().id("s").bg(fill), &self.scroll, Pixels::ZERO, Pixels::ZERO)`,
+      `${fn}(div().id("s").flex(), &self.scroll, Pixels::ZERO, Pixels::ZERO).bg(fill)`,
+      `${fn}(div().id("s").border_1(), &self.scroll, Pixels::ZERO, Pixels::ZERO)`,
+      `${fn}(div().id("s").flex(), &self.scroll, Pixels::ZERO, Pixels::ZERO).border_1()`,
+      `${fn}(div().id("s").child(icon(Icon::Search, size, ink)), &self.scroll, Pixels::ZERO, Pixels::ZERO)`,
+      `${fn}(div().id("s").child(Button::new("save")), &self.scroll, Pixels::ZERO, Pixels::ZERO)`,
+      `${fn}(div().id("s").flex(), &self.scroll, Pixels::ZERO, Pixels::ZERO).child("New")`,
+    ]) {
+      checkBothSources("", `div().flex().child(${addition})`, "needs_approval");
+    }
+    checkBothSources(before, wrapped.replace(".overflow_y_scroll(),", ".overflow_y_scroll().bg(fill),"), "needs_approval");
+    checkBothSources(before, wrapped.replace(".child(body),", ".bg(fill).child(body),"), "needs_approval");
+    checkBothSources(
+      "scroll_area.bg(fill).child(body)",
+      `${fn}(scroll_area, &self.scroll, Pixels::ZERO, Pixels::ZERO).bg(fill).child(body)`,
+      "clean",
+    );
+    const boundedPatch = [
+      "@@ -1,6 +1,6 @@",
+      " div().child(",
+      `     ${fn}(`,
+      '-        div().id("s").flex(),',
+      '+        div().id("s").flex().child("New"),',
+      "         &self.scroll,",
+      "         Pixels::ZERO,",
+      "         Pixels::ZERO,",
+    ].join("\n");
+    assert.equal(
+      uiSurface.analyzeFiles([{ filename: "crates/ui/src/view.rs", patch: boundedPatch }]).state,
+      "needs_approval",
+      fn,
+    );
+    const standaloneBoundedPatch = [
+      "@@ -1,5 +1,5 @@",
+      ` ${fn}(`,
+      '-    div().id("s").flex(),',
+      '+    div().id("s").flex().child("New"),',
+      "     &self.scroll,",
+      "     Pixels::ZERO,",
+      "     Pixels::ZERO,",
+    ].join("\n");
+    assert.equal(
+      uiSurface.analyzeFiles([{ filename: "crates/ui/src/view.rs", patch: standaloneBoundedPatch }]).state,
+      "needs_approval",
+      fn,
+    );
+  }
+  checkBothSources(
+    before,
+    [
+      "div().py(px(gutter)).child(",
+      "    other::follows_tab(",
+      '        div().id("report-sheet-scroll").max_h(px(max_height)).overflow_y_scroll(),',
+      "        &self.scroll,",
+      "        gpui::Pixels::ZERO,",
+      "        gpui::Pixels::ZERO,",
+      "    )",
+      "    .child(body),",
+      ")",
+    ].join("\n"),
+    "needs_approval",
+  );
+  checkBothSources("", 'div().flex().child(other::follows_tab(div().id("s").flex(), &self.scroll, Pixels::ZERO, Pixels::ZERO))', "needs_approval");
+  checkBothSources("", 'div().flex().child(follows_tab(label, &self.scroll, Pixels::ZERO, Pixels::ZERO))', "needs_approval");
+});

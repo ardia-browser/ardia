@@ -45,7 +45,7 @@ impl ListMember {
     }
 }
 
-fn owns_native_page(t: &Tab) -> bool {
+pub(super) fn owns_native_page(t: &Tab) -> bool {
     t.page.has_page() || t.page.wake.is_some() || t.live.discarded
 }
 
@@ -802,6 +802,8 @@ impl Tx<'_> {
                 }
                 self.conform_list(id, profile, &spec, leaving, source_window.as_ref());
             }
+            let listed = sections.iter().flat_map(|(_, section)| &section.items);
+            self.record_listed_pages_replaced_by_pins(profile, listed.map(|item| &item.tab));
         }
         let latest = by_profile(self.s);
         self.link_list_copies(&latest);

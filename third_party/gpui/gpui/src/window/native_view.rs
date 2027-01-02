@@ -675,6 +675,12 @@ impl Window {
     }
 
     #[allow(missing_docs)]
+    pub fn native_view_size(&self, bounds: Bounds<Pixels>) -> Option<crate::Size<i32>> {
+        self.platform_window
+            .native_view_size(bounds.scale(self.scale_factor()))
+    }
+
+    #[allow(missing_docs)]
     pub fn set_leaves_keys_to_pointer(&mut self, handle: &FocusHandle, leaves: bool, cx: &App) {
         let changed = cx
             .focus_handles

@@ -732,15 +732,16 @@ export async function appCall(
   return whenFree(timeout, signal, () => firstAccepting(controlCandidates(state, file), attempt, neverConnected, socketFull));
 }
 
-export async function appWindows(state: AppTabState, timeout = WINDOWS_TIMEOUT * 2): Promise<unknown[] | null> {
+export async function appWindows(state: AppTabState, timeout = WINDOWS_TIMEOUT * 2, onTimeout?: () => void): Promise<unknown[] | null> {
   const file = controlSocket(state);
   if (file === null) return null;
   let windows: unknown;
   try {
     windows = await appCall(state, "windows", null, timeout);
   } catch (error) {
-    if (error instanceof ControlRefused) return null;
-    throw error;
+    if (!(error instanceof ControlRefused)) throw error;
+    if (error.code === "timeout") onTimeout?.();
+    return null;
   }
   return Array.isArray(windows) ? windows : null;
 }
@@ -809,12 +810,19 @@ export async function appActiveTarget(state: AppTabState, timeout = WINDOWS_TIME
   return null;
 }
 
-export async function appTabMap(state: AppTabState, timeout = WINDOWS_TIMEOUT * 2, listed?: (rows: readonly AppRow[]) => void): Promise<Map<string, string>> {
+type TabMapOptions = {
+  listed?: (rows: readonly AppRow[]) => void;
+  onTimeout?: () => void;
+};
+
+export async function appTabMap(state: AppTabState, timeout = WINDOWS_TIMEOUT * 2, options?: TabMapOptions): Promise<Map<string, string>> {
+  const signal = currentSignal();
   const deadline = monotonic() + timeout;
-  const windows = await appWindows(state, timeout);
+  const windows = await appWindows(state, timeout, options?.onTimeout);
+  if (signal?.aborted) throw new Cancelled();
   if (windows === null) return new Map();
   const rows = appTabRows(windows);
-  listed?.(rows);
+  options?.listed?.(rows);
   const paired = pairByTarget(rows, state.targetInfos);
   const metaByApp = new Map<string, AppTabMeta>();
   if (state.appTabMeta && paired.size > 0 && [...paired.values()].some((entry) => entry.container === null)) {
@@ -831,8 +839,11 @@ export async function appTabMap(state: AppTabState, timeout = WINDOWS_TIMEOUT * 
           });
         }
       }
-    } catch {}
+    } catch (error) {
+      if (error instanceof Cancelled || signal?.aborted) throw error instanceof Cancelled ? error : new Cancelled();
+    }
   }
+  if (signal?.aborted) throw new Cancelled();
   for (const [target, entry] of paired) {
     state.appTabs.set(target, entry.app);
     state.appGenerations.set(target, entry.generation);

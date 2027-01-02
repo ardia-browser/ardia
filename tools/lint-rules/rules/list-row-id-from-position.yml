@@ -1,0 +1,51 @@
+id: list-row-id-from-position
+language: rust
+severity: error
+message: "An element ID made from a row's position passes to whatever row moves there, so a press from an accessibility tool can act on the wrong item"
+note: "GPUI hashes the element ID into the AccessKit node ID, and a tool's press carries only that ID. Make it from what the row shows: omnibox::row_id for a suggestion, the address, or the tab, bookmark or download ID. Where two rows can show the same thing, use primitives::row_keys. Positions stay fine in debug_selector and selector (#19823, #21143). A fixed set that never changes while it is shown goes in tools/lint-rules/allow.txt."
+files:
+  - crates/ui/src/**
+ignores:
+  - crates/ui/src/pages/components/**
+  - crates/ui/src/tests/**
+  - crates/ui/src/**/*_tests.rs
+rule:
+  all:
+    - any:
+        - kind: tuple_expression
+          regex: ^\(\s*("[^"]*"|[\w.]+)\s*,\s*(\w+\.)*(at|i|idx|index|ix|position|slot)(\s+as\s+\w+)?\s*,?\s*\)$
+        - kind: macro_invocation
+          regex: ^format!\(\s*"[^"]*\{(at|i|idx|index|ix|position|slot)\}[^"]*"
+    - any:
+        - inside:
+            stopBy:
+              any:
+                - kind: closure_expression
+                - kind: block
+                - kind: field_initializer
+            kind: arguments
+            inside:
+              kind: call_expression
+              has:
+                field: function
+                regex: (::(new|base|link|raw|option|interactive|disc|plate|tile|command_option_with)|^(tree_row|row_frame|row|named)|\.id)$
+        - inside:
+            stopBy:
+              any:
+                - kind: closure_expression
+                - kind: block
+            kind: field_initializer
+            has:
+              field: field
+              regex: ^id$
+        - inside:
+            stopBy:
+              any:
+                - kind: closure_expression
+                - kind: block
+            kind: let_declaration
+            has:
+              field: pattern
+              regex: ^(\w+_)?id$
+    - not:
+        matches: in-test-code

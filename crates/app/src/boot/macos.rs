@@ -130,6 +130,7 @@ impl Boot {
             self.kept = owned();
         }
         self.booted.store(true, Ordering::Release);
+        crate::platform::hangup::quit_on_every_hangup();
         let coordinator = self.coordinator.clone();
         let app = gpui_platform::attached_macos_application()
             .run_embedded(move |cx| shell::install(cx, coordinator, wakes, ShellMode::Hosted));

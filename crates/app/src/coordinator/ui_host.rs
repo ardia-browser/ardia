@@ -296,6 +296,10 @@ impl UiHost for AppCoordinator {
         self.mark_dirty();
     }
 
+    fn page_area(&self, window: WindowId, area: engine::Rect, dips: [i32; 2]) {
+        self.measure_page_area(window, area, dips);
+    }
+
     fn set_mounted_viewports(&self, window: WindowId, mut tabs: Vec<TabId>) {
         if self.is_shutting_down() {
             return;
@@ -1138,7 +1142,7 @@ impl UiHost for AppCoordinator {
 
     fn save_onboarding(&self, record: ui::OnboardingRecord) {
         if let Some(dir) = self.config.data_dir.clone() {
-            std::thread::spawn(move || crate::onboarding_doc::write(&dir, &record));
+            self.onboarding_writes.write(dir, record);
         }
     }
 

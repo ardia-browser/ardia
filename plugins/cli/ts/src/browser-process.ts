@@ -31,7 +31,7 @@ export function ardiaProcesses(listing: string, platform: NodeJS.Platform, execu
   const found: ArdiaProcess[] = [];
   for (const line of listing.split(/\r?\n/u)) {
     const row = /^\s*(\d+)\s+(\S+)\s+(\S+)\s+(.+)$/u.exec(line);
-    if (!row?.[1] || Number(row[1]) === process.pid || row[2]?.startsWith("Z")) continue;
+    if (!row?.[1] || Number(row[1]) === process.pid || /^[ZXx]/u.test(row[2] ?? "")) continue;
     const ardia = { pid: Number(row[1]), uptime: elapsedSeconds(row[3] ?? "") };
     const command = row[4] ?? "";
     if (platform === "darwin" && /\.app\/Contents\/MacOS\/[Aa]rdia$/u.test(command)) found.push(ardia);

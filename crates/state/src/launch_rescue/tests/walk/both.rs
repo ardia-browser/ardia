@@ -27,7 +27,7 @@ impl Both {
         let (files, model) = (&self.files, &self.model);
         assert_eq!(files.unfinished_starts(), model.unfinished);
         assert_eq!(
-            version_in(&files.1.root().join(KEPT_COUNT)),
+            number_in(&files.1.root().join(KEPT_COUNT)),
             model.before_the_sign_out
         );
         assert_eq!(files.session(), model.session);

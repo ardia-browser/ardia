@@ -322,15 +322,18 @@ async function removeOne(ctx: Ctx, page: Page, point: Logpoint): Promise<void> {
   await devtoolsCall(page, "logpoint", "Debugger.removeBreakpoint", { breakpointId: point.breakpointId });
 }
 
-async function removePoints(ctx: Ctx, page: Page, ids: readonly string[]): Promise<Result> {
+export async function removePoints(ctx: Ctx, page: Page, ids: readonly string[]): Promise<Result> {
+  const uniqueIds = [...new Set(ids)];
   const points = pointsOf(page);
-  for (const id of ids) if (!points.some((point) => point.id === id)) throw new BrowseError(`No logpoint ${id}; \`ardia browse logpoint list\` shows them`, { id }, "not_found");
+  for (const id of uniqueIds) if (!points.some((point) => point.id === id)) throw new BrowseError(`No logpoint ${id}; \`ardia browse logpoint list\` shows them`, { id }, "not_found");
   const removed: string[] = [];
   try {
-    for (const id of ids) {
-      const point = points.find((candidate) => candidate.id === id) as Logpoint;
+    for (const id of uniqueIds) {
+      const point = points.find((candidate) => candidate.id === id);
+      if (point === undefined) continue;
       await removeOne(ctx, page, point);
-      points.splice(points.indexOf(point), 1);
+      const at = points.indexOf(point);
+      if (at >= 0) points.splice(at, 1);
       removed.push(id);
     }
   } finally {
@@ -341,11 +344,16 @@ async function removePoints(ctx: Ctx, page: Page, ids: readonly string[]): Promi
   return new Result({ removed }, removed.length > 0 ? `✓ Removed ${removed.join(", ")}` : "No logpoints");
 }
 
+const TAKES_NO_WORDS = ["list", "clear", "scripts"];
+
 export async function cmdLogpoint(ctx: Ctx, argv: string[]): Promise<Result> {
   const [options, args] = parse(argv, { "--condition": "value", "--column": "value" });
   const action = args[0] ?? "list";
   const problem = subcommandFlagProblem("logpoint", action, argv);
   if (problem !== undefined) throw new Usage(problem);
+  if ((TAKES_NO_WORDS.includes(action) && args.length > 1) || (action === "rm" && args[1] === "--all" && args.length > 2)) {
+    throw new Usage("Usage: ardia browse logpoint list | rm <id>... | clear | scripts");
+  }
   const page = await ctx.state.page();
   const active = DEBUGGING.get(page);
   if (active !== undefined && active.session !== page.session) await rejoined(page, active);

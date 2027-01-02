@@ -4655,3 +4655,90 @@ fn a_pinned_tab_on_its_initial_blank_document_is_not_offered_to_other_devices() 
         "once the pinned tab commits its document, Handoff offers it"
     );
 }
+
+#[test]
+fn page_title_reordering_does_not_escape_into_the_tab_switcher() {
+    let h = Harness::new();
+    let url = "https://titles.example/";
+    let tab = h.open(&h.window(), url);
+    let live = h.live(&tab);
+    h.engine.emit(EngineEvent::TitleChanged {
+        tab: live,
+        title: "a\u{202e}b".into(),
+    });
+    h.pump();
+    assert_eq!(h.state().tab(tab.as_str()).unwrap().title, "ab");
+    h.engine.emit(EngineEvent::ShownTitleChanged {
+        tab: live,
+        url: url.into(),
+        title: "c\u{2067}d".into(),
+    });
+    h.pump();
+    assert_eq!(h.state().tab(tab.as_str()).unwrap().title, "cd");
+    for title in ["intermediate", "c\u{202e}d"] {
+        h.engine.emit(EngineEvent::ShownTitleChanged {
+            tab: live,
+            url: url.into(),
+            title: title.into(),
+        });
+    }
+    h.pump();
+    assert_eq!(h.state().tab(tab.as_str()).unwrap().title, "cd");
+    for title in ["intermediate", "c\u{2067}d"] {
+        h.engine.emit(EngineEvent::TitleChanged {
+            tab: live,
+            title: title.into(),
+        });
+    }
+    h.pump();
+    assert_eq!(h.state().tab(tab.as_str()).unwrap().title, "cd");
+}
+
+#[test]
+fn history_title_reordering_does_not_escape_into_command_bar_suggestions() {
+    use state::omnibox::suggest::{
+        OpenTabRow, SuggestOptions, Suggestion, SuggestionIndex, build_suggestions,
+    };
+
+    let h = Harness::new();
+    let window = h.window();
+    let url = "https://invoice.example/";
+    let tab1 = h.open(&window, url);
+    let live1 = h.live(&tab1);
+    let tab2 = h.open(&window, "https://dashboard.example/");
+    h.engine.emit(EngineEvent::TitleChanged {
+        tab: live1,
+        title: "Invoice \u{202e}1234".into(),
+    });
+    h.pump();
+
+    let state = h.state();
+    let profile = state.tab(tab1.as_str()).unwrap().profile_id.clone();
+    let history = state.suggestion_history(&profile).unwrap();
+    assert_eq!(history.get(url).unwrap().title, "Invoice 1234");
+
+    let index = SuggestionIndex::build(history.rows(), std::iter::empty());
+    let engine = state.default_search_engine(&profile);
+    let mut options = SuggestOptions::new(&engine, 1_795_000_100_000);
+    options.current_tab = Some(&tab2);
+    let listed = state.tab(tab1.as_str()).unwrap();
+    let open = [OpenTabRow {
+        id: &listed.id,
+        url: &listed.url,
+        title: &listed.title,
+        custom_title: listed.custom_title.as_deref(),
+        favicon: listed.favicon.as_deref(),
+    }];
+    let switch = build_suggestions("Invoice", &index, &open, &options);
+    assert!(switch.items.iter().any(|item| matches!(
+        item,
+        Suggestion::Page { title, tab_id: Some(id), .. }
+            if title == "Invoice 1234" && id == &tab1
+    )));
+
+    let history_only = build_suggestions("Invoice", &index, &[], &options);
+    assert!(history_only.items.iter().any(|item| matches!(
+        item,
+        Suggestion::Page { title, tab_id: None, .. } if title == "Invoice 1234"
+    )));
+}

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import * as sweep from "./bench-sweep.mjs";
 
-const { environmentOf, exited, findMarked, insideAny, isDeadProcStat, isDeadPsStat, markedBy, markerProblem, parentOf, stopMarked } = sweep;
+const { environmentOf, exited, findMarked, insideAny, markedBy, markerProblem, parentOf, stopMarked } = sweep;
 
 const alive = (pid) => pid > 0 && !exited(pid);
 
@@ -171,23 +171,6 @@ test("stop signals only marked processes: the owner's Ardia (same executable, it
   assert.ok(alive(owner.pid));
   assert.deepEqual(owner.signals(), []);
 }));
-
-test("dead and zombie process states stay exited across Linux reap and macOS ps races", () => {
-  assert.equal(isDeadProcStat("4810 (node) Z 1 4810 4810 0 -1"), true);
-  assert.equal(isDeadProcStat("4810 (node) X 1 4810 4810 0 -1"), true);
-  assert.equal(isDeadProcStat("4810 (node) x 1 4810 4810 0 -1"), true);
-  assert.equal(isDeadProcStat("4810 (Web ) Content) X 1 4810 4810 0 -1"), true);
-  assert.equal(isDeadProcStat("4810 (node) S 1 4810 4810 0 -1"), false);
-  assert.equal(isDeadProcStat("4810 (node) R 1 4810 4810 0 -1"), false);
-  assert.equal(isDeadProcStat(""), false);
-  assert.equal(isDeadPsStat(""), true);
-  assert.equal(isDeadPsStat("   \n"), true);
-  assert.equal(isDeadPsStat("Z"), true);
-  assert.equal(isDeadPsStat("Z+\n"), true);
-  assert.equal(isDeadPsStat("X"), true);
-  assert.equal(isDeadPsStat("S"), false);
-  assert.equal(isDeadPsStat("R+"), false);
-});
 
 test("a data dir spelled through a symlink still matches its marker, and a sibling of the marker never does", withDir(async (dir) => {
   const { symlinkSync } = await import("node:fs");

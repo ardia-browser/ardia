@@ -586,11 +586,7 @@ impl BrowserWindowView {
                     }
                 }
                 crate::omnibox::organize::Run::Menu(entries) => {
-                    if !entries.is_empty() {
-                        crate::popovers::context_menu::show_native(
-                            &self.host, &self.emit, None, &entries, window, cx,
-                        );
-                    }
+                    crate::omnibox::organize::show_choices(self, entries, window, cx)
                 }
             }
             return;
@@ -1424,6 +1420,14 @@ impl BrowserWindowView {
             Command::ReturnToPinnedUrl => {
                 if let Some(tab) = tab {
                     self.dispatch(Action::ReturnToPinnedUrl { tab }, window, cx);
+                }
+            }
+            Command::ReplacePinnedUrl => {
+                if let Some(page) = active
+                    && state::actions::can_replace_pinned_url(&self.state, &page)
+                {
+                    let tab = page.id.clone();
+                    self.dispatch(Action::SetPinnedUrl { tab, url: None }, window, cx);
                 }
             }
             Command::MoveTabDown => self.move_tab_by(1, window, cx),

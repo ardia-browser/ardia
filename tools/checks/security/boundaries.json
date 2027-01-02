@@ -14,6 +14,7 @@
     "earlier-linux-app": "the earlier Linux web UI app's documents in ~/.config/ardia/Default/Ardia, read once when the GPUI app first starts on that profile",
     "earlier-windows-app": "the web-based Windows version's browser profile and documents in %LOCALAPPDATA%\\Ardia WebUI, taken over once at a start of the GPUI app",
     "earlier-config": "config.json, hooks.json and theme files an earlier Windows version read from %APPDATA%\\Ardia or %LOCALAPPDATA%\\Ardia WebUI\\config, copied once by the very first start",
+    "test-environment": "environment variables supplied to an isolated test instance",
     "update": "a release manifest, its signature and the package the browser downloaded for the self-updater, trusted only once the release key's signature verifies",
     "extension": "a Chrome extension the user installed, through its manifest read from its install folder",
     "release-list": "GitHub's public API, read unauthenticated by the Android app: the repo's android-v release tags and each release's details, which anyone on the network path or a GitHub outage could make malformed",
@@ -30,7 +31,9 @@
     "snapshot-files": "the tab snapshot files in Ardia's own data folder, read back at launch, which a crash, a full disk or another program could have cut short or changed",
     "search-engine": "the reply body of the chosen search engine's suggestion endpoint, fetched by the app's URLSession",
     "engine-process": "the separate Chromium engine process the shell starts, which a compromised or crashing engine could make send anything",
-    "telemetry-upload": "any client on the internet posting to the telemetry endpoint with the app's public ingest key, which can name any event, field, value, version or system"
+    "feedback-report": "a problem report sent to the feedback service for public issue creation",
+    "telemetry-upload": "any client on the internet posting to the telemetry endpoint with the app's public ingest key, which can name any event, field, value, version or system",
+    "dashboard-admin": "SQL text from a dashboard admin's session or from a program holding an admin's MCP token, sent to the workbench or the /mcp endpoint"
   },
   "customEvents": {
     "ardia:media-element": "Page-world shim names a media element for the isolated world to track; only an HTMLMediaElement is taken, and only its own playback state is read",
@@ -55,6 +58,17 @@
         "engine/chromium/src/chrome/browser/ardia/ac_ipc_router.cc#Router::Resized",
         "engine/chromium/src/chrome/browser/ardia/tests/test_ipc_frame.py#test_the_codec_speaks_the_bytes_the_rust_shell_does",
         "crates/engine-ipc/tests/wire_fixture.rs#every_refused_fixture_is_refused"
+      ],
+      "detected": false
+    },
+    {
+      "id": "test-environment:telemetry-endpoint",
+      "source": "test-environment",
+      "guard": "Only an isolated test instance may override the HTTP telemetry endpoint. The full authority before /, ? or # must contain no @ or \\ and must be 127.0.0.1 or localhost with an optional decimal port in 1..=65535.",
+      "checks": [
+        "crates/app/src/telemetry/mod.rs#telemetry::test_endpoint(",
+        "crates/telemetry/src/lib.rs#fn test_endpoint_checks_the_whole_authority",
+        "crates/telemetry/src/lib.rs#fn the_test_endpoint_is_loopback_only_and_only_for_test_instances"
       ],
       "detected": false
     },
@@ -113,12 +127,64 @@
       "detected": false
     },
     {
+      "id": "native:profile-exit-marker",
+      "source": "native",
+      "guard": "<data_dir>/profile-exit is bounded to 1,024 bytes (MAX_EXIT_MARKER_BYTES) on read and write. Reads open with Links::Refuse, require a regular file and a bounded .take(limit + 1) stream read, preserve the marker on transient open or read errors, unlink rejected symlinks, oversized files, non-UTF-8 bytes and malformed entries, and carry signals only after a successful unlink. Writes reject oversized payloads before staging, create a private staged file (0o600 on Unix) via new_private_file, and publish via durable::rename so symlinks are replaced rather than followed and partial writes never appear at the live path; cleanup failures after write or publish errors are preserved in the error. The parser requires a u64 timestamp, an exact \"0\" or \"1\" stuck flag, and a single epoch token with no trailing tokens or Unicode whitespace.",
+      "checks": [
+        "crates/profile/src/expect/marker.rs#fn read_opened",
+        "crates/profile/src/expect/marker.rs#fn write_with",
+        "crates/profile/src/expect/frustration.rs#pub fn read_exit_marker",
+        "crates/profile/src/expect/tests.rs#fn exit_marker_parser_rejects_bad_flags_trailing_tokens_and_oversized_input",
+        "crates/profile/src/expect/tests.rs#fn exit_marker_file_refuses_symlinks_caps_reads_and_restricts_mode",
+        "tools/checks/invariants/profile-exit-marker-safe-io.mjs#profile-exit marker uses bounded symlink-refusing I/O and strict parsing"
+      ],
+      "detected": false
+    },
+    {
+      "id": "feedback-report:public-home-paths",
+      "source": "feedback-report",
+      "guard": "The feedback service replaces POSIX and Windows home directory names (drive-qualified, escaped, verbatim, UNC, and file://) in report titles and descriptions before filing a public issue.",
+      "checks": [
+        "apps/site/server/lib/service.mjs#scrubForIssue(report.description)",
+        "apps/site/server/lib/service.mjs#scrubForIssue(report.title)",
+        "apps/site/server/lib/scrub.mjs#redactWindowsHomePaths",
+        "apps/site/server/test/unit.test.mjs#scrubText removes Windows home names"
+      ],
+      "detected": false
+    },
+    {
       "id": "telemetry-upload:perf-report",
       "source": "telemetry-upload",
       "guard": "stats.mjs --perf prints numbers, versions the query matched against the release pattern, and names this repository declares: the three desktop systems, new fields crates/telemetry/schema.toml declares for that event, and the freeze causes and waits on their fixed lists. A row with any other system or field is dropped (only a count of the fields is shown), any other cause or wait reads other, and text values are never printed, in the report and in --json.",
       "checks": [
         "scripts/dev/perf-stats.test.mjs#text from a forged upload never reaches the report or --json",
         "scripts/dev/perf-stats.test.mjs#the freeze causes and waits the app sends are known by name"
+      ],
+      "detected": false
+    },
+    {
+      "id": "telemetry-upload:replay-chunks",
+      "source": "telemetry-upload",
+      "guard": "Recorded site sessions are read by scripts/perf/replay.mjs and the dashboard under one set of limits (REPLAY_READ_LIMITS): 4 MiB stored per chunk, plain or gzipped, 32 MiB unpacked per chunk, 150 MiB and 400,000 events per session. Loading stops at the first chunk over a limit. replayEvents accepts only a list of objects with a finite timestamp and type; anything else is refused without repeating its text. The report holds the events as escaped JSON in a data block that its script parses, and the dashboard passes them to the player as data.",
+      "checks": [
+        "apps/site/src/data/telemetry.ts#export function replayEvents",
+        "scripts/perf/replay.test.mjs#recorded text stays data in the report, whatever markup it holds",
+        "scripts/perf/replay.test.mjs#a chunk that unpacks to too much never reaches the report",
+        "scripts/perf/replay.test.mjs#loading stops at each limit and keeps what came before it",
+        "scripts/perf/replay.test.mjs#only a list of recorded events is accepted, and a refusal never repeats the recorded text",
+        "apps/dashboard/src/server/replays.ts#function recordedEvents"
+      ],
+      "detected": false
+    },
+    {
+      "id": "dashboard-admin:read-only-sql",
+      "source": "dashboard-admin",
+      "guard": "validateReadOnlySql checks every workbench and MCP query or explain before ClickHouse sees it. It takes one statement whose first keyword, after any spaces, comments and opening parentheses, is on the read-only list. It refuses write keywords, inline SETTINGS, FORMAT, INTO OUTFILE, external table functions and comment or string syntax its lexer can't see through. Queries also run with readonly=2, so the validator is a second line.",
+      "checks": [
+        "apps/dashboard/src/server/mcp-sql.ts#export function validateReadOnlySql",
+        "apps/dashboard/src/server/mcp-sql.test.ts#blocks multi-statement smuggling, mutations, comments hiding DDL, and external table functions",
+        "apps/dashboard/src/server/mcp-sql.test.ts#comment and string syntaxes the stripper cannot see through are refused, so inline SETTINGS cannot hide",
+        "apps/dashboard/src/server/mcp-sql.test.ts#parentheses before the first keyword are skipped however they are spaced, and hide nothing"
       ],
       "detected": false
     },
@@ -365,6 +431,18 @@
       ]
     },
     {
+      "id": "windows-page-links:isolated-frame",
+      "detected": false,
+      "source": "frame",
+      "guard": "For a different renderer, only active live HTTP(S) documents in the primary frame tree with non-opaque origins on the same schemeful site can receive link settings. Fenced frames are excluded. Reports require transient activation in the sending frame. Peek and split still need a matching unspent native mouse-up for the tab. Only the main frame can request automatic other-site peeks or report themes and favicons.",
+      "checks": [
+        "engine/windows/src/ardia/win/page_links.cc#ScriptableDocument",
+        "engine/windows/src/ardia/win/page_links_session.cc#FrameCommitted",
+        "engine/windows/src/ardia/win/page_links_peek.cc#PeekLink",
+        "engine/windows/tests/isolated_links.test.mjs"
+      ]
+    },
+    {
       "id": "chromium-page-message:peekGone",
       "source": "frame",
       "guard": "Clears that frame's peek state only",
@@ -385,8 +463,10 @@
     {
       "id": "chromium-page-message:peekTrace",
       "source": "frame",
-      "guard": "Trace text for test instances only",
-      "checks": []
+      "guard": "Logged only with ARDIA_PEEK_TRACE set, with the link cut to its site",
+      "checks": [
+        "crates/app/src/peek_links.rs#fn traced"
+      ]
     },
     {
       "id": "chromium-page-message:perf",
@@ -908,8 +988,10 @@
     {
       "id": "gpui-renderer-result:pageHeaderDrag",
       "source": "page",
-      "guard": "The Chromium renderer returns a typed boolean after native DOM listener and shadow tree checks. The Objective-C bridge decodes a boolean. The shell revalidates the original document, tab, view and frame after the renderer reply and requires native left-mouse travel before moving.",
+      "guard": "The Chromium renderer returns a typed boolean after native DOM listener and shadow tree checks. The Objective-C bridge decodes a boolean. The shell revalidates the original document, tab, view and frame after the renderer reply and requires native left-mouse travel before moving. On Windows the page answers through DevTools with only true or not true, within half a second; the shell moves nothing unless the same press is still held in the same page and has travelled.",
       "checks": [
+        "crates/engine/src/desktop_ops.rs#a_page_says_whether_its_top_moves_the_window",
+        "crates/app/src/page_window_drag/windows.rs#every_order_of_answer_travel_and_release_moves_once_and_never_after_the_release",
         "crates/engine/src/macos/mod.rs#page_window_drag_eligible",
         "crates/engine/src/macos/mod.rs#page_window_drag_requires_a_boolean_renderer_reply",
         "crates/app/src/page_window_drag/macos.rs#finish_probe"
@@ -926,6 +1008,17 @@
       ],
       "findings": [
         "D5"
+      ],
+      "detected": false
+    },
+    {
+      "id": "other-app-clipboard:windowsBitmap",
+      "source": "other-app",
+      "guard": "An image another program leaves on the Windows clipboard as CF_DIB gets a BMP file header before it is decoded. Fewer than 40 bytes are refused, every sum for the pixel offset is checked for overflow, and the 12 bytes of channel masks are counted only after the 40-byte header, since later headers contain them. The bytes stay a slice of the size Windows reports for the clipboard memory; the offset only goes into the header, and the image crate refuses one past the end, a picture cut short and a header size it doesn't know",
+      "checks": [
+        "third_party/gpui/gpui_windows/src/clipboard.rs#rejects_overflowing_dib_pixel_offsets",
+        "third_party/gpui/gpui_windows/src/clipboard.rs#dib_channel_masks_follow_only_the_40_byte_header",
+        "third_party/gpui/gpui_windows/src/clipboard.rs#a_dib_cut_short_or_with_a_false_header_size_is_no_picture"
       ],
       "detected": false
     },
@@ -983,6 +1076,17 @@
         "crates/omnibox/src/suggest_request.rs#fn only_a_built_in_engine_gets_its_cookies",
         "crates/app/tests/integration/host_data.rs#fn an_extensions_suggestions_are_asked_for_without_cookies",
         "crates/omnibox/src/providers.rs#pub fn remote_request_allowed"
+      ],
+      "detected": false
+    },
+    {
+      "id": "fedcm:passiveAccountPrompt",
+      "source": "frame",
+      "guard": "Chromium mediates the identity request. The account bubble requires a widget from the requesting tab's dialog host and a visible page with room for it. A companion tab uses its owner's window.",
+      "checks": [
+        "engine/patches/chromium-fedcm-sign-in-prompt.patch#browser->GetWebContentsModalDialogHostForTab(tab_)",
+        "engine/patches/chromium-fedcm-sign-in-prompt.patch#web_contents()->GetVisibility() == content::Visibility::HIDDEN",
+        "engine/patches/build/tests/test_fedcm_sign_in_prompt.py#test_the_passive_prompt_shows_in_the_window_that_shows_its_tabs_dialogs"
       ],
       "detected": false
     },
@@ -1164,6 +1268,23 @@
         "crates/import-readers/src/chromium_search_engine.rs#fn profile_templates_require_a_search_term_and_a_fixed_web_destination",
         "crates/import-readers/src/chromium_search_engine.rs#fn an_engine_kept_only_in_web_data_comes_over"
       ]
+    },
+    {
+      "id": "import:firefox-cookie-partitions",
+      "source": "import",
+      "guard": "The Firefox cookie reader decodes only two-digit ASCII hex percent escapes and skips cookies with signed, out-of-range, or non-decimal partition ports or empty dot-separated partition host labels; the Zen sidebar reader likewise requires six ASCII hex digits for CSS gradient colors rather than accepting signed radix literals.",
+      "checks": [
+        "crates/import-readers/src/firefox.rs#fn percent_decoded(",
+        "crates/import-readers/src/firefox.rs#pub fn origin_attributes(",
+        "crates/import-readers/src/firefox.rs#pub fn partition_site(",
+        "crates/import-readers/src/firefox.rs#fn percent_escapes_require_two_hex_digits",
+        "crates/import-readers/src/firefox.rs#fn partition_ports_require_unsigned_decimal_digits",
+        "crates/import-readers/src/firefox.rs#fn partition_hosts_require_nonempty_labels",
+        "crates/import-readers/src/zen.rs#fn gradient(",
+        "crates/import-readers/src/zen.rs#fn gradient_hex_colors_require_six_hex_digits",
+        "tools/checks/invariants/import-readers-strict-hex-and-partition.mjs"
+      ],
+      "detected": false
     },
     {
       "id": "import:chromium-bookmarks-rust",
@@ -1764,6 +1885,18 @@
       "detected": false
     },
     {
+      "id": "rust-second-launch:controlReply",
+      "source": "socket",
+      "guard": "The launcher bounds reply lines by MAX_LINE. Only a connection refusal with a null id, no result and the busy code or the known capacity message allows a completed link write to return to Pending. A lost answer leaves the link Written. Retries skip Written and Opened links, and a failed reconnect can queue the entire batch only while every link is Pending.",
+      "checks": [
+        "crates/app/src/instance/mod.rs#fn is_full_refusal",
+        "crates/app/src/instance/mod.rs#fn forward_lines_before",
+        "crates/app/src/instance/unix/forward.rs#fn forward_links",
+        "crates/app/src/instance/unix/forward/retry_tests.rs#only_pending_links_can_cross_a_retry"
+      ],
+      "detected": false
+    },
+    {
       "id": "linux-second-launch:handOff",
       "source": "other-app",
       "guard": "When the Linux AppImage cannot start the sandbox, only a web-link launch with a control socket, an ardia.lock file that a shared flock probe does not find free and a compatible engine can try --ardia-hand-off-only. If the probe cannot run or open the lock, the engine decides. Before browser startup, HandOffWebLinksOnly checks the original arguments for 1 to 64 HTTP(S) links, percent-encodes the non-ASCII characters after the authority that admit_incoming_url refuses (kUnsafeRanges, equal to UNSAFE_RANGES) and each invalid UTF-8 byte there as U+FFFD, sends nothing when any link has one of those in its authority, an ASCII space, control character or DEL anywhere, an empty authority or over 32 KiB once encoded, uses the existing held ardia.lock and peer-checked socket, and exits on every outcome. For external links, Chromium singleton switches and the Linux fallback socket carry activation separately from URLs. LinkActivation accepts 1 to 1024 visible ASCII bytes, drops malformed tokens and suppresses focus for background launches. Each launch keeps its own token until routing selects the target window. Linux engine hosting the GPUI app: every app-library launch, right after the profile lock (linux-second-launch:profileLock, taken first so two cold launches never split the locks), opens the data folder's ardia-engine.lock and, only when the profile lock is its own, tries flock LOCK_EX|LOCK_NB on it before Chromium's process singleton (kept for the life of the process when taken; the file is opened O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK and refused unless it is a regular file with one name that belongs to geteuid()). A launch that finds it held goes on to Chromium's singleton, which hands it to the running browser as stock; only if this launch takes the singleton anyway (IsChromeProcess doesn't know an executable named ardia, or the singleton's links are gone) and the engine lock is still held does it hand its arguments to the running Ardia instead of opening the profile. Unless Chromium's SingletonLock named a live owner that is still starting (younger than its tenth second) before the singleton (an Ardia restarting, which still holds the engine lock while it exits), the launch first keeps the singleton for a 3-second grace (AwaitGrace, retried every 50 ms): a bare accepted connection never counts as a live Ardia, since a quitting Ardia's backlog still completes connects. A launch whose links the shell all takes (PlanLaunch), still holding the singleton, sends them as its first request to ArdiaControl.sock (peer checked as below), one open_url for a single link or one open_urls batch (LinksRequest), with the grace's end as the deadline: any reply line ends the grace, and after the release that reply is read as the batch's answer, so no link is sent twice; a hang-up or failed write keeps retrying the locks for the rest of the grace without reconnecting, becomes the browser when they free (the first link then opens as stock) and otherwise refuses with that reason without resending; a reply still pending at the grace's end is read on the same connection after the release. A launch that asks for a window (no links, --new-window, --incognito or --app, or a link the shell doesn't take) or carries a refused switch keeps retrying the locks for the whole grace even when the socket accepts. It becomes the browser, keeping the singleton, when the locks come free; while they stay held it releases the singleton before handing off. A launch without links that reached the running Ardia tests the engine lock once more before asking for a window, with a shared probe it never keeps (ProbeShared), so a launch that holds no profile lock never holds the engine lock: free by then, the Ardia quit, so it exits PROFILE_IN_USE saying to open Ardia again. The arguments are Chromium's own reading of argv (GetArgs, fixed up as StartupTabProviderImpl does, without the value of a separate --data-dir), kept only when ShellTakesUrl takes them (http, https or file, at most 32 KiB, printable) and at most 64 (TakeableUrls), and sent as one escaped one-line open_urls JSON request (OpenUrlsRequest), or open_url for one link or a batch over the 1 MiB line (OpenUrlRequest); the rest of a launch, up to 64 links and an --app link, goes as one open_window request (OpenWindowRequest), private for --incognito, and a window that opens fewer than it asked for is reported as only part of the launch. An unknown_method answer, or the launch-only refusal an Ardia from before these methods sends before running anything (kLaunchOnlyRefusal), falls back to one open_url at a time or the old answers; nothing else is resent. A launch carrying a switch Chromium must honour itself that no window stands in for (SwitchKeepsChromiumOpening minus new-window, incognito and app, read from the argv as launched, before the engine adds its own --no-startup-window, so one the launch passed counts, each argument trimmed of ASCII whitespace and -- ending the switches as Chromium's CommandLine reads them) sends nothing and is refused without waiting on the socket, after the grace. The control socket must answer SO_PEERCRED as this user and, when its pid is visible, as the pid the lock file names (PeerProblem); a peer in another pid namespace reports pid 0, and then the trust rests on the uid alone. One absolute monotonic 15-second deadline covers a non-blocking connect (an unbound socket or a full backlog is retried every 100 ms), the writes and the whole reply, read with poll and EINTR retried; a reply line over 1 MiB, JSON nested deeper than 32, a reply that isn't the matching id's opened:true (opened:<n>, at most the batch, for open_urls) or an id-null error, or a lost answer after a request ends the hand-off without resending, and every message is one printable line (Printable): control characters are escaped (\\n, \\t, \\r, \\xNN, \\u00NN for C1), invalid UTF-8, overlong forms and surrogates (including a lone \\uD800 from the peer's JSON) become U+FFFD, and a peer's text is cut to 512 bytes. An Ardia that predates the engine lock is found after the singleton by a brief flock(LOCK_SH|LOCK_NB) on ardia.lock that only the engine lock's holder takes and lets go at once; the singleton is released, after the same grace, before any longer wait or refusal. The core reads no /proc file. Every failure is one stderr line starting 'Ardia hand-off: ' that names the folder and why, and exits PROFILE_IN_USE; nothing indeterminate reads as free.",
@@ -1886,7 +2019,7 @@
     {
       "id": "linux-control-socket:peerIdentity",
       "source": "other-app",
-      "guard": "Linux GPUI app: a control-socket peer that isn't admitted launch-only is identified for the doorbell by the file it runs. After SO_PEERCRED and its start time (the peer token), control_peer::resolve opens /proc/<pid>/exe itself (the inode the process runs, not a path that can be swapped), requires a regular file with at least one link and at most 512 MiB, hashes that open file with SHA-256 in 64 KiB reads, and keeps the hash only when the file's device, inode, size, mtime and ctime didn't change while it was read, every byte up to its size was read, /proc/<pid>/exe still names the same absolute path afterwards and that path is still the same device and inode (so a process that exec'd, a file replaced or renamed over, or a path swapped meanwhile gets none), and the peer token is still alive after all of it (so a reused pid is an unknown program). That hash is the peer's cdhash, so the approval key is code:<sha256>:<path> and the doorbell offers Allow for 30 Minutes and Always Allow, saved in ArdiaControlApprovals.json as on macOS; a changed file hashes differently and is asked about again. An approval saved for a program inside a plugin's version folder (<data dir>/ProgramsV3/<plugin>/<version>/<path>) still lets that program in after a plugin update moves it to another version folder only when the new file hashes the same, the plugin and the path inside the version folder are the same, and the plugin's current link names the folder it now runs from (control_peer::carries_over); the grant stays under the saved key, so revoking it still ends it, and each such admission adds one consent-gated count (cli_socket_approvals_carried_over) with no path, name or pid. A deleted, replaced or memfd executable, one this user can't open (unreadable or a non-dumpable process), a special or oversized file, the app's own install (launched_from_own_install, admitted launch-only by path and never read) and a program that acts for others (acts_for_others: a shell, env, busybox or toybox; an interpreter such as python, node, bun, perl, ruby, php, java, mono, dotnet or osascript; a code host such as gdb, gdb-multiarch, lldb, valgrind, electron, box64, box86, FEX, rosetta, wine, the dynamic loader ld-* or ld.so, qemu-*; a relay such as socat, nc, ncat, netcat, websocat, curl, ssh, sshd, sshd-session, dropbear or systemd-socket-proxyd; matched case-insensitively on the name before its first dot as a listed root followed by nothing or a version suffix of digits, separators, at most two ABI letters and -dbg, so nc.openbsd, python3.13t, python3.12m, python3.12-dbg, lldb-18 and box64-1.0 count and box does not), whose hash says nothing about what it runs or forwards, are checked by name before anything is opened and have no cdhash, so they can only be allowed once. After hashing, a renamed copy or hard link of a runner installed under a runner's name on PATH or in /usr/local/sbin, /usr/local/bin, /usr/sbin, /usr/bin, /sbin or /bin is refused the same way (copies_a_runner: only same-size files are compared, by device and inode, then by SHA-256); a runner Ardia can't find there is keyed like any other program. That scan reads folders named by PATH, which may sit on a stalled network mount, so it runs on its own thread (within) and admission waits for it at most 2 s; with 16 scans already running (a stuck one keeps its slot) none is started, so stalled folders can't pile up threads, and a peer whose scan didn't finish in time is left unkeyed (Allow Once) and counted like an unreadable one. Only a peer whose file couldn't be read, named or hashed is counted as unhashed, deleted executables included, not one left unkeyed on purpose. Not stopped, as spec/automation.md says: Linux keeps no exec generation for a socket peer, so a process of the user's that connects and then execs an allowed program (or hands it the socket) is keyed as that program, and LD_PRELOAD or ptrace run code inside an allowed one; none of that reaches further than writing ArdiaControlApprovals.json, which the user's processes already can. Each such live peer adds one consent-gated count (control_linux_peer_unhashed) with no path, name or pid.",
+      "guard": "Linux GPUI app: a control-socket peer that isn't admitted launch-only is identified for the doorbell by the file it runs. After SO_PEERCRED and its start time (the peer token), control_peer::resolve opens /proc/<pid>/exe itself (the inode the process runs, not a path that can be swapped), requires a regular file with at least one link and at most 512 MiB, hashes that open file with SHA-256 in 64 KiB reads, and keeps the hash only when the file's device, inode, size, mtime and ctime didn't change while it was read, every byte up to its size was read, /proc/<pid>/exe still names the same absolute path afterwards and that path is still the same device and inode (so a process that exec'd, a file replaced or renamed over, or a path swapped meanwhile gets none), and the peer token is still alive after all of it (so a reused pid is an unknown program). That hash is the peer's cdhash, so the approval key is code:<sha256>:<path> and the doorbell offers Allow for 30 Minutes and Always Allow, saved in ArdiaControlApprovals.json as on macOS; a changed file hashes differently and is asked about again. An approval saved for a program inside a plugin's version folder (<data dir>/ProgramsV3/<plugin>/<version>/<path>) still lets that program in after a plugin update moves it to another version folder only when the new file hashes the same, the plugin and the path inside the version folder are the same, and the plugin's current link names the folder it now runs from (control_peer::carries_over); the grant stays under the saved key, so revoking it still ends it, and each such admission adds one consent-gated count (cli_socket_approvals_carried_over) with no path, name or pid. A deleted, replaced or memfd executable, one this user can't open (unreadable or a non-dumpable process), a special or oversized file, the app's own install (launched_from_own_install, admitted launch-only by path and never read) and a program that acts for others (acts_for_others: a shell, env, busybox, toybox or coreutils; an interpreter such as python, node, bun, perl, ruby, php, java, mono, dotnet or osascript; a code host such as gdb, gdb-multiarch, lldb, valgrind, electron, box64, box86, FEX, rosetta, wine, the dynamic loader ld-* or ld.so, qemu-*; a relay such as socat, nc, ncat, netcat, websocat, curl, ssh, sshd, sshd-session, dropbear or systemd-socket-proxyd; matched case-insensitively on the name before its first dot as a listed root followed by nothing or a version suffix of digits, separators, at most two ABI letters and -dbg, so nc.openbsd, python3.13t, python3.12m, python3.12-dbg, lldb-18 and box64-1.0 count and box does not), whose hash says nothing about what it runs or forwards, are checked by name before anything is opened and have no cdhash, so they can only be allowed once. After hashing, a renamed copy or hard link of a runner installed under a runner's name on PATH or in /usr/local/sbin, /usr/local/bin, /usr/sbin, /usr/bin, /sbin or /bin is refused the same way (copies_a_runner: only same-size files are compared, by device and inode, then by SHA-256); a runner Ardia can't find there is keyed like any other program. That scan reads folders named by PATH, which may sit on a stalled network mount, so it runs on its own thread (within) and admission waits for it at most 2 s; with 16 scans already running (a stuck one keeps its slot) none is started, so stalled folders can't pile up threads, and a peer whose scan didn't finish in time is left unkeyed (Allow Once) and counted like an unreadable one. Only a peer whose file couldn't be read, named or hashed is counted as unhashed, deleted executables included, not one left unkeyed on purpose. Not stopped, as spec/automation.md says: Linux keeps no exec generation for a socket peer, so a process of the user's that connects and then execs an allowed program (or hands it the socket) is keyed as that program, and LD_PRELOAD or ptrace run code inside an allowed one; none of that reaches further than writing ArdiaControlApprovals.json, which the user's processes already can. Each such live peer adds one consent-gated count (control_linux_peer_unhashed) with no path, name or pid.",
       "checks": [
         "crates/app/src/control_peer/linux.rs#pub(super) fn executable_digest(",
         "crates/app/src/control_peer/linux.rs#fn fingerprint(",
@@ -2121,7 +2254,17 @@
       "source": "frame",
       "guard": "Android accepts only the exact bottomControlsChanged signal from the current WebView's main frame. The signal supplies no layout values. One pending check per page re-reads the current web document after 100 ms and discards stale navigation results.",
       "checks": [
-        "mobile/shared/android/src/main/java/com/ardia/browser/WebViewPage.kt#isMainFrame && web === webView && !bottomCheckPending",
+        "mobile/shared/android/src/main/java/com/ardia/browser/WebViewPage.kt#if (isMainFrame) lookChanged(web, themeOnly = false)",
+        "mobile/shared/android/src/main/java/com/ardia/browser/WebViewPage.kt#mutableState.value.navigationGeneration != generation"
+      ],
+      "detected": false
+    },
+    {
+      "id": "phone-page:themeChanged",
+      "source": "frame",
+      "guard": "Android accepts only the exact themeChanged signal from the current WebView's main frame. The signal supplies no color or layout values. One pending check per page re-reads only theme and background colors after 100 ms and discards stale navigation results.",
+      "checks": [
+        "mobile/shared/android/src/main/java/com/ardia/browser/WebViewPage.kt#if (isMainFrame) lookChanged(web, themeOnly = true)",
         "mobile/shared/android/src/main/java/com/ardia/browser/WebViewPage.kt#mutableState.value.navigationGeneration != generation"
       ],
       "detected": false
@@ -2402,7 +2545,7 @@
     {
       "id": "rust-external-drop:ui/src/window/file_drop.rs",
       "source": "other-app",
-      "guard": "Files dropped on window chrome no closer target claims (root_drop, set on the browser window's root), or on a page owned by a regular profile: sort_dropped_files runs off the UI thread and sends a drop to the installer only when crx_paths finds every dropped path an absolute path to a regular .crx file (a mixed, missing, folder or socket drop installs nothing), never in a private window (FileDrop::message); any other drop opens only regular files, never folders or app bundles, as hostless file:// URLs (see rust-external-drop:ui/src/window/page_overlays.rs) in new tabs, the first in front; on a worker thread stage_dropped_crx opens each file once, checks that descriptor is a regular file of at most 1 GiB and copies from it into a new folder made relative to the DroppedExtensions folder's descriptor, which must be ours, 0700 and not a link; leftovers are reclaimed at launch, and only that staged copy reaches the engine's CrxInstaller, which always shows its install prompt",
+      "guard": "Files dropped on window chrome no closer target claims (root_drop, set on the browser window's root), or on a page owned by a regular profile: sort_dropped_files runs off the UI thread and sends a drop to the installer only when crx_paths finds every dropped path an absolute path to a regular .crx file (a mixed, missing, folder or socket drop installs nothing), never in a private window (FileDrop::messages reports one error per refused drop, with the private-window reason taking precedence); any other drop opens only regular files, never folders or app bundles, as hostless file:// URLs (see rust-external-drop:ui/src/window/page_overlays.rs) in new tabs, the first in front; on a worker thread stage_dropped_crx opens each file once, checks that descriptor is a regular file of at most 1 GiB and copies from it into a new folder made relative to the DroppedExtensions folder's descriptor, which must be ours, 0700 and not a link; leftovers are reclaimed at launch, and only that staged copy reaches the engine's CrxInstaller, which always shows its install prompt",
       "checks": [
         "crates/app/src/extensions.rs#pub(crate) fn install_crx_dropped_on_page",
         "crates/ui/src/host_data.rs#pub fn crx_paths",
@@ -2410,6 +2553,8 @@
         "crates/ui/src/tests/media.rs#a_drop_installs_nothing_unless_every_file_is_a_crx_on_disk",
         "crates/ui/src/window/file_drop.rs#pub fn sort_dropped_files",
         "crates/ui/src/tests/file_drop.rs#extensions_dropped_on_the_sidebar_install_only_outside_private_windows",
+        "crates/ui/src/tests/file_drop.rs#a_crx_dropped_with_other_files_says_why_and_the_others_open",
+        "crates/ui/src/tests/file_drop.rs#each_drop_target_of_a_private_window_says_why_a_crx_was_not_added",
         "crates/app/src/extensions/staging/unix.rs#pub fn stage_dropped_crx"
       ],
       "count": 2
@@ -2720,6 +2865,17 @@
       ]
     },
     {
+      "id": "sync:joining-folder-pin-address",
+      "source": "sync",
+      "guard": "A joining computer compares a folder pin's saved address only after synced_home accepts it as a web or New Tab address. A missing, deleted or refused address leaves the existing page comparison in place.",
+      "checks": [
+        "crates/sync/src/adapters/pinned/claims.rs#fn claim_pins",
+        "crates/sync/src/adapters/pinned/mod.rs#pub fn synced_home",
+        "crates/sync/src/join_claims_tests.rs#fn a_folder_pin_falls_back_to_the_page_only_without_a_usable_synced_address"
+      ],
+      "detected": false
+    },
+    {
       "id": "rust-sync-adapter:sync/src/adapters/pinned/small.rs#LettersAdapter",
       "source": "sync",
       "guard": "Port of sync-adapter:pinnedLettersAdapter.ts#pinnedLettersAdapter: at most two visible characters",
@@ -2938,7 +3094,7 @@
     {
       "id": "rust-socket-area:test",
       "source": "socket",
-      "guard": "parse_request caps and parses each line, control_admits refuses a program control isn't on for or that isn't approved, and each method's schema check (control_methods::params_problem, control_tabs::schema_problem, control_ops::parse_ops) refuses wrong types and unknown fields before dispatch; URLs pass openable_url (http, https, file, about:blank and listed ardia pages); test.pageWindowDrag answers only with ARDIA_TEST_INPUT=1 on macOS, takes x and y only as numbers from 0 to 1 and a tab the ardia command may use (table schema, tab_of), and returns only the renderer's boolean",
+      "guard": "parse_request caps and parses each line, control_admits refuses a program control isn't on for or that isn't approved, and each method's schema check (control_methods::params_problem, control_tabs::schema_problem, control_ops::parse_ops) refuses wrong types and unknown fields before dispatch; URLs pass openable_url (http, https, file, about:blank and listed ardia pages); test.pageWindowDrag answers only with ARDIA_TEST_INPUT=1 on macOS and Windows, takes x and y only as numbers from 0 to 1 and a tab the ardia command may use (table schema, tab_of), and returns only the renderer's boolean",
       "checks": [
         "crates/app/src/control_protocol.rs#pub fn parse_request",
         "crates/app/src/ipc.rs#pub(crate) fn control_admits",
@@ -3035,13 +3191,15 @@
     {
       "id": "rust-socket-area:extensions",
       "source": "socket",
-      "guard": "parse_request caps and parses each line, control_admits refuses a program control isn't on for or that isn't approved, and control_ops::table checks each method's params against its SocketMethod schema (schema::schema_problem) before it runs, refusing wrong types, out-of-range numbers and unknown fields; ids resolve only to tabs, windows and profiles the ardia command may use (kit::tab_of, window_of, profile_arg) and URLs pass openable_url",
+      "guard": "parse_request caps and parses each line, control_admits refuses a program control isn't on for or that isn't approved, and control_ops::table checks each method's params against its SocketMethod schema (schema::schema_problem) before it runs, refusing wrong types, out-of-range numbers and unknown fields; ids resolve only to tabs, windows and profiles the ardia command may use (kit::tab_of, window_of, profile_arg) and URLs pass openable_url. extensions.configure validates grantSite and revokeSite through extension_site_arg and extension_site_pattern before calling the engine (http, https or * scheme, no path beyond / or /*, no query or fragment, no control characters or wildcards over all sites, max 2,048 bytes), and the engine re-checks every request with SiteProblem before changing permissions",
       "checks": [
         "crates/app/src/control_protocol.rs#pub fn parse_request",
         "crates/app/src/ipc.rs#pub(crate) fn control_admits",
         "crates/app/src/control_ops/table.rs#pub fn checked",
         "crates/app/src/control_ops/schema.rs#hostile_inputs_never_panic_the_schema_check",
-        "crates/app/src/control_ops.rs#pub fn openable_url"
+        "crates/app/src/control_ops.rs#pub fn openable_url",
+        "crates/app/src/control_ops/extensions/sites.rs#pub(super) fn extension_site_arg",
+        "crates/state/src/extension_rules.rs#pub fn extension_site_pattern"
       ],
       "count": 7
     },
@@ -3534,6 +3692,19 @@
       "detected": false
     },
     {
+      "id": "import:firefox-key4-der",
+      "source": "import",
+      "guard": "GPUI Firefox and Zen password import parses key4.db DER PBE structures with a depth cap of 16, explicit length bounds and checked numeric decoding: Node::integer requires tag 0x02, 1 to 9 bytes (MAX_INTEGER_BYTES), a clear sign bit and checked base-256 accumulation; Node::oid requires tag 0x06, 1 to 64 bytes (MAX_OID_BYTES), no trailing continuation byte, no non-minimal leading 0x80 subidentifier byte and checked base-128 accumulation; PBES2 rejects malformed parameters before key derivation and caps iterations at MAX_PBKDF2_ITERATIONS with key length 32",
+      "checks": [
+        "crates/import-readers/src/firefox_logins.rs#fn oid(&self) -> Option<String>",
+        "crates/import-readers/src/firefox_logins.rs#fn integer(&self) -> Option<u64>",
+        "crates/import-readers/src/firefox_logins.rs#fn decrypt_pbe(",
+        "crates/import-readers/src/firefox_logins.rs#malformed_pbes2_numbers_are_refused",
+        "tools/checks/invariants/firefox-key4-der-bounds.mjs"
+      ],
+      "detected": false
+    },
+    {
       "id": "native:linux-secret-service-items",
       "source": "native",
       "guard": "GPUI on Linux reads connected accounts, plugin secrets and the sync key from Secret Service items any same-user process could write (schemas dev.ardia.linux.ConnectedAccount and dev.ardia.linux.SyncKey, matched by xdg:schema and account): a secret over 256 KiB is refused, connected-account and plugin values must be UTF-8, the sync key must be even-length hex that decodes to exactly 32 bytes before it is used, and a missing Secret Service is an error, never an empty or plaintext store",
@@ -3558,10 +3729,12 @@
     {
       "id": "native:windows-set-aside-session",
       "source": "native",
-      "guard": "After Windows' launch guard moved session.json to Recovery, the app copies it back. Any same-user process could write that folder or launch-guard.json. Recovery and the folder in it must be real folders, the folder's name an exact YYYYMMDD-HHMMSS time, and session.json a plain file, so a link is refused. At most one byte over the session limit is read, and the copy goes through the normal session checks and backups. It never replaces a session.json already in place. The folder tried is written to launch-rescue.json first. When that fails or can't be read, nothing is reopened after the guard acts, so a session that crashes Ardia can't be tried forever.",
+      "guard": "After Windows' launch guard moved session.json to Recovery, the app copies it back. Any same-user process could write that folder or launch-guard.json. Recovery and the folder in it must be real folders, the folder's name an exact YYYYMMDD-HHMMSS time, and session.json a plain file, so a link is refused. At most one byte over the session limit is read, and the copy goes through the normal session checks and backups. A file those checks refuse is never copied back; a daily or migration copy opens instead, and that counts as the try. It never replaces a session.json already in place. The folder tried is written to launch-rescue.json first. When that fails or can't be read, nothing is reopened after the guard acts, so a session that crashes Ardia can't be tried forever.",
       "checks": [
         "crates/state/src/launch_rescue.rs#fn is_stamp(",
         "crates/state/src/launch_rescue/tests/links.rs#a_linked_session_is_refused",
+        "crates/state/src/launch_rescue/tests/unusable.rs#an_unusable_set_aside_session_is_never_written_back_and_opens_a_good_copy",
+        "crates/state/src/launch_rescue/tests/unusable.rs#a_copy_opened_for_an_unusable_session_counts_as_the_try",
         "crates/state/src/launch_rescue/tests.rs#only_the_newest_folder_with_an_exact_timestamp_counts",
         "crates/state/src/launch_rescue/tests.rs#a_damaged_memory_of_the_try_counts_as_a_try"
       ],
@@ -3582,7 +3755,7 @@
     {
       "id": "control-pipe:windowsPeerIdentity",
       "source": "other-app",
-      "guard": "GPUI on Windows: a control-pipe client is identified for the doorbell by the file it runs. Its pid (GetNamedPipeClientProcessId) and creation time make the peer token, checked again after hashing and at every answer, so a reused pid is an unknown program. The image path (QueryFullProcessImageNameW) is opened sharing reads only, so nothing can write, rename or replace that file while it is checked, the open file must really be at that path (GetFinalPathNameByHandleW, so a folder swapped for a junction can't lend its file), and the process must still name the same path once it is open. That open file, at most 512 MiB, is hashed with SHA-256, so the approval key is code:<sha256>:<path>; hashing stops when the client leaves or Ardia quits. A program that acts for others (acts_for_others, with the Windows hosts such as cmd, powershell, wscript, mshta, rundll32 and py), a copy of one found in a PATH folder on a local drive, a program on a network drive (its file is never hashed), and one that can't be opened or read have no hash and can only be allowed once. The PATH scan runs on its own thread for at most 2 s and is left behind as soon as the client leaves or Ardia quits, and a program whose scan didn't finish can only be allowed once. The doorbell says that Ardia doesn't check signatures on Windows, and its default button is Don't Allow, so Enter or Escape meant for a page never lets a program in. Not stopped: Authenticode isn't read (#8065); a renamed copy of a shell or script host that was altered, or whose original isn't in a local PATH folder, is keyed like any program; the pid is the one that opened the pipe, so a handle passed to another process keeps its opener's identity; code injected into an allowed program, or a file changed between mapping and process start, runs as that program; and the user's processes can write ArdiaControlApprovals.json.",
+      "guard": "GPUI on Windows: a control-pipe client is identified for the doorbell by the file it runs. Its pid (GetNamedPipeClientProcessId) and creation time make the peer token, checked again after hashing and at every answer, so a reused pid is an unknown program. The image path (QueryFullProcessImageNameW) is opened sharing reads only, so nothing can write, rename or replace that file while it is checked, the open file must really be at that path (GetFinalPathNameByHandleW, so a folder swapped for a junction can't lend its file), and the process must still name the same path once it is open. That open file, at most 512 MiB, is hashed with SHA-256, so the approval key is code:<sha256>:<path>; hashing stops when the client leaves or Ardia quits. A program that acts for others (acts_for_others, with the Windows hosts such as cmd, powershell, wscript, mshta, rundll32 and py), a copy of one found in a PATH folder on a local drive, a program on a network drive (its file is never hashed), and one that can't be opened or read have no hash and can only be allowed once. The PATH scan splits raw UTF-16 PATH entries with split_windows_search_path_units so stray or unclosed quotes never swallow later runner folders or break scanning with ERROR_INVALID_NAME, while properly quoted entries containing semicolons and ill-formed UTF-16 code units stay intact. The PATH scan skips folders blocked by Windows' redirection trust policy (ERROR_UNTRUSTED_MOUNT_POINT) or untraversable reparse points while continuing to scan remaining PATH folders, and fails closed on unexpected folder, entry, or same-size runner open errors. The PATH scan runs on its own thread for at most 2 s and is left behind as soon as the client leaves or Ardia quits, and a program whose scan didn't finish can only be allowed once. The doorbell says that Ardia doesn't check signatures on Windows, and its default button is Don't Allow, so Enter or Escape meant for a page never lets a program in. Not stopped: Authenticode isn't read (#8065); a renamed copy of a shell or script host that was altered, or whose original isn't in a local PATH folder, is keyed like any program; the pid is the one that opened the pipe, so a handle passed to another process keeps its opener's identity; code injected into an allowed program, or a file changed between mapping and process start, runs as that program; and the user's processes can write ArdiaControlApprovals.json.",
       "checks": [
         "crates/app/src/control_peer/windows.rs#pub(crate) fn peer_token(",
         "crates/app/src/control_peer/windows.rs#pub(super) fn pinned_image(",
@@ -3590,11 +3763,18 @@
         "crates/app/src/control_peer/scan.rs#a_stuck_scan_is_left_behind_and_told_to_stop_as_soon_as_the_program_leaves",
         "crates/app/src/control_peer/windows.rs#pub(crate) fn resolve(",
         "crates/app/src/control_peer/mod.rs#a_windows_program_is_named_by_its_file_and_a_host_for_other_code_is_never_remembered",
+        "crates/app/src/control_peer/mod.rs#a_windows_runner_scan_skips_unsearchable_junctions_and_keeps_unexpected_errors_fail_closed",
+        "crates/app/src/control_peer/mod.rs#pub fn split_windows_search_path_units(",
+        "crates/app/src/control_peer/mod.rs#a_windows_search_path_keeps_quoted_semicolons_and_recovers_folders_after_stray_quotes",
+        "crates/app/src/control_peer/mod.rs#a_windows_search_path_splitter_upholds_invariants_across_all_quote_and_root_combinations",
         "crates/app/src/control_peer/tests/windows.rs#a_windows_program_is_keyed_by_the_hash_of_the_file_it_runs_and_rings_until_approved",
         "crates/app/src/control_peer/tests/windows.rs#a_file_put_where_a_running_windows_program_was_never_lends_it_its_identity",
         "crates/app/src/control_peer/tests/windows.rs#a_file_reached_through_a_swapped_folder_never_stands_in_for_a_program",
         "crates/app/src/control_peer/tests/windows.rs#a_program_file_cannot_be_moved_or_written_while_it_is_checked",
         "crates/app/src/control_peer/tests/windows.rs#a_renamed_copy_of_a_windows_shell_can_only_be_allowed_once",
+        "crates/app/src/control_peer/tests/windows.rs#a_blocked_path_junction_is_skipped_while_later_runners_and_unexpected_errors_still_apply",
+        "crates/app/src/control_peer/tests/windows.rs#a_stray_closing_quote_does_not_hide_later_runner_folders",
+        "crates/app/src/control_peer/tests/windows.rs#a_shell_after_a_stray_quote_still_blocks_a_remembered_approval",
         "crates/app/src/control_peer/tests/windows.rs#a_windows_program_that_ended_or_whose_pid_was_reused_is_unknown",
         "crates/app/src/control_doorbell/prompt.rs#the_desktop_prompt_offers_the_mac_choices_and_enter_never_lets_a_program_in",
         "crates/app/src/control_doorbell/prompt.rs#a_question_that_ended_leaves_the_window_free_for_the_next_one"
@@ -4251,12 +4431,18 @@
     {
       "id": "programmable-plugin:bundled-extension-access",
       "source": "plugin",
-      "guard": "Discovery reads bundled unpacked or CRX3 extension manifests through confined paths, caps packages at 64 MiB and manifest.json at 256 KiB before ZIP extraction, and includes permissions, host permissions, optional permissions and content-script matches in the reviewed capability hash and disclosure. Staging checks the copied manifest against reviewed permissions before injecting the bridge. Independent extension and script grants remove their runtime contributions and bridge access while retaining importable modules and plugin UI grants; reconciliation removes owned extensions through the existing journal.",
+      "guard": "Discovery reads bundled unpacked or CRX3 extension manifests through confined paths, caps packages at 64 MiB and manifest.json at 256 KiB before ZIP extraction, opens CRX3 archives with Archive::open_unambiguous (validating the EOCD comment length against the archive tail and refusing any later EOCD signature, mismatched central-directory end, or ZIP64 locator 20 bytes before the EOCD so Chromium's minizip cannot read a different manifest), and includes permissions, host permissions, optional permissions and content-script matches in the reviewed capability hash and disclosure. Staging checks the copied manifest against reviewed permissions before injecting the bridge. Independent extension and script grants remove their runtime contributions and bridge access while retaining importable modules and plugin UI grants; reconciliation removes owned extensions through the existing journal.",
       "checks": [
         "crates/app/src/plugins/v3/extension_access.rs#pub fn permissions(",
         "crates/app/src/plugins/v3/extension_access.rs#pub fn load(",
+        "crates/app/src/plugins/v3/extension_access.rs#fn ambiguous_crx_packages_are_refused_by_permission_discovery(",
         "crates/app/src/plugins/v3/pillars.rs#pub fn new(",
-        "crates/app/src/plugins/v3/tests.rs#fn bundled_extension_permissions_are_reviewed_and_page_access_is_revocable("
+        "crates/app/src/plugins/v3/tests.rs#fn bundled_extension_permissions_are_reviewed_and_page_access_is_revocable(",
+        "crates/import-readers/src/zip.rs#pub fn open_unambiguous(",
+        "crates/import-readers/src/zip.rs#fn end_record(",
+        "crates/import-readers/src/zip.rs#fn eocd_comment_length_must_match_the_archive_tail(",
+        "crates/import-readers/src/zip.rs#fn an_archive_with_a_second_directory_is_refused_when_opened_unambiguously(",
+        "tools/checks/invariants/zip-eocd-comment-length.mjs"
       ],
       "detected": false
     },
@@ -4306,6 +4492,7 @@
         "crates/app/src/plugins/v3/crx.rs#pub fn id_for_path(",
         "crates/app/src/plugins/v3/journal.rs#pub fn swap_pending(",
         "engine/chromium/src/chrome/browser/ardia/ac_extensions_reload.cc#AC_PROFILE_CALL(ac_extensions_reload)",
+        "engine/chromium/src/chrome/browser/ardia/ac_extensions_reload.cc#void ReloadExtension(",
         "engine/chromium/src/chrome/browser/ardia/ac_extensions_reload.cc#ParsedReload ParseForReload(",
         "crates/app/src/plugins/v3/bridge_shim.rs#pub fn worker_inside(",
         "crates/app/src/plugins/v3/bridge_shim.rs#pub fn write_new(",
@@ -4520,6 +4707,18 @@
         "crates/mobile-store/src/legacy.rs#pub const EXPO_SCHEMA_VERSION",
         "crates/mobile-store/src/legacy/read.rs#fn decode_state(",
         "crates/mobile-store/tests/integration/store.rs#fn a_corrupt_or_newer_or_missing_expo_database_is_left_alone("
+      ],
+      "detected": false
+    },
+    {
+      "id": "mobile-core:entryLists",
+      "source": "phone-legacy",
+      "guard": "Imported lists of sites with blocking off, chosen filter lists and dark page choices must be a JSON array or object of at most 4 MiB. Only clean entries of the right type become active, at most 10,000 sites, 1,000 filter lists and 4,096 dark page choices. Entries that fail this stay stored as raw JSON and never reach the apps.",
+      "checks": [
+        "crates/browsing/src/settings/kept_entries.rs#pub(super) fn read(",
+        "crates/browsing/src/settings/mod.rs#pub fn can_import(",
+        "crates/browsing/src/settings/tests.rs#fn hosts_and_dark_pages_past_the_limit_stay_stored(",
+        "crates/mobile-store/tests/integration/sites.rs#fn an_unreadable_host_or_filter_id_hides_only_itself_and_survives_every_save("
       ],
       "detected": false
     },
@@ -4802,6 +5001,20 @@
         "apps/ios/ArdiaUI/Sources/ArdiaShell/Model/AppModel.swift#public func editAddress",
         "apps/ios/ArdiaUI/Tests/ArdiaShellTests/AddressEditingTests.swift#every page address reaches search through editAddress",
         "tools/checks/invariants/addresses-are-readable.mjs#no label shows a raw address"
+      ],
+      "detected": false
+    },
+    {
+      "id": "ardia-cli:controlSocketServer",
+      "source": "socket",
+      "guard": "ardia browse says hello on Ardia's control socket only after it checks the server at the other end of the connection. macOS and Linux: the path must be a socket of the user's by lstat, a step apart from the connect, and the connected server must have the user's uid and the pid ArdiaControl.json names (SO_PEERCRED, LOCAL_PEERPID). Windows: the connected pipe's server process must have the user's SID and that pid; there is no lstat or uid check. On Linux a server outside the CLI's PID namespace has peer pid 0, which servedByPid accepts only while hidesPids finds the CLI in a PID namespace other than the initial one; everywhere else 0 never matches. A CLI running as the overflow uid 65534, for which every unmapped user looks like itself, gets no such exception. On macOS and Linux a recorded pid that can't be signalled, or on Linux can't be found from such a namespace, must also pass these checks on a socket (verifiedSocket) before a command uses the control file. Windows has no such probe, and the idle daemon's instance check skips it: it only compares the file's identity and sends nothing. What it doesn't stop: a recorded pid that is running skips that probe, in a namespace also when it is an unrelated process with the same number; a process of the user's inside the namespace whose pid equals the recorded one passes as Ardia; 0 can't tell two Ardias of one user apart; and with an endpoint named by --port, --ws or their environment variables no pid is known, so only the server's user is checked. The port and generation are compared with the control file only after control.devtoolsEndpoint grants an endpoint. When Ardia answers unknown_method, or on macOS and Linux when it never got a connection (no socket, one nothing accepts on, a full one, or one another Ardia serves), fromControl uses the file's own token and port without that comparison. On macOS and Linux a path that isn't a socket of the user's never falls back.",
+      "checks": [
+        "plugins/cli/ts/src/pid-namespace.ts#export function hidesPids(",
+        "plugins/cli/ts/src/pid-namespace.ts#export function servedByPid(",
+        "plugins/cli/ts/src/browse/endpoint.ts#function verifiedSocket(",
+        "plugins/cli/ts/src/browse/daemon/announce.ts#export function servedBy(",
+        "plugins/cli/ts/src/windows-pipe.ts#GetNamedPipeServerProcessId(this.handle",
+        "tools/checks/invariants/cli-peer-pid-one-check.mjs#the ardia command compares a socket's peer pid only through servedByPid"
       ],
       "detected": false
     }

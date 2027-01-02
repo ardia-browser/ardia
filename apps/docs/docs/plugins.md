@@ -90,7 +90,9 @@ Click a plugin in Settings › Plugins to open its page. It shows:
 ### Turn off or remove a plugin
 
 - **Turn it off** with the switch on its page. Everything it added goes away at once, and settings it changed go back.
-- **Remove it** with **Remove…** on its page. For an official plugin, this removes its download and its commands on your PATH, and keeps its data, so installing it again picks up where you left off.
+- **Remove an official plugin** with **Remove…** on its page. This removes its download and its commands on your PATH and keeps its data.
+- **Remove a plugin of your own** with **Remove…** if it's installed in the `Plugins` folder of Ardia's [data folder](./troubleshooting.md#where-ardia-keeps-your-data). Ardia deletes the plugin's folder, revokes its access and asks the system to delete its saved secrets, such as sign-ins, in the background. If Ardia can't save that the access was revoked, Settings says so, and a copy with the same ID may get that access again after a restart. Settings warns you if the system refuses or doesn't answer. Those secrets may still be there. Copies with the same ID share secrets. Other plugin data stays.
+- A plugin in your [config folder](./config.md) has no **Remove…** button. Deleting its folder yourself or running `ardia plugins remove` while Ardia is closed keeps its saved secrets.
 
 From the terminal:
 

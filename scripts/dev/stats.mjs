@@ -7,6 +7,7 @@ import { NO_BUILD_IDS, crashedVersion } from "./agent/release-baseline.mjs";
 import { publishedBuilds } from "./agent/release-health.mjs";
 import { perfReport } from "./perf-stats.mjs";
 import { github, readCache } from "./stats/github.mjs";
+import { changesSince, snapshot } from "./stats/last-check.mjs";
 import { RELEASE_VERSION } from "./stats/queries.mjs";
 import { parseSince } from "./stats/since.mjs";
 import { buildVersions } from "./symbols/build-versions.mjs";
@@ -265,15 +266,7 @@ if (head) {
 }
 
 const previous = readCache(STATE);
-const current = {
-  at: now,
-  visitors: data.headline?.allTime,
-  downloadClickers: data.headline?.downloadsAll,
-  dmg: gitHub?.dmg,
-  zips: gitHub?.zips,
-  firstLaunches: data.copies?.firstLaunches,
-  stars: gitHub?.stars,
-};
+const current = snapshot({ now, headline: data.headline, copies: data.copies, gitHub });
 data.previous = previous;
 
 const n = (x) => (x ?? "?").toLocaleString("en-US");
@@ -290,7 +283,6 @@ const duration = (ms) => {
   return `${Math.round(m / 1440)} days`;
 };
 const list = (pairs) => pairs.map(([k, v]) => `${k} ${n(v)}`).join(", ");
-const delta = (a, b) => (a == null || b == null ? null : a - b);
 const signed = (x) => (x > 0 ? `+${n(x)}` : x < 0 ? `−${n(-x)}` : "±0");
 
 function trendLine(b) {
@@ -365,15 +357,7 @@ function report() {
     }
   }
   if (previous) {
-    const parts = [
-      ["visitors", delta(current.visitors, previous.visitors)],
-      ["download clickers", delta(current.downloadClickers, previous.downloadClickers)],
-      ["DMG downloads", delta(current.dmg, previous.dmg)],
-      ["update zips", delta(current.zips, previous.zips)],
-      ["first launches", delta(current.firstLaunches, previous.firstLaunches)],
-      ["stars", delta(current.stars, previous.stars)],
-    ].filter(([, d]) => d != null);
-    out.push("", `**Since the last check** (${whenLabel(previous.at)}, ${duration(now - previous.at)} ago): ${parts.map(([k, d]) => `${k} ${signed(d)}`).join(", ")}`);
+    out.push("", `**Since the last check** (${whenLabel(previous.at)}, ${duration(now - previous.at)} ago): ${changesSince(previous, current).map(([k, d]) => `${k} ${signed(d)}`).join(", ")}`);
   }
   if (problems.length) out.push("", `**Couldn't fetch:** ${problems.join("; ")}`);
   return out.join("\n");

@@ -7,7 +7,7 @@ import { OWNERS, register, SKIPPED } from "../commands/index.ts";
 import { canonical } from "../engine/command.ts";
 import { ACTION_NOT_FOLLOWED, actionNotFollowed } from "../engine/heal.ts";
 import { type Healed, runHealed } from "../engine/step.ts";
-import { normalizeUrl, parse, UnknownFlag } from "../commands/parse.ts";
+import { need, normalizeUrl, parse, SCRIPT_USAGE, scriptWordLimit, UnknownFlag } from "../commands/parse.ts";
 import { BrowseError, ConnectionLost, OutcomeUnknown, Usage } from "../daemon-errors.ts";
 import { MUTATING } from "../daemon/names.ts";
 import { safeCode } from "../codes.ts";
@@ -724,6 +724,7 @@ function confirmedClosed(state: State): Map<string, ClosedTab> {
 
 async function serveParallelOpenTab(run: ScriptRun, words: string[], index: number, activateRequested: boolean, keepBackground: boolean): Promise<Answer> {
   const [options, args] = parse(words.slice(2), { "--label": "value", "--profile": "value", "--background": "bool", "--lean": "bool", "--instant-motion": "bool", "--show": "bool" });
+  need(args, 0, "tab new [url]", 1);
   const label = (options["label"] as string | undefined) ?? null;
   const profile = (options["profile"] as string | undefined) ?? null;
   if (profile === "") throw new Usage(PROFILE_NEEDS_NAME);
@@ -1748,7 +1749,8 @@ export const SCRIPT_ALIASES = { "-f": "--file", "-e": "--eval", "-c": "--eval" }
 export const REPL_RESET_TEXT = "✓ REPL scope reset: its variables and $out values are gone, and $out numbering starts again at $out1";
 
 export async function cmdScript(ctx: Ctx, argv: string[]): Promise<Result> {
-  const [options] = parse(argv, SCRIPT_FLAGS, SCRIPT_ALIASES);
+  const [options, words] = parse(argv, SCRIPT_FLAGS, SCRIPT_ALIASES);
+  if (words.length > scriptWordLimit(options)) throw new Usage(SCRIPT_USAGE);
   const reset = Boolean(options["reset"] || ctx.options["reset"]);
   const repl = reset || Boolean(options["repl"] || options["persist"] || ctx.options["repl"] || ctx.options["persist"]);
   const autoClose = Boolean(options["close"] || options["ephemeral"] || options["cleanup"] || ctx.options["ephemeral"]);

@@ -141,7 +141,10 @@ pub fn settle_retired(doc: &mut SyncDoc, state: &BrowserState) -> Retired {
         let here = state.profiles.contains_key(&ProfileId::new(id.as_str()));
         match doc.profiles.get(&id) {
             _ if here => out.superseded.push(id),
-            None => out.unlinked.push(id),
+            None => {
+                out.changed |= super::profile_sync::note_deleted(doc, &id);
+                out.unlinked.push(id);
+            }
             Some(_) => out.changed |= retire_deleted_profile(doc, &id),
         }
     }

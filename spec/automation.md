@@ -414,12 +414,13 @@ clipboard writes, internal pages). That is the point of it, and it is opt-in beh
 | `user.idle`, `user.active` * | `idle` (threshold, s) |
 | `page.error` | `windowId`, `tabId`, `profile`, `url`, `status` |
 | `bookmarks.changed` | `profile`, `added`, `changed`, `removed` (bookmark ids, at most 1000 each), `count` |
-| `history.removed` | accepted by `subscribe`, not currently sent |
+| `history.removed` | `profiles` (every profile that shares that history), `all`, `ranges` (`since`, `before` in ms; `before` is exclusive, null when the range has no end), `urls` |
 | `download.changed` | `id`, `change` (`added`/`updated`/`removed`), `state`, `paused`, `dangerous`, `awaitsKeep`, `filename`, `profile` |
-| `profile.changed` | `profile`, `change` (`created`/`updated`/`removed`), `name`, `keys` (what changed, `default` when it became the default); or `change: "reordered"`, `order` |
+| `profile.changed` | `profile`, `change` (`created`/`updated`/`removed`), `name`, and `keys` (what changed) when `updated` |
 | `permission.prompted` | `windowId`, `tabId`, `id`, `origin`, `permissions`, `queued` |
 | `password.prompted` * | `windowId`, `tabId`, `origin`, `state`, `username`, `usernames` |
 | `menu.opened` | `id`, `kind` (`page`: a context menu a hidden Ardia captured), `windowId`, `tabId`, `items` (a count) |
+| `challenge.shown`, `challenge.cleared` * | `windowId`, `tabId`, `profile`, `url`, `title`, `provider`, `kind`, `state` (`spec/control-socket.md` › Seeing a bot challenge) |
 
 \* Named-only: `"*"` never includes them; a subscriber names each one. Notification text never goes into a hook's
 environment (no `ARDIA_TITLE`, no `ARDIA_URL`) and the runner never logs it.
@@ -436,8 +437,13 @@ environment (no `ARDIA_TITLE`, no `ARDIA_URL`) and the runner never logs it.
   time of the last document commit (`committedAt`) and the main frame's HTTP status (`httpStatus`); a new
   `committedAt` is a document navigation, a new URL alone is same-document.
 - `bookmarks.changed` is one event per profile per change, for a title, address, folder or order change, never for
-  a favicon or a profile's bookmarks loading. `history.removed` is accepted by `subscribe` but not currently sent.
-  `download.changed` skips progress: it's sent when a download starts, finishes, fails, pauses, resumes or is
+  a favicon or a profile's bookmarks loading.
+- `history.removed` passes on each deletion the engine reports, whatever asked for it: the History page, the command bar,
+  Clear Browsing Data, `history.remove` and `history.clear`, sync, an extension or Chromium's own expiry. Removed pages
+  are named in `urls`, and a large removal arrives as several events. `all` and `ranges` name no pages, so a client that
+  keeps a list asks `history.search` again. Nothing is sent for what `history.search` never lists, such as a page seen
+  only in a WebKit tab, or for a deletion before the profile's history has loaded.
+- `download.changed` skips progress: it's sent when a download starts, finishes, fails, pauses, resumes or is
   removed, or when it turns dangerous or waits to be kept.
 - `page.error` is sent once per committed main-frame document whose status is 400 to 599: never for subframes,
   same-document changes, cancelled or stale commits. Builds whose engine doesn't report `httpStatus` send none.

@@ -1,3 +1,4 @@
+import { formatCounted, formatMs } from "../../lib/format";
 import { windowFor, type RangeKey } from "../../lib/range";
 import { THRESHOLDS, type RuleKey } from "../../lib/thresholds";
 import { compareVersions, isEligibleStableVersion, isPublishedVersion, isReleaseVersion } from "../../lib/versions";
@@ -25,7 +26,6 @@ export type Item = {
 };
 
 const pct = (n: number | null | undefined, digits = 1) => (n == null ? "–" : `${(n * 100).toFixed(digits)}%`);
-const ms = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)} s` : `${Math.round(n)} ms`);
 const whole = (n: number) => new Intl.NumberFormat("en-US").format(Math.round(n));
 const RANK: Record<Severity, number> = { high: 0, medium: 1, low: 2 };
 
@@ -105,7 +105,7 @@ export async function attention(range: RangeKey, signal?: AbortSignal) {
           rule: "crash-new",
           severity: "high",
           title: `New crash on ${latest.version}: ${s.type}${s.signal ? ` (${s.signal})` : ""}`,
-          value: `${whole(on.count)} ${on.count === 1 ? "crash" : "crashes"}, ${whole(s.people)} ${s.people === 1 ? "person" : "people"}`,
+          value: `${formatCounted(on.count, "crash", "crashes")}, ${formatCounted(s.people, "person", "people")}`,
           comparison: `Not seen on any earlier version. Top frames: ${s.signature}`,
           to: "/health",
           score: on.count,
@@ -140,7 +140,7 @@ export async function attention(range: RangeKey, signal?: AbortSignal) {
           rule: "unclean",
           severity: diff >= 0.05 ? "high" : "medium",
           title: `Unclean exits up on ${launches.newest.version}`,
-          value: `${pct(launches.newest.uncleanRate)} of ${whole(launches.newest.launches)} launches followed an unclean exit`,
+          value: `${pct(launches.newest.uncleanRate)} of ${formatCounted(launches.newest.launches, "launch", "launches")} followed an unclean exit`,
           comparison: `${launches.previous.version}: ${pct(launches.previous.uncleanRate)} of ${whole(launches.previous.launches)}, +${(diff * 100).toFixed(1)} pts`,
           to: "/health",
           score: diff * 100,
@@ -157,7 +157,7 @@ export async function attention(range: RangeKey, signal?: AbortSignal) {
         rule: "unclean",
         severity: "medium",
         title: `${v.version} exits uncleanly often`,
-        value: `${pct(v.uncleanRate)} of ${whole(v.launches)} launches followed an unclean exit (${whole(v.uncleanPeople)} people)`,
+        value: `${pct(v.uncleanRate)} of ${formatCounted(v.launches, "launch", "launches")} followed an unclean exit (${formatCounted(v.uncleanPeople, "person", "people")})`,
         comparison: launches.newest?.uncleanRate != null ? `Newest stable ${launches.newest.version}: ${pct(launches.newest.uncleanRate)}` : `Threshold ${pct(THRESHOLDS.uncleanNightly, 0)}`,
         to: "/health",
         score: (v.uncleanRate ?? 0) * 100,
@@ -170,10 +170,10 @@ export async function attention(range: RangeKey, signal?: AbortSignal) {
     const enough = (q: Quantiles | null) => !!q && q.count >= THRESHOLDS.minPerfSamples;
     const d = THRESHOLDS.perfMinDelta;
     const metrics: { key: string; label: string; pick: (r: (typeof p.versions)[number]) => Quantiles | null; format: (n: number) => string; minDelta: number }[] = [
-      { key: "warm", label: "Normal launch", pick: (r) => r.warm, format: ms, minDelta: d.launch },
-      { key: "first", label: "First launch after update", pick: (r) => r.first, format: ms, minDelta: d.launch },
-      { key: "omnibox", label: "Omnibox p50", pick: (r) => r.omnibox50, format: ms, minDelta: d.omnibox },
-      { key: "switch", label: "Profile switch", pick: (r) => r.switching, format: ms, minDelta: d.switch },
+      { key: "warm", label: "Normal launch", pick: (r) => r.warm, format: formatMs, minDelta: d.launch },
+      { key: "first", label: "First launch after update", pick: (r) => r.first, format: formatMs, minDelta: d.launch },
+      { key: "omnibox", label: "Omnibox p50", pick: (r) => r.omnibox50, format: formatMs, minDelta: d.omnibox },
+      { key: "switch", label: "Profile switch", pick: (r) => r.switching, format: formatMs, minDelta: d.switch },
       { key: "memory", label: "Memory", pick: (r) => r.memory, format: (n) => `${whole(n)} MB`, minDelta: d.memory },
     ];
     const published =
@@ -207,7 +207,7 @@ export async function attention(range: RangeKey, signal?: AbortSignal) {
             rule: "perf",
             severity: "medium",
             title: `${m.label} regressed on ${pair.newest.version}`,
-            value: `${m.format(a.p50)} median, ${whole(a.count)} samples`,
+            value: `${m.format(a.p50)} median, ${formatCounted(a.count, "sample")}`,
             comparison: `${pair.previous.version}: ${m.format(b.p50)}, +${Math.round((a.p50 / b.p50 - 1) * 100)}%`,
             to: "/performance",
             score: a.p50 / b.p50,
@@ -224,8 +224,8 @@ export async function attention(range: RangeKey, signal?: AbortSignal) {
         rule: "first-launch",
         severity: "medium",
         title: `First launch after an update is ${(first.p50 / warm.p50).toFixed(1)}× slower`,
-        value: `${ms(first.p50)} median to usable, against ${ms(warm.p50)} for a normal launch`,
-        comparison: firstCold && firstCold.count >= 5 ? `First and cold: p90 ${ms(firstCold.p90)} over ${whole(firstCold.count)} launches` : `p90 ${ms(first.p90)} over ${whole(first.count)} launches`,
+        value: `${formatMs(first.p50)} median to usable, against ${formatMs(warm.p50)} for a normal launch`,
+        comparison: firstCold && firstCold.count >= 5 ? `First and cold: p90 ${formatMs(firstCold.p90)} over ${formatCounted(firstCold.count, "launch", "launches")}` : `p90 ${formatMs(first.p90)} over ${formatCounted(first.count, "launch", "launches")}`,
         to: "/performance",
         score: first.p50 / warm.p50,
       });
@@ -274,8 +274,8 @@ export async function attention(range: RangeKey, signal?: AbortSignal) {
           rule: "retention",
           severity: "medium",
           title: "Day-1 retention fell for the newest cohort",
-          value: `${pct(rate, 0)} of ${whole(latest.size)} opted-in people came back the next day`,
-          comparison: `${pct(prior, 0)} across the ${before.length} cohorts before`,
+          value: `${pct(rate, 0)} of ${formatCounted(latest.size, "opted-in person", "opted-in people")} came back the next day`,
+          comparison: `${pct(prior, 0)} across the ${formatCounted(before.length, "cohort")} before`,
           to: "/funnels",
           score: prior - rate,
         });
@@ -299,7 +299,7 @@ export async function attention(range: RangeKey, signal?: AbortSignal) {
         rule: "friction",
         severity: fresh ? "medium" : "low",
         title: `${fresh ? "New" : "Growing"} ${s.kind === "Rage" ? "rage-click" : s.kind === "Swipe" ? "dead-swipe" : "dead-click"} spot on ${s.path}`,
-        value: `${name}: ${whole(s.people)} people${s.rate !== null ? `, ${s.rate.toFixed(1)} per 100 page visitors` : ""}`,
+        value: `${name}: ${formatCounted(s.people, "person", "people")}${s.rate !== null ? `, ${s.rate.toFixed(1)} per 100 page visitors` : ""}`,
         comparison: fresh ? "None the period before" : `${s.previousRate?.toFixed(1)} per 100 the period before`,
         to: "/site",
         score: s.people,
@@ -316,7 +316,7 @@ export async function attention(range: RangeKey, signal?: AbortSignal) {
         severity: g.where === "app" ? "medium" : "low",
         title: `New ${g.where} error: ${g.type}`,
         value: `${g.message.slice(0, 120) || "(no message)"}`,
-        comparison: `${whole(g.count)}× by ${whole(g.people)} ${g.people === 1 ? "person" : "people"}, first seen in this range${g.versions[0] ? `, most on ${g.versions[0].version}` : ""}`,
+        comparison: `${whole(g.count)}× by ${formatCounted(g.people, "person", "people")}, first seen in this range${g.versions[0] ? `, most on ${g.versions[0].version}` : ""}`,
         to: "/errors",
         score: g.count,
         origin: g.where === "site" ? "site" : "app",
@@ -327,8 +327,8 @@ export async function attention(range: RangeKey, signal?: AbortSignal) {
         key: "error-more",
         rule: "errors",
         severity: "low",
-        title: `${fresh.length - 3} more new error groups`,
-        value: `${whole(fresh.slice(3).reduce((s, g) => s + g.count, 0))} events`,
+        title: formatCounted(fresh.length - 3, "more new error group"),
+        value: formatCounted(fresh.slice(3).reduce((s, g) => s + g.count, 0), "event"),
         comparison: "Not known noise, first seen in this range",
         to: "/errors",
         score: 0,

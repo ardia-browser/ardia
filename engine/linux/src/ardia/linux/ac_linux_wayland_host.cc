@@ -298,6 +298,17 @@ bool PlaceWaylandPage(BrowserWindowInterface* browser,
 #endif
 }
 
+void SizeHiddenWaylandPage(BrowserWindowInterface* browser,
+                           const gfx::Size& logical_size) {
+#if BUILDFLAG(SUPPORTS_OZONE_WAYLAND)
+  const gfx::AcceleratedWidget widget = WidgetOf(browser);
+  if (widget != gfx::kNullAcceleratedWidget) {
+    ui::ArdiaWaylandHostedSetGeometry(widget, logical_size,
+                                      gfx::Rect(logical_size), false);
+  }
+#endif
+}
+
 float WaylandUiScale(gfx::NativeWindow native) {
 #if BUILDFLAG(SUPPORTS_OZONE_WAYLAND)
   const gfx::AcceleratedWidget widget = WidgetOfNative(native);

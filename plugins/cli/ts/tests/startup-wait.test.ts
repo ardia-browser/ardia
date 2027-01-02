@@ -41,6 +41,14 @@ test("ps elapsed times parse in every form ps prints", () => {
   expect(elapsedSeconds("soon")).toBeNull();
 });
 
+test("an Ardia that has ended but still has a row in ps is not running", () => {
+  const pid = process.pid + 1;
+  const linux = (state: string) => browserProcesses(`${pid} ${state} 00:03 chrome`, "linux", () => "/usr/lib/ardia/chrome");
+  for (const state of ["Z", "Zl", "X", "x"]) expect(linux(state)).toEqual({ running: false });
+  for (const state of ["R", "Ssl", "D", "T"]) expect(linux(state)).toEqual({ running: true, uptime: 3 });
+  expect(browserProcesses(`${pid} Z+ 00:03 /Applications/Ardia.app/Contents/MacOS/Ardia`, "darwin")).toEqual({ running: false });
+});
+
 test("the youngest Ardia main process decides how long Ardia has been up", () => {
   const pid = process.pid + 1;
   const listing = [`${pid} S 01:00:00 /Applications/Ardia.app/Contents/MacOS/Ardia`, `${pid + 1} S 00:02 /Users/me/Test Builds/Ardia.app/Contents/MacOS/Ardia`, `${pid + 2} S 00:01 /Applications/Ardia.app/Contents/Frameworks/Ardia Helper.app/Contents/MacOS/Ardia Helper`].join("\n");

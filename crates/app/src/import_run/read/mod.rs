@@ -47,6 +47,15 @@ pub(super) fn picked_spaces(plan: &ImportPlan) -> Option<HashSet<&str>> {
         .then(|| plan.spaces.iter().map(String::as_str).collect())
 }
 
+pub(super) fn leaves_out_a_space(plan: &ImportPlan, profile: &ImportBrowserProfile) -> bool {
+    picked_spaces(plan).is_some_and(|picked| {
+        profile
+            .spaces
+            .iter()
+            .any(|space| !picked.contains(space.id.as_str()))
+    })
+}
+
 fn spaces_wanted(plan: &ImportPlan, all: Vec<SpaceSuggestion>) -> Vec<SpaceSuggestion> {
     let picked = picked_spaces(plan);
     all.into_iter()
@@ -170,20 +179,20 @@ pub(super) fn read_arc_extras(
     plan: &ImportPlan,
     home: Option<&Path>,
     folder: &Path,
-    sidebar: Option<&crate::import_readers::arc_sidebar::ArcSidebar>,
+    sidebar: &Result<Option<crate::import_readers::arc_sidebar::ArcSidebar>, String>,
     read: &mut ReadProfile,
     patience: &Patience<'_>,
 ) {
     use crate::import_readers::{arc_extras, arc_sidebar};
-    let names: std::collections::HashMap<String, String> = sidebar
-        .map(|s| {
-            s.spaces
-                .iter()
-                .rev()
-                .map(|sp| (sp.id.clone(), sp.name.clone()))
-                .collect()
-        })
-        .unwrap_or_default();
+    use std::collections::HashMap;
+    let names: Result<HashMap<String, String>, String> = match sidebar {
+        Ok(sidebar) => Ok(sidebar
+            .iter()
+            .flat_map(|s| s.spaces.iter().rev())
+            .map(|sp| (sp.id.clone(), sp.name.clone()))
+            .collect()),
+        Err(_) => Err(ARC_SPACES_UNKNOWN.to_owned()),
+    };
     if wants(plan, "linkRules") {
         let names = names.clone();
         read.arc_routing = patience.if_there(
@@ -193,6 +202,7 @@ pub(super) fn read_arc_extras(
                 !crate::import_readers::confirmed_absent(&folder.join(arc_extras::ROUTING_FILE))
             },
             move |folder, _| {
+                let names = names?;
                 let file = folder.join(arc_extras::ROUTING_FILE);
                 arc_sidebar::bounded_read(&file, folder, arc_extras::ROUTING_BYTES)
                     .ok_or_else(|| "No readable Arc Air Traffic Control rules".to_owned())
@@ -203,20 +213,18 @@ pub(super) fn read_arc_extras(
     if wants(plan, "archive") {
         let (folder, home) = (folder.to_path_buf(), home.map(Path::to_path_buf));
         read.arc_archive = patience.part(&patience::ARCHIVE, move |_| {
+            let names = names?;
             let file = folder.join(arc_extras::ARCHIVE_FILE);
             let data = arc_sidebar::bounded_read(&file, &folder, arc_extras::ARCHIVE_BYTES);
             if data.is_none() && std::fs::symlink_metadata(&file).is_ok() {
-                Err("Arc's archive couldn't be read".to_owned())
-            } else {
-                arc_extras::archive(
-                    data.as_deref(),
-                    home.and_then(|home| {
-                        arc_extras::threshold(&arc_extras::preferences_file(&home))
-                    })
-                    .as_deref(),
-                    &names,
-                )
+                return Err("Arc's archive couldn't be read".to_owned());
             }
+            arc_extras::archive(
+                data.as_deref(),
+                home.and_then(|home| arc_extras::threshold(&arc_extras::preferences_file(&home)))
+                    .as_deref(),
+                &names,
+            )
         });
     }
 }
@@ -326,16 +334,17 @@ fn read_profiles(
         })
         .flatten()
         .flatten();
-    let arc = arc_folder.clone().map(|folder| {
+    let arc_sidebar = arc_folder.clone().and_then(|folder| {
         patience.part(&patience::ARC_SIDEBAR, move |_| {
             crate::import_readers::arc_sidebar::load(&folder)
         })
     });
-    let arc_spaces_known = !matches!(arc, Some(None));
-    let arc = arc.flatten().flatten();
+    let arc = match &arc_sidebar {
+        Some(Ok(sidebar)) => sidebar.as_ref(),
+        _ => None,
+    };
     let app_kinds = from_app(plan, asks);
-    let mut dia: Option<Option<Result<DiaTabsResult, String>>> = None;
-    let mut disk: Option<Option<Vec<(String, String)>>> = None;
+    let mut dia = None;
     let mut out = Vec::new();
     for (index, profile) in plan.profiles.iter().enumerate() {
         if patience.cancelled() {
@@ -373,7 +382,6 @@ fn read_profiles(
         }
         if family(plan) == Family::Arc && by_spaces(plan) {
             let all = arc
-                .as_ref()
                 .map(|sidebar| {
                     sidebar
                         .spaces
@@ -390,31 +398,31 @@ fn read_profiles(
         }
         if family(plan) == Family::Arc && wants(plan, "favorites") {
             read.favorites = Some(
-                arc.as_ref()
-                    .map(|sidebar| {
-                        sidebar
-                            .favorites
-                            .get(&profile.id)
-                            .cloned()
-                            .unwrap_or_default()
-                    })
-                    .ok_or_else(|| ARC_SIDEBAR_UNREAD.to_owned()),
+                arc.map(|sidebar| {
+                    sidebar
+                        .favorites
+                        .get(&profile.id)
+                        .cloned()
+                        .unwrap_or_default()
+                })
+                .ok_or_else(|| ARC_SIDEBAR_UNREAD.to_owned()),
             );
         }
-        if let Some(folder) = arc_folder
-            .as_deref()
-            .filter(|_| index == 0 && arc_spaces_known)
+        if index == 0
+            && let (Some(folder), Some(sidebar)) = (&arc_folder, &arc_sidebar)
         {
-            read_arc_extras(plan, home, folder, arc.as_ref(), &mut read, patience);
+            read_arc_extras(plan, home, folder, sidebar, &mut read, patience);
         }
-        if read.dia.apple_script
-            && let Some(disk) = disk.get_or_insert_with(|| {
+        if read.dia.apple_script {
+            let answer = dia.get_or_insert_with(|| {
                 let own = plan.clone();
-                patience.part(&patience::DIA_PROFILES, move |_| dia_disk_profiles(&own))
-            })
-        {
-            match dia.get_or_insert_with(dia_tabs) {
-                Some(Ok(result)) => {
+                match patience.part(&patience::DIA_PROFILES, move |_| dia_disk_profiles(&own))? {
+                    Ok(disk) => dia_tabs().map(|tabs| tabs.map(|result| (result, disk))),
+                    Err(problem) => Some(Err(problem)),
+                }
+            });
+            match answer {
+                Some(Ok((result, disk))) => {
                     let brought = crate::import_readers::dia_tabs::profiles_for(result, disk)
                         .get(&profile.id)
                         .map(|found| dia_profile_tabs(plan, found))
@@ -432,7 +440,7 @@ fn read_profiles(
             break;
         }
         let folder = arc_folder.as_deref();
-        read_chromium_favicons(plan, folder, profile, arc.as_ref(), &mut read, patience);
+        read_chromium_favicons(plan, folder, profile, arc, &mut read, patience);
         if !sidebar_only {
             let path = PathBuf::from(&profile.path);
             read.search_engine = patience
@@ -444,7 +452,7 @@ fn read_profiles(
         read.unanswered = patience.take_unanswered(plan);
         out.push(read);
     }
-    if let (Some(Some(Ok(result))), Some(Some(disk))) = (&dia, &disk) {
+    if let Some(Some(Ok((result, disk)))) = &dia {
         if result.window_count == 0
             && let Some(first) = out.iter_mut().find(|r| r.dia.apple_script)
         {
@@ -484,16 +492,17 @@ fn listed_profiles(plan: &ImportPlan) -> Vec<(String, String)> {
         .collect()
 }
 
-fn dia_disk_profiles(plan: &ImportPlan) -> Vec<(String, String)> {
+fn dia_disk_profiles(plan: &ImportPlan) -> Result<Vec<(String, String)>, String> {
     let (Some(found), Some(root)) = (
         definition(&plan.source_id),
         plan.profiles
             .first()
             .and_then(|p| Path::new(&p.path).parent()),
     ) else {
-        return listed_profiles(plan);
+        return Ok(listed_profiles(plan));
     };
-    let mut all: Vec<(String, String)> = crate::import::chromium_profiles(found, root)
+    let mut all: Vec<(String, String)> = crate::import::every_chromium_profile(found, root)
+        .ok_or_else(|| format!("{DIA_NOT_BROUGHT} Ardia couldn't list Dia's profiles."))?
         .into_iter()
         .map(|p| (p.id, p.name))
         .collect();
@@ -502,7 +511,7 @@ fn dia_disk_profiles(plan: &ImportPlan) -> Vec<(String, String)> {
             all.push((id, name));
         }
     }
-    all
+    Ok(all)
 }
 
 fn dia_profile_tabs(

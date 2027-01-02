@@ -6,7 +6,9 @@ import com.ardia.browser.PageMediaSettings
 import com.ardia.browser.PageMediaSettingsStore
 import com.ardia.mobile.SettingKey
 import com.ardia.mobile.SettingValue
+import com.ardia.mobile.Tab
 import com.ardia.mobile.TabSpaces
+import com.ardia.mobile.TabsSnapshot
 
 sealed interface SkipControl {
     data class Track(val forward: Boolean) : SkipControl
@@ -34,6 +36,9 @@ fun TabSpaces.holds(spaceId: String?): Boolean {
     val space = spaceId?.takeIf { it in known } ?: defaultId
     return space == current
 }
+
+fun TabsSnapshot.shownTabs(privately: Boolean): List<Tab> =
+    if (privately) privates else open.filter { !it.isPrivate && spaces.holds(it.spaceId) }
 
 object MiniPlayerRules {
     private const val LONGEST_TEXT = 200

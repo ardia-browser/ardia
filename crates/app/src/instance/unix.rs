@@ -15,11 +15,15 @@ use crate::cli::LaunchConfig;
 
 use super::{
     LinkDelivery, MAX_QUEUE_FILE, MAX_QUEUE_FILES, MAX_QUEUED_LINKS, QUEUE_LINKS_REFUSED,
-    QUEUED_LINK_LIFETIME, QueuedRecord, forward_lines_before, is_record_name, queueable,
+    QUEUED_LINK_LIFETIME, QueuedRecord, every_connection_in_use, is_full_refusal, is_record_name,
+    left_a_full_refusal, links_not_opened, pipe_disconnected, queueable,
 };
 
 mod forward;
+pub(super) use forward::forward_recording;
 pub(crate) use forward::window;
+#[cfg(test)]
+mod full_socket_tests;
 
 const QUEUE_VERSION: u64 = 1;
 const OPENING: &str = "opening-";
@@ -468,6 +472,13 @@ pub(super) fn leave_for_later(
                 log::warn!("the running Ardia didn't answer in time, so it may not have the links");
                 None
             }
+            Ok(Reply::Full) if finish_queued(&file) => {
+                let missed = links_not_opened(asked);
+                eprintln!("{}", every_connection_in_use(who, &config.data_dir, missed));
+                Some(1)
+            }
+            Ok(Reply::Full) if matches!(file.try_exists(), Ok(false)) => delivered(),
+            Ok(Reply::Full) => None,
             Ok(Reply::Refused { message, .. }) => {
                 log::warn!("the running Ardia didn't take the queued links: {message}");
                 None
@@ -514,16 +525,22 @@ fn connect_patiently(socket: &Path, wait: Duration) -> io::Result<UnixStream> {
     }
 }
 
-struct RunningArdia {
-    reader: io::BufReader<UnixStream>,
-    writer: UnixStream,
+struct RunningArdia<R = io::BufReader<UnixStream>, W = UnixStream> {
+    reader: R,
+    writer: W,
 }
 
 impl RunningArdia {
     fn connect(socket: &Path, wait: Duration) -> io::Result<Self> {
         let stream = connect_patiently(socket, wait)?;
-        stream.set_read_timeout(Some(Duration::from_secs(10)))?;
-        stream.set_write_timeout(Some(Duration::from_secs(10)))?;
+        let limit = Some(Duration::from_secs(10));
+        match stream
+            .set_read_timeout(limit)
+            .and_then(|()| stream.set_write_timeout(limit))
+        {
+            Err(problem) if problem.kind() != io::ErrorKind::InvalidInput => return Err(problem),
+            _ => {}
+        }
         Ok(Self {
             reader: io::BufReader::new(stream.try_clone()?),
             writer: stream,
@@ -531,11 +548,16 @@ impl RunningArdia {
     }
 
     fn ask(&mut self, id: usize, method: &str, params: Value) -> io::Result<Reply> {
-        writeln!(
-            self.writer,
-            "{}",
+        let frame = format!(
+            "{}\n",
             json!({ "id": id, "method": method, "params": params })
-        )?;
+        );
+        if let Err(problem) = self.writer.write_all(frame.as_bytes()) {
+            if pipe_disconnected(&problem) && left_a_full_refusal(&mut self.reader) {
+                return Ok(Reply::Full);
+            }
+            return Err(problem);
+        }
         let mut line = String::new();
         let limit = crate::ipc::socket::MAX_LINE as u64;
         if (&mut self.reader).take(limit).read_line(&mut line)? == 0 {
@@ -569,6 +591,9 @@ impl RunningArdia {
             .and_then(Value::as_str)
             .unwrap_or("the running Ardia refused")
             .to_owned();
+        if is_full_refusal(&reply) {
+            return Ok(Reply::Full);
+        }
         if !answers_this {
             return Err(io::Error::other(message));
         }
@@ -586,6 +611,7 @@ impl RunningArdia {
 
 enum Reply {
     Answered(Value),
+    Full,
     Later,
     Refused { code: String, message: String },
 }
@@ -610,29 +636,6 @@ pub(super) fn forward_launch_window(
 
 pub(super) fn is_pipe_disconnected_os(_problem: &io::Error) -> bool {
     false
-}
-
-pub(super) fn forward_recording(
-    socket: &Path,
-    urls: &[String],
-    deliveries: &mut [LinkDelivery],
-    wait: Duration,
-    activation: engine::LinkActivation,
-) -> io::Result<()> {
-    let stream = connect_patiently(socket, wait)?;
-    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
-    stream.set_write_timeout(Some(Duration::from_secs(10)))?;
-    let mut reader = io::BufReader::new(stream.try_clone()?);
-    let mut writer = stream;
-    forward_lines_before(
-        &mut reader,
-        &mut writer,
-        urls,
-        deliveries,
-        activation,
-        || true,
-    );
-    Ok(())
 }
 
 #[cfg(test)]

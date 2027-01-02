@@ -614,7 +614,8 @@ install 'libgtk-3.so.0()(64bit)' '(curl or curl-minimal)'
 
     def test_the_deb_browser_counts_as_alive_only_while_its_stat_reads_a_live_state(self):
         self.assertEqual(deb_alive('2517 (ardia) S 1 2517 2517 0 -1\n'), 'alive')
-        self.assertEqual(deb_alive('2517 (ardia) Z 1 2517 2517 0 -1\n'), 'dead')
+        for state in 'ZXx':
+            self.assertEqual(deb_alive(f'2517 (ardia) {state} 1 2517 2517 0 -1\n'), 'dead', state)
         self.assertEqual(deb_alive(None), 'dead')
         self.assertEqual(deb_alive('2517 (Web (Content) x) R 1 2517\n'), 'alive')
         self.assertEqual(deb_alive('2517 (Web (Content) x) Z 1 2517\n'), 'dead')

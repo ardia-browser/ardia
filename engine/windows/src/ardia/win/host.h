@@ -103,6 +103,7 @@ class Host : public TabStripModelObserver,
       TabStripModel* tab_strip_model,
       const TabStripModelChange& change,
       const TabStripSelectionChange& selection) override;
+  void OnTabBlockedStateChanged(tabs::TabInterface* tab) override;
 
   void OnBrowserCreated(BrowserWindowInterface* browser) override;
   void OnBrowserClosed(BrowserWindowInterface* browser) override;
@@ -171,6 +172,10 @@ class Host : public TabStripModelObserver,
   void DispatchExtensionViewOp(HostedExtensionView& hosted,
                                const base::DictValue& args,
                                ValueReply reply);
+  void SizeHiddenPage(Browser* browser,
+                      const ardia::desktop::DesktopPageKeys& only = std::nullopt);
+  void SizeHiddenPages(HWND parent,
+                       const ardia::desktop::DesktopPageKeys& only);
   void DispatchWindowOp(const base::DictValue& args,
                         HWND window,
                         ValueReply reply);

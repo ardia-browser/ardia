@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import diagnostics from "node:diagnostics_channel";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { runningState } from "../../lib/pid.mjs";
 import { STUCK } from "../../lib/stuck.mjs";
 import { basename, dirname, join } from "node:path";
 import { FIELD_BOX, PAGE_COLOR, FIELD_COLOR, PAINT_MIN_PIXELS, runSmoke } from "./smoke.mjs";
@@ -139,11 +139,7 @@ server.listen(join(dataDir, "ArdiaControl.sock"));
 `;
 }
 
-function alive(pid) {
-  const listed = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" });
-  const state = listed.status === 0 ? listed.stdout.trim() : "";
-  return state !== "" && !state.startsWith("Z");
-}
+const alive = (pid) => runningState(pid) !== null;
 
 const OUTPUT = { width: 1280, height: 1024 };
 const PAGE_RECT = { x: 240, y: 100, width: 1000, height: 900 };

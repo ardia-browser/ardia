@@ -6,7 +6,10 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -87,7 +90,8 @@ internal class FakeDownloader : FilterListDownloader {
     override suspend fun fetch(url: String, etag: String?, lastModified: String?, allowExpensive: Boolean): FetchResponse {
         calls.incrementAndGet()
         synchronized(requests) { requests += Request(url, etag, allowExpensive) }
-        if (!online || (expensive && !allowExpensive)) throw NetworkUnavailableException()
+        if (!online) throw NetworkUnavailableException()
+        if (expensive && !allowExpensive) throw ExpensiveNetworkException()
         val reply = synchronized(replies) { replies[url] } ?: throw java.net.UnknownHostException(url)
         val meanwhile = beforeReply
         beforeReply = null
@@ -97,6 +101,15 @@ internal class FakeDownloader : FilterListDownloader {
     }
 }
 
+internal class InterruptedWorker : CoroutineDispatcher() {
+    private val next = AtomicReference<((Runnable) -> Unit)?>()
+
+    fun aroundNext(run: (Runnable) -> Unit) = next.set(run)
+
+    override fun dispatch(context: CoroutineContext, block: Runnable) =
+        BlockingWorker.dispatcher.dispatch(context, Runnable { next.getAndSet(null)?.invoke(block) ?: block.run() })
+}
+
 internal class Fixture(val catalog: FilterListCatalog = FilterListCatalog("test", emptyList())) : AutoCloseable {
     val directory = TempDirectory()
     val store = InMemoryBlockingStore()
@@ -104,8 +117,14 @@ internal class Fixture(val catalog: FilterListCatalog = FilterListCatalog("test"
     val clock = FakeClock()
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    fun lists(store: BlockingStore = this.store): FilterLists =
-        FilterLists(directory.file, store, downloader, listOf("en-US"), isMobile = true, catalog = catalog, clock = { clock.now }, scope = scope)
+    fun lists(store: BlockingStore = this.store, workDispatcher: CoroutineDispatcher = BlockingWorker.dispatcher): FilterLists =
+        FilterLists(
+            directory.file, store, downloader, listOf("en-US"), isMobile = true, catalog = catalog, clock = { clock.now }, scope = scope,
+            workDispatcher = workDispatcher,
+        )
+
+    fun record(): FilterBuildRecord =
+        blockingJson.decodeFromString(FilterBuildRecord.serializer(), File(directory.file, "filters.json").readText())
 
     override fun close() {
         scope.cancel()

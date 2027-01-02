@@ -818,7 +818,9 @@ python3 scripts/build/linux/package.py \
 - **Launcher.** Every format starts through `lib/ardia/ardia-launch`, which decides the sandbox before it runs
   `ardia`: user namespaces when the kernel allows them and AppArmor doesn't restrict them (or a profile grants
   `userns` to this `ardia`), else the setuid-root `chrome-sandbox` beside it on a mount without `nosuid`. Otherwise it
-  says why on stderr and exits 1, whatever the format: Ardia never runs without the sandbox on its own. A tarball run
+  says why on stderr and exits 1, whatever the format: Ardia never runs without the sandbox on its own. The kernel can
+  still refuse a user namespace when Chromium asks for one; whatever the error, Chromium then logs it and uses the setuid
+  helper, or stops where none is set up (`chromium-linux-userns-refusal.patch`, #19245). A tarball run
   in place points at `sudo install.sh` or the `.deb`; an AppImage points at the `.deb` (the sandbox helper and the
   AppArmor profile) or at the `sysctl` that allows user namespaces for the reason it found. Only a user who passes
   `--no-sandbox` runs without it: the launcher adds `--ardia-sandbox-decision=Ardia was started with --no-sandbox`, and

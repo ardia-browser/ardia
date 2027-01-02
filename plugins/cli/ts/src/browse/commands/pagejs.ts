@@ -136,14 +136,16 @@ export function originOf(page: Page): string {
 
 export async function cmdEval(ctx: Ctx, argv: string[]): Promise<Result> {
   const [options, args] = parse(argv, { "--base64": "bool", "--stdin": "bool", "--timeout": "value", "--main-world": "bool", "--isolated": "bool" }, { "-b": "--base64" });
-  const limit = options["timeout"] ? parseTimeout(options["timeout"] as string) : EVAL_TIMEOUT;
+  if (options["isolated"] && options["main_world"]) throw new Usage("give --isolated or --main-world, not both");
+  if (options["stdin"] && args.length > 0) throw new Usage("give eval code as an argument or with --stdin, not both");
+  const limit = options["timeout"] !== undefined ? parseTimeout(options["timeout"] as string) : EVAL_TIMEOUT;
   let script: string;
   if (options["stdin"] || (args.length === 0 && ctx.stdin)) script = ctx.stdin || "";
   else {
     need(args, 1, "eval <js> | -b <base64> | --stdin [--timeout 2m] [--isolated]");
     script = args.join(" ");
-    if (options["base64"]) script = decodeBase64(script);
   }
+  if (options["base64"]) script = decodeBase64(script);
   const page = await ctx.state.page();
   if (FETCHING.test(script)) hintOnce(ctx.state, "fetch", FETCH_HINT);
   const [fixed, quoted] = quoteSelectorLiterals(script);
@@ -172,14 +174,17 @@ export async function cmdEval(ctx: Ctx, argv: string[]): Promise<Result> {
 }
 
 function decodeBase64(text: string): string {
-  const data = text.replace(/[^A-Za-z0-9+/]/gu, "");
+  const clean = text.replace(/\s+/gu, "");
+  if (/[^A-Za-z0-9+/=]/u.test(clean)) throw new TypedError("Error", "Non-base64 digit found");
+  const padAt = clean.indexOf("=");
+  if (padAt >= 0 && !/^=+$/u.test(clean.slice(padAt))) throw new TypedError("Error", "Excess data after padding");
+  const data = padAt < 0 ? clean : clean.slice(0, padAt);
+  const padding = padAt < 0 ? 0 : clean.length - padAt;
   if (data.length % 4 === 1) {
     throw new TypedError("Error", `Invalid base64-encoded string: number of data characters (${data.length}) cannot be 1 more than a multiple of 4`);
   }
-  const padded = text.replace(/[^A-Za-z0-9+/=]/gu, "");
   const needed = (4 - (data.length % 4)) % 4;
-  const tail = padded.slice(padded.search(/=|$/u));
-  if (needed > 0 && tail.length < needed) throw new TypedError("Error", "Incorrect padding");
+  if (padding !== needed) throw new TypedError("Error", "Incorrect padding");
   const bytes = Buffer.from(data, "base64");
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
@@ -200,6 +205,7 @@ export async function addInitScript(state: State, page: Page, source: string, ta
 
 export async function cmdAddInitScript(ctx: Ctx, argv: string[]): Promise<Result> {
   const [options, args] = parse(argv, { "--stdin": "bool" });
+  if (options["stdin"] && args.length > 0) throw new Usage("give addinitscript code as an argument or with --stdin, not both");
   const source = options["stdin"] ? ctx.stdin : args.join(" ");
   if (!source) throw new Usage("Usage: ardia browse addinitscript <js> | --stdin");
   const page = await ctx.state.page();
@@ -210,7 +216,7 @@ export async function cmdAddInitScript(ctx: Ctx, argv: string[]): Promise<Result
 
 export async function cmdRemoveInitScript(ctx: Ctx, argv: string[]): Promise<Result> {
   const [, args] = parse(argv);
-  need(args, 1, "removeinitscript <id>");
+  if (args.length !== 1) throw new Usage("Usage: ardia browse removeinitscript <id>");
   const page = await ctx.state.page();
   const wanted = args[0] as string;
   if (!page.initScripts.has(wanted)) throw new BrowseError(`No init script ${wanted} in this tab`);
@@ -227,8 +233,12 @@ export async function cmdRemoveInitScript(ctx: Ctx, argv: string[]): Promise<Res
 export async function cmdClipboard(ctx: Ctx, argv: string[]): Promise<Result> {
   const [, args] = parse(argv);
   need(args, 1, "clipboard read|write <text>|copy|paste");
-  const page = await ctx.state.page();
   const action = args[0] as string;
+  if ((action === "read" || action === "copy" || action === "paste") && args.length > 1) {
+    throw new Usage(`Usage: ardia browse clipboard ${action}`);
+  }
+  if (action === "write") need(args, 2, "clipboard write <text>");
+  const page = await ctx.state.page();
   try {
     if (action === "copy" || action === "paste") {
       await page.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Meta", code: "MetaLeft", windowsVirtualKeyCode: 91, modifiers: 4 });
@@ -246,7 +256,6 @@ export async function cmdClipboard(ctx: Ctx, argv: string[]): Promise<Result> {
       return new Result({ text }, String(text ?? ""), true);
     }
     if (action === "write") {
-      need(args, 2, "clipboard write <text>");
       await page.call("(t) => navigator.clipboard.writeText(t)", [args.slice(1).join(" ")], { frame: page.mainFrame });
       return new Result({ written: true });
     }

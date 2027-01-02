@@ -1,6 +1,10 @@
 use super::{MockUiHost, TabId};
 
 impl MockUiHost {
+    pub fn measured_page_area(&self) -> Option<(engine::Rect, [i32; 2])> {
+        self.recorded.lock().page_area
+    }
+
     pub fn measured_page_slots(&self) -> Vec<(TabId, engine::Rect)> {
         self.recorded
             .lock()

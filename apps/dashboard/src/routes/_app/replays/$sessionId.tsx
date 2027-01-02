@@ -5,6 +5,7 @@ import { Suspense, lazy, useMemo, useRef, type ComponentType } from "react";
 import { Panel } from "@/components/blocks";
 import { SectionError, useRange } from "@/components/section";
 import type { ReplayPlayerHandle } from "@/components/replay-player";
+import type { ReplayEvent } from "../../../../../site/src/data/telemetry.ts";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getReplay } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
@@ -65,7 +66,7 @@ function ReplayPage() {
     refetchOnWindowFocus: false,
   });
   const data = query.data;
-  const events = useMemo(() => (data && data.found ? (JSON.parse(data.events) as { timestamp: number; type: number }[]) : []), [data]);
+  const events = useMemo(() => (data && data.found ? (JSON.parse(data.events) as ReplayEvent[]) : []), [data]);
   const first = events[0]?.timestamp ?? (data && data.found ? data.start : 0);
 
   return (

@@ -35,7 +35,7 @@ interface Page : AutoCloseable {
     val events: SharedFlow<PageEvent>
     val scrollRevision: StateFlow<Long> get() = NO_SCROLL_REVISION
 
-    fun load(url: String)
+    fun load(url: String, kind: VisitKind = VisitKind.Typed)
 
     fun reload()
 

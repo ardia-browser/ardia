@@ -3,7 +3,7 @@ use std::sync::{Arc, Weak};
 use std::time::Instant;
 
 use gpui::{App, IntoElement, RenderOnce, SharedString, Window};
-use state::ProfileId;
+use state::{ProfileId, TabId};
 
 use super::LiveFeed;
 use super::rows::{Folder, FolderData, updating};
@@ -79,6 +79,54 @@ impl RenderOnce for FolderBlock {
 
 pub(super) fn folders<'a>(c: &Chrome<'a>) -> &'a [(Folder, FolderData)] {
     c.ui.live_feed.as_ref().map_or(&[], |feed| &feed.folders)
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::sidebar) enum FoldedPinned<'a> {
+    Expanded,
+    Empty,
+    LiveFolder { slot: usize, tab: &'a TabId },
+    Entry { index: usize, tab: &'a TabId },
+}
+
+pub(in crate::sidebar) fn folded_pinned<'a>(
+    c: &'a Chrome<'_>,
+    profile: &ProfileId,
+    pinned: &'a [crate::sidebar::model::Entry],
+) -> FoldedPinned<'a> {
+    let folders = folders(c);
+    let has_live = folders.iter().any(|(f, _)| &f.profile_id == profile);
+    let folded = (!pinned.is_empty() || has_live) && pinned_collapsed(c, profile);
+    if !folded {
+        return FoldedPinned::Expanded;
+    }
+    let active = c.active.map(|tab| &tab.id);
+    if let Some(tab) = c.active
+        && let Some(item) = tab.live_item.as_ref()
+        && let Some((index, _)) = folders
+            .iter()
+            .enumerate()
+            .find(|(_, (folder, _))| &folder.profile_id == profile && folder.id == item.folder_id)
+    {
+        return FoldedPinned::LiveFolder {
+            slot: usize::MAX - index,
+            tab: &tab.id,
+        };
+    }
+    match pinned
+        .iter()
+        .enumerate()
+        .filter_map(|(index, entry)| Some((index, entry.most_recent_tab(active)?)))
+        .max_by_key(|(_, tab)| (Some(&tab.id) == active, tab.last_active_at))
+        .filter(|(_, tab)| {
+            Some(&tab.id) == active || !state::closed::is_closed_pin(c.state, &tab.id)
+        }) {
+        Some((index, tab)) => FoldedPinned::Entry {
+            index,
+            tab: &tab.id,
+        },
+        None => FoldedPinned::Empty,
+    }
 }
 
 pub fn has_folders(c: &Chrome, profile: &ProfileId) -> bool {

@@ -6,10 +6,10 @@ import com.ardia.mobile.LinkRule
 import com.ardia.mobile.LinkRuleCondition
 import com.ardia.mobile.linkRuleProblem
 import com.ardia.mobile.matchAirTrafficRule
+import com.ardia.mobile.storedListEntries
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
@@ -90,44 +90,40 @@ object AirTrafficRules {
         return usable.firstOrNull { it.id == id }?.route
     }
 
-    fun encode(rules: List<AirTrafficRule>): String = JSONArray().apply {
-        rules.take(MOST_RULES).forEach { rule ->
-            put(
-                JSONObject()
-                    .put("id", rule.id)
-                    .put("enabled", rule.enabled)
-                    .put("kind", LinkConditionKind.of(rule.condition).wire)
-                    .put("text", LinkConditionKind.textOf(rule.condition))
-                    .put("spaceId", rule.spaceId ?: JSONObject.NULL)
-                    .put("incognito", rule.incognito),
-            )
-        }
-    }.toString()
+    fun encode(rule: AirTrafficRule): String = JSONObject()
+        .put("id", rule.id)
+        .put("enabled", rule.enabled)
+        .put("kind", LinkConditionKind.of(rule.condition).wire)
+        .put("text", LinkConditionKind.textOf(rule.condition))
+        .put("spaceId", rule.spaceId ?: JSONObject.NULL)
+        .put("incognito", rule.incognito)
+        .toString()
 
-    fun decode(text: String?): List<AirTrafficRule> {
-        if (text.isNullOrBlank()) return emptyList()
-        val array = runCatching { JSONArray(text) }.getOrNull() ?: return emptyList()
-        val seen = HashSet<String>()
-        return (0 until array.length()).mapNotNull { index ->
-            val item = array.optJSONObject(index) ?: return@mapNotNull null
-            val id = item.optString("id").takeIf { it.isNotBlank() && seen.add(it) } ?: return@mapNotNull null
-            val kind = LinkConditionKind.of(item.optString("kind")) ?: return@mapNotNull null
-            AirTrafficRule(
-                id = id,
-                enabled = item.optBoolean("enabled", true),
-                condition = kind.condition(item.optString("text")),
-                spaceId = item.optString("spaceId").takeIf { !item.isNull("spaceId") && it.isNotBlank() },
-                incognito = item.optBoolean("incognito", false),
-            )
-        }.take(MOST_RULES)
-    }
+    fun decode(text: String): AirTrafficRule? = runCatching {
+        val item = JSONObject(text)
+        val id = item.typed<String>("id")
+        val kind = LinkConditionKind.of(item.typed<String>("kind"))
+        if (id.isNullOrBlank() || kind == null) return null
+        AirTrafficRule(
+            id = id,
+            enabled = item.typed<Boolean>("enabled") ?: true,
+            condition = kind.condition(item.typed<String>("text").orEmpty()),
+            spaceId = item.typed<String>("spaceId")?.takeIf { it.isNotBlank() },
+            incognito = item.typed<Boolean>("incognito") ?: false,
+        )
+    }.getOrNull()
+
+    private inline fun <reified T> JSONObject.typed(name: String): T? = if (isNull(name)) null else get(name) as T
 }
 
 class AirTrafficStore(
     private val preferences: SharedPreferences,
     private val newId: () -> String = { UUID.randomUUID().toString() },
 ) {
-    private val rulesState = MutableStateFlow(AirTrafficRules.decode(preferences.getString(KEY, null)))
+    private class Entry(val text: String, val rule: AirTrafficRule?)
+
+    private var entries = load()
+    private val rulesState = MutableStateFlow(shown())
     val rules: StateFlow<List<AirTrafficRule>> = rulesState.asStateFlow()
 
     val isFull: Boolean get() = rulesState.value.size >= AirTrafficRules.MOST_RULES
@@ -138,29 +134,41 @@ class AirTrafficStore(
         if (isFull) return null
         val rule = AirTrafficRule(newId(), enabled = true, condition = condition, spaceId = spaceId.takeUnless { incognito }, incognito = incognito)
         if (AirTrafficRules.problem(rule) != null) return null
-        save(rulesState.value + rule)
+        save(entries + Entry(AirTrafficRules.encode(rule), rule))
         return rule
     }
 
     fun update(rule: AirTrafficRule): Boolean {
-        val current = rulesState.value
-        if (current.none { it.id == rule.id } || AirTrafficRules.problem(rule) != null) return false
-        save(current.map { if (it.id == rule.id) rule.copy(spaceId = rule.spaceId.takeUnless { rule.incognito }) else it })
+        if (rulesState.value.none { it.id == rule.id } || AirTrafficRules.problem(rule) != null) return false
+        replace(rule.copy(spaceId = rule.spaceId.takeUnless { rule.incognito }))
         return true
     }
 
     fun setEnabled(id: String, enabled: Boolean) {
-        save(rulesState.value.map { if (it.id == id) it.copy(enabled = enabled) else it })
+        rulesState.value.firstOrNull { it.id == id }?.let { replace(it.copy(enabled = enabled)) }
     }
 
     fun delete(id: String) {
-        save(rulesState.value.filterNot { it.id == id })
+        save(entries.filterNot { it.rule?.id == id })
     }
 
-    private fun save(rules: List<AirTrafficRule>) {
-        val kept = rules.take(AirTrafficRules.MOST_RULES)
-        rulesState.value = kept
-        preferences.edit().putString(KEY, AirTrafficRules.encode(kept)).apply()
+    private fun replace(rule: AirTrafficRule) {
+        save(entries.map { if (it.rule?.id == rule.id && it.rule != rule) Entry(AirTrafficRules.encode(rule), rule) else it })
+    }
+
+    private fun load(): List<Entry> {
+        val text = preferences.getString(KEY, null)
+        if (text.isNullOrBlank()) return emptyList()
+        val seen = HashSet<String>()
+        return storedListEntries(text).map { Entry(it, AirTrafficRules.decode(it)) }.filter { it.rule == null || seen.add(it.rule.id) }
+    }
+
+    private fun shown(): List<AirTrafficRule> = entries.mapNotNull { it.rule }.take(AirTrafficRules.MOST_RULES)
+
+    private fun save(next: List<Entry>) {
+        entries = next
+        rulesState.value = shown()
+        preferences.edit().putString(KEY, next.joinToString(",", "[", "]") { it.text }).apply()
     }
 
     companion object {

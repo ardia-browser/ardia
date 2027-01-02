@@ -117,6 +117,13 @@ pub fn staged() -> Option<Staged> {
     STAGED.with(|staged| staged.borrow().clone())
 }
 
+pub fn installs_at_quit() -> Option<String> {
+    INSTALLING
+        .with(|installing| installing.borrow().clone())
+        .filter(|build| !build.is_empty())
+        .or_else(|| staged().map(|staged| staged.build))
+}
+
 pub(super) fn staged_action_waiting() -> bool {
     STAGED_ACTION.with(|action| action.borrow().is_some())
 }

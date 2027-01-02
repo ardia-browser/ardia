@@ -118,6 +118,15 @@
       "iphone": "implemented",
       "android": "implemented"
     },
+    "full-page-capture": {
+      "title": "Capture a whole page (Full Page in the iPhone screenshot editor, Capture more on Android)",
+      "core": "platform-native",
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "implemented",
+      "android": "implemented"
+    },
     "history": {
       "title": "Browsing history",
       "core": "browsing, mobile-store",
@@ -598,7 +607,7 @@
     },
     "dragWindowFromAnySite": {
       "macos": "implemented",
-      "windows": "tracked:#13144",
+      "windows": "implemented",
       "linux": "tracked:#13144",
       "iphone": "desktop-only:desktop-windowing",
       "android": "desktop-only:desktop-windowing",
@@ -2196,6 +2205,13 @@
       "linux": "implemented",
       "iphone": "desktop-only:desktop-windowing-and-splits",
       "android": "desktop-only:desktop-windowing-and-splits"
+    },
+    "replacePinnedUrl": {
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-desktop-tabs",
+      "android": "desktop-only:desktop-sidebar-and-desktop-tabs"
     },
     "reportProblem": {
       "macos": "implemented",

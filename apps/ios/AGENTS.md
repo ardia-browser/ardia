@@ -103,6 +103,8 @@ node tools/checks/conventions/conventions.test.mjs
   xcframework fails the build with a message to run `build-core.sh`. On a machine without `rustc` it only warns.
 - Only arm64 slices are built. Intel simulators and `x86_64` are not supported, so always pass `ARCHS=arm64`.
 - `swift test` covers the `ArdiaUI` modules that build on macOS. Some views compile only for iOS (`#if os(iOS)`).
+- CI runs the `ArdiaUI` tests only with `swift test` on macOS, which skips every test inside `#if canImport(UIKit)`. Put a test that needs
+  UIKit in `ArdiaRuntimeTests`, which CI runs on a simulator.
 - Tests keep their store in memory with `ScratchDefaults` (`ArdiaTestSupport`), because every `UserDefaults(suiteName:)` name leaves a plist in
   the Mac's `~/Library/Preferences`.
 - `ArdiaRuntime` and `ArdiaCoreKit` link the static library, so their tests run only on an iOS simulator.
@@ -254,6 +256,11 @@ UI
   its data arrived and it isn't shown a second later. A step within the page never starts either: its new address ends
   the watch. A swipe or the page's own Back doesn't name its entry, so a second try needs an address that is in the
   history once. A lost page always has `isLoading` true.
+- `FullPageScreenshots` answers the system screenshot with the front page as a PDF and the part on screen, so the
+  editor offers Full Page. It answers nothing for an Incognito tab, or when the page is covered, scaled, or changed while
+  WebKit drew the PDF. A new layer that takes the page's place must make `frontPage` refuse. A bar, toast or banner at the
+  edge, such as the save password offer, needs no check of its own: the page is still on screen and the PDF never shows
+  them. The editor itself opens only on a real iPhone.
 - After a Stop during a redirect to another site, WebKit can drop the load without a callback and keep `isLoading` and
   `url` on it. `StoppedLoad` ends it on our side; read `WebTab.pageURL`, not `webView.url`, for the page on screen. The
   dropped load is also in WebKit's saved state, so the tab keeps its last save while that still holds the page on screen.
@@ -385,6 +392,13 @@ UI
   link menu has no Peek item. On Duo the card sits inside the page card (`PeekMetrics.duoMargin`) and Open as Tab
   grows to that card; a fold change keeps the Peek and lays it out again.
 
+- Reader (`ReaderView.swift`), page summaries (`SummaryStage.swift`, `PageSummarySnippet.swift`) and Browse for Me
+  (`ResearchView.swift`) wrap extracted page and query text in `InReadingDirection` (`ReadingDirection` in
+  `ArdiaDesign`) so each block starts on the side its own letters read from (#20427). Letter counts decide, non-letters
+  such as digits and directional marks are skipped, ties go right, and `.writingDirection(strategy: .layoutBased)`
+  keeps mixed paragraphs aligned to that base direction while `article.source`, reading time and `.code` keep
+  `.default`.
+
 Security (every external input is untrusted)
 - Every URL from typing, pasting, links, intents, widgets, extensions or sync goes through `validate_external_url`
   in `omnibox`. Typed or pasted `data:`, `blob:` and `file:` are blocked at the top level, and `javascript:`
@@ -404,6 +418,17 @@ Security (every external input is untrusted)
   longer lists. It must list every row that draws a `Favicon`, so add new kinds of rows there. Icons and
   Reader images load only through `PageImageFetcher`, which allows public addresses on every redirect and DNS answer and
   caps sizes. `FaviconLoaderTests` fails on `URLSession.shared`, `AsyncImage` or a new file that opens a `URLSession`.
+- ImageIO darkens soft edges when it shrinks an image with alpha, also through `kCGImageSourceSubsampleFactor`. Shrink
+  pictures with `WebImage.shrink`, which draws those into a premultiplied bitmap. Above 4096 x 4096 pixels it still
+  subsamples first, and leaves what 8x can't bring under that to ImageIO. `WebImage.decode` takes images
+  above 1024 x 1024 that are transparent or decoded whole one at a time, because a Reader page loads all its images at
+  once (#21051). It leaves out those that decode whole past 192 MB, which still admits a 6000 x 4000 photo in any format
+  (#21130).
+- An extension shrinks pictures only with `WebImage.extensionThumbnail`. iOS ends a Share extension at roughly 120 MB,
+  and ImageIO reads only some files in pieces: JPEG, tiled HEIC, and PNG that is not indexed, interlaced or below 8
+  bits. It decodes the rest whole at up to 8 bytes a pixel, so a 75 KB indexed PNG of 8000 px takes 250 MB. Those get
+  no preview above 64 MB decoded (#21103). `public.heif` counts as whole because it can hold AV1. Progressive JPEG is
+  read in pieces too (35 MB at 16,000 px). Never encode a shared `UIImage` to PNG first: a half-float one takes 350 MB.
 - Pasted and fetched sizes are capped. Research fetches check the resolved IP.
 - `ardiaMedia` and the password scripts run in isolated content worlds. Password fill is main frame only, https
   only, origin checked, fills on tap, and is off in private tabs.

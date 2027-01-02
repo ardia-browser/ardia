@@ -386,7 +386,7 @@ class App:
         everything, topmost_first = processes(), [self.child.pid]
         for above in topmost_first:
             topmost_first += [pid for pid, (parent, _, _) in everything.items() if parent == above and pid not in topmost_first]
-        return {pid: everything[pid][2] for pid in topmost_first if pid in everything and everything[pid][1] != "Z"}
+        return {pid: everything[pid][2] for pid in topmost_first if pid in everything and everything[pid][1] not in ("Z", "X", "x")}
 
     def browser(self):
         for pid, line in self.tree().items():

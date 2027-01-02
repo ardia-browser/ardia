@@ -332,6 +332,7 @@ export async function cmdScreenshot(ctx: Ctx, argv: string[]): Promise<Result> {
     if (args.length > 1) throw new Usage("with -s/--selector, screenshot takes one path");
     if (args.length === 1 && !isPath(args[0] as string)) throw new Usage(`give the selector once: ${args[0]} isn't a file path, and -s/--selector already names the element`);
   }
+  need(args, 0, "screenshot [selector] [path | --out path]", options["out"] ? 1 : 2);
   let target = (options["out"] as string | undefined) || null;
   for (const arg of args) {
     if (target === null && isPath(arg)) target = arg;
@@ -589,6 +590,7 @@ const LANDSCAPE_OFF = "() => { document.adoptedStyleSheets = document.adoptedSty
 export async function cmdPdf(ctx: Ctx, argv: string[]): Promise<Result> {
   const [options, args] = parse(argv, { "--landscape": "bool", "--format": "value" });
   if (args.length === 0) throw new BrowseError("Usage: ardia browse pdf <path>");
+  need(args, 1, "pdf <path>", 1);
   const landscape = Boolean(options["landscape"]);
   let sideways = landscape;
   const params: Record<string, unknown> = { printBackground: true, landscape };
@@ -640,12 +642,13 @@ export function comparisonText(result: Comparison | Record<string, unknown>): st
 }
 
 export async function diffScreenshot(ctx: Ctx, argv: string[]): Promise<Result> {
-  const [options] = parse(
+  const [options, extra] = parse(
     argv,
     { "--baseline": "value", "--output": "value", "--threshold": "value", "--selector": "value", "--full": "bool" },
     { "-b": "--baseline", "-o": "--output", "-t": "--threshold", "-s": "--selector" },
   );
-  if (!options["baseline"]) throw new BrowseError("Usage: ardia browse diff screenshot --baseline <file> [--output <file>] [--threshold 0.1]");
+  if (!options["baseline"] || extra.length > 0) throw new BrowseError("Usage: ardia browse diff screenshot --baseline <file> [--output <file>] [--threshold 0.1]");
+  const threshold = options["threshold"] !== undefined ? pyFloatArg(options["threshold"] as string) : 0.1;
   const baselineFile = ctx.path(options["baseline"] as string);
   let baseline: Uint8Array;
   try {
@@ -658,18 +661,19 @@ export async function diffScreenshot(ctx: Ctx, argv: string[]): Promise<Result> 
   if (options["selector"]) {
     let element: Element;
     [page, element] = await ctx.state.locate(options["selector"] as string);
-    const [box, vp] = await Promise.all([rect(page, element), viewportOf(page)]);
-    clip = { x: num(box["x"]) + num(vp["scrollX"]), y: num(box["y"]) + num(vp["scrollY"]), width: num(box["width"]), height: num(box["height"]), scale: 1 };
+    await page.send("DOM.scrollIntoViewIfNeeded", { backendNodeId: element.backendId }, { session: page.sessionFor(element.frame) });
+    const [box, [ox, oy], vp] = await Promise.all([rect(page, element), frameOffset(page, element.frame), viewportOf(page)]);
+    clip = { x: num(box["x"]) + ox + num(vp["scrollX"]), y: num(box["y"]) + oy + num(vp["scrollY"]), width: num(box["width"]), height: num(box["height"]), scale: 1 };
   }
   const current = await capturePng(page, Boolean(options["full"]), clip, "png", null, 1, true, true);
   const output = options["output"] ? ctx.path(options["output"] as string) : defaultPath(ctx, "png").replaceAll("screenshot-", "diff-");
-  const result = comparison(baseline, current, options["threshold"] ? pyFloatArg(options["threshold"] as string) : 0.1, output);
+  const result = comparison(baseline, current, threshold, output);
   return new Result(result, comparisonText(result));
 }
 
 export async function cmdHighlight(ctx: Ctx, argv: string[]): Promise<Result> {
   const [, args] = parse(argv);
-  need(args, 1, "highlight <selector>");
+  need(args, 1, "highlight <selector>", 1);
   const [page, element] = await resolve(ctx, args[0] as string);
   const session = page.sessionFor(element.frame);
   try {

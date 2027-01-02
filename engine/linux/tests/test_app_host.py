@@ -43,6 +43,110 @@ const char* ARDIA_CALL ArdiaAppStartFailureText(void) {
 '''
 
 
+HIDDEN_PAGE_HARNESS = r'''
+#include <cassert>
+#include <map>
+#include <string>
+#include <vector>
+#include "ardia/desktop/ac_desktop_page_area.h"
+namespace gfx {
+struct Size {
+  int width, height;
+  bool operator==(const Size&) const = default;
+};
+}
+namespace content {
+struct WebContents {
+  std::string key;
+};
+}
+struct TabStripModel {
+  content::WebContents* active = nullptr;
+  content::WebContents* GetActiveWebContents() { return active; }
+};
+struct BaseWindow {
+  int GetNativeWindow() { return 0; }
+};
+struct Browser {
+  TabStripModel strip;
+  BaseWindow base;
+  TabStripModel* GetTabStripModel() { return &strip; }
+  BaseWindow* GetWindow() { return &base; }
+  gfx::Size px{1280, 800};
+  gfx::Size dip{1280, 800};
+  int inactive_sized = 0;
+};
+bool wayland = false;
+bool IsRunningOnWayland() { return wayland; }
+void SizeHiddenWaylandPage(Browser* browser, gfx::Size size) { browser->dip = size; }
+void SizeHiddenX11Page(Browser* browser, gfx::Size size) { browser->px = size; }
+namespace linux_app {
+float WaylandUiScale(int) { return 1.25f; }
+}
+namespace ardia::desktop {
+struct DesktopHostCore {
+  enum class PageUnit { kPixels, kDips };
+};
+}
+struct Core {
+  ardia::desktop::DesktopPageAreas areas;
+  ardia::desktop::DesktopPageAreas& page_areas() { return areas; }
+  static std::string KeyOf(content::WebContents* contents) { return contents ? contents->key : ""; }
+  void SizeInactiveTabs(Browser* browser, uint64_t, ardia::desktop::DesktopHostCore::PageUnit unit,
+                        const ardia::desktop::DesktopPageKeys&, float text_scale) {
+    ++browser->inactive_sized;
+    assert(text_scale == (wayland ? 1.25f : 1.f));
+    assert((unit == ardia::desktop::DesktopHostCore::PageUnit::kDips) == wayland);
+  }
+};
+struct HostedBrowser {
+  uint64_t parent = 0;
+  std::string owner_key;
+  std::string shown;
+};
+struct Host {
+  Core core_;
+  std::map<Browser*, HostedBrowser> hosted_;
+METHODS
+};
+int main() {
+  Host host;
+  Browser hidden, shown, pane, other, unhosted, adopted, unbound;
+  content::WebContents kept_pane{"pane"}, no_key;
+  adopted.strip.active = &kept_pane;
+  unbound.strip.active = &no_key;
+  host.hosted_[&adopted] = {7, "its first tab", ""};
+  host.hosted_[&unbound] = {7, "pane", ""};
+  host.hosted_[&hidden] = {7, "hidden", ""};
+  host.hosted_[&shown] = {7, "shown", "shown"};
+  host.hosted_[&pane] = {7, "pane", ""};
+  host.hosted_[&other] = {8, "other", ""};
+  host.SizeHiddenPages(7, {});
+  assert((hidden.px == gfx::Size{1280, 800}));
+  host.core_.areas.Set(7, *ardia::desktop::MakeDesktopPageArea(1400, 900, 700, 450, {"pane"}));
+  host.SizeHiddenPages(7, {});
+  host.SizeHiddenPage(&unhosted);
+  assert((hidden.px == gfx::Size{1400, 900} && hidden.dip == gfx::Size{1280, 800}));
+  for (Browser* kept : {&shown, &pane, &other, &unhosted, &adopted, &unbound}) {
+    assert((kept->px == gfx::Size{1280, 800}));
+  }
+  assert(shown.inactive_sized == 2 && other.inactive_sized == 0);
+  wayland = true;
+  host.SizeHiddenPages(7, {});
+  assert((hidden.dip == gfx::Size{700, 450}));
+  for (Browser* kept : {&shown, &pane, &other, &unhosted, &adopted, &unbound}) {
+    assert((kept->dip == gfx::Size{1280, 800}));
+  }
+  hidden.dip = {500, 450};
+  host.SizeHiddenPages(7, host.core_.areas.Set(7, *ardia::desktop::MakeDesktopPageArea(1400, 900, 700, 450, {})));
+  assert((pane.dip == gfx::Size{700, 450} && adopted.dip == gfx::Size{700, 450}));
+  assert((hidden.dip == gfx::Size{500, 450}));
+  host.SizeHiddenPage(&hidden);
+  assert((hidden.dip == gfx::Size{700, 450}));
+}
+'''
+
+
 APP_POINTER_TYPES = r'(?:ArdiaEngine(?:Reply|EventSink|Task|FdReady|Ask)|ArdiaApp\w+Function)'
 APP_ENTRY_POINTS = {'abi_version_fn', 'start_fn', 'stop_fn_', 'failure_text_fn_', 'event_sink_'}
 NON_CODE = re.compile(
@@ -180,6 +284,7 @@ class LinuxAppHostTests(unittest.TestCase):
                 'uint64_t LinuxPageChannel::PlainClick() const',
                 'bool LinuxPageChannel::TakePlainClick(uint64_t click)',
                 'void LinuxPageChannel::Greet(content::RenderFrameHost& frame)',
+                'void LinuxPageChannel::DidFinishNavigation(content::NavigationHandle* handle)',
                 'void LinuxPageChannel::PushOptions()',
                 'void LinuxPageChannel::Post(const std::string& kind, const std::string& json)',
                 'void LinuxPageChannel::Accept(content::RenderFrameHost& frame, LinuxPageMessage message)',
@@ -565,6 +670,38 @@ Log("stop_fn_(now)", 'x', 1'000);
         self.assertEqual(activating, {'Show', 'Activate'})
         self.assertIn('ShowInactive', {name for name, activate in asks if activate == 'false'})
 
+
+    @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
+    def test_only_hidden_pages_of_a_window_take_its_page_area(self):
+        host = (LINUX / 'ac_linux_app_host.cc').read_text()
+        program = HIDDEN_PAGE_HARNESS.replace('METHODS', method(host, '  void SizeHiddenPage(') + '\n'
+                                              + method(host, '  void SizeHiddenPages('))
+        with tempfile.TemporaryDirectory(prefix='ardia-hidden-page-') as scratch:
+            unit = Path(scratch, 'hidden_page.cc')
+            unit.write_text(program)
+            built = subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-I', str(DESKTOP_SOURCE), str(unit),
+                                    '-o', str(unit.with_suffix(''))], capture_output=True, text=True, timeout=120)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            ran = subprocess.run([str(unit.with_suffix(''))], capture_output=True, text=True, timeout=30)
+            self.assertEqual(ran.returncode, 0, ran.stderr)
+        created = method(host, '  Browser* NewPage(')
+        self.assertIn('core_.CreateHostedBrowser(profile, this, parent)', created)
+        self.assertLess(created.index('ParkBrowser(browser);'), created.index('SizeHiddenPage(browser);'))
+        moved = method(host, '  bool PlaceTabInParent(')
+        self.assertLess(moved.index('current->second.parent = parent;'), moved.index('SizeHiddenPage(from);'))
+        self.assertIn('core_.page_areas().Forget(window_handle);', method(host, '  void DetachWindow('))
+        adopted = method(host, '  void CreateTab(')
+        self.assertLess(adopted.index('AttachTab(offered, key)'), adopted.index('SizeHiddenPage(BrowserOf(offered), ardia::desktop::OnlyPage(key));'))
+        x11 = (LINUX / 'ac_linux_x11_host.cc').read_text()
+        size = x11[x11.index('void SizeHiddenX11Page('):x11.index('void HideX11PageWindow(')]
+        self.assertNotRegex(size, r'MapWindow|Show|Activate|Focus')
+        series = (REPO / 'engine/patches/series').read_text().splitlines()
+        self.assertIn('chromium chromium-hidden-page-sizes.patch linux,win', series)
+        patch = (REPO / 'engine/patches/chromium-hidden-page-sizes.patch').read_text()
+        changed = [line for line in patch.splitlines() if re.match(r'[-+](?![-+])', line)]
+        self.assertEqual(changed, ['-  if (visual_properties_ack_pending_) {',
+                                   '+  if (visual_properties_ack_pending_ && !is_hidden_) {'],
+                         'only a hidden page skips the wait for a drawn frame')
 
     def test_the_shell_reads_paste_text_from_chromiums_copy_paste_clipboard(self):
         host = (LINUX / 'ac_linux_app_host.cc').read_text()
@@ -1170,7 +1307,8 @@ LinuxPageOptions& Options() { static base::NoDestructor<LinuxPageOptions> o; ret
 LinuxLinkGestureGate& Gate() { static LinuxLinkGestureGate g; return g; }
 bool Scriptable(content::RenderFrameHost* f) { const GURL& u = f->GetLastCommittedURL(); return u.SchemeIsHTTPOrHTTPS() || u.SchemeIsFile(); }
 std::string Json(const base::Value& v) { std::string j; base::JSONWriter::Write(v, &j); return j; }
-bool LinuxAutoplayBlocked(const GURL&, Profile*) { return false; }
+bool block_autoplay = false;
+bool LinuxAutoplayBlocked(const GURL&, Profile*) { return block_autoplay; }
 void FollowLinuxAutoplay(content::WebContents*, base::RepeatingClosure) {}
 class LinuxPageChannel;
 std::set<LinuxPageChannel*>& Channels() { static base::NoDestructor<std::set<LinuxPageChannel*>> c; return *c; }
@@ -1190,6 +1328,7 @@ class LinuxPageChannel : public content::WebContentsObserver {
   void LetGo();
   void PushOptions();
   void RefreshPageConfig() {}
+  void DidFinishNavigation(content::NavigationHandle* handle) override;
   void Post(const std::string& kind, const std::string& json);
   uint64_t PlainClick() const;
   static bool TakePlainClick(uint64_t click);
@@ -1361,6 +1500,43 @@ static void TestShiftClicksFromOnePage() {
   };
   click("https://example.com/", {120, 70});
   click("https://example.org/", {900, 640});
+  LinuxPageChannel::Instances().clear();
+}
+static void TestLinkKeysBeforeFirstSubframeInput() {
+  ResetGlobals();
+  Profile profile; LinuxAppHost host; Browser browser(&profile);
+  content::WebContents tab(&profile);
+  host.RegisterTab(&browser, &tab, "parent", true);
+  auto* channel = LinuxPageChannel::FromWebContents(&tab);
+  content::RenderFrameHost child;
+  child.main = false;
+  child.outermost = &tab.frame;
+  child.url = GURL("https://widget.example.com/embed");
+  content::NavigationHandle nav;
+  nav.frame = &child;
+  for (int bits = 0; bits < 256; ++bits) {
+    auto flag = [bits](int bit) { return (bits & (1 << bit)) != 0; };
+    nav.committed = flag(0);
+    nav.same = flag(1);
+    nav.primary = flag(2);
+    child.page.primary = flag(3);
+    child.live = flag(4);
+    child.active = flag(5);
+    child.process = flag(6) ? 2 : tab.frame.process;
+    block_autoplay = flag(7);
+    child.calls.clear();
+    channel->DidFinishNavigation(&nav);
+    const bool eligible = nav.committed && !nav.same && !nav.primary && child.page.primary && child.live && child.active;
+    const auto keys = LastCall(child, "peekConfig");
+    assert(!keys.empty() == (eligible && (flag(6) || block_autoplay)));
+    assert(!LastCall(child, "config").empty() == (eligible && block_autoplay));
+    if (!keys.empty()) {
+      assert(keys.find("\"modifier\":\"shift\"") != std::string::npos);
+      assert(keys.find("\"split\":\"altShift\"") != std::string::npos);
+      assert(keys.find("\"otherSites\":false") != std::string::npos);
+    }
+  }
+  block_autoplay = false;
   LinuxPageChannel::Instances().clear();
 }
 static void TestAttachConfigAndOptionalHooks() {
@@ -1741,6 +1917,7 @@ int main() {
   TestAnOpenedTabSaysWhichClickOpenedIt();
   TestAnOpenedTabWaitsBrieflyForThePagesNote();
   TestAttachConfigAndOptionalHooks();
+  TestLinkKeysBeforeFirstSubframeInput();
   TestReplaceTabContentsAcrossHookSwap();
   TestRemoveMoveDetachReattachAndTeardown();
   TestAPageInAnAppWindowHasNoPeekKeysEvenBackFromTheCache();

@@ -272,7 +272,7 @@ fn adversarial_sqlite_and_plist_importers_cover_all_five_browsers_without_leaks(
         assert!(firefox::history(&empty_dir.join("places.sqlite")).is_err());
         assert!(safari::bookmarks(&empty_dir.join("Bookmarks.plist")).is_err());
         assert!(safari::history(&empty_dir.join("History.db")).is_err());
-        assert!(arc_sidebar::load(&empty_dir).is_none());
+        assert!(arc_sidebar::load(&empty_dir).unwrap().is_none());
 
         let corrupt_dir = dir.path().join("corrupt");
         std::fs::create_dir_all(&corrupt_dir).expect("corrupt dir");

@@ -114,7 +114,7 @@ jobs:
           cd apps/android
           ./gradlew -Pardia.core.abis=arm64-v8a -Pardia.core.prebuilt=true --no-daemon --parallel --build-cache :app:assembleDebug :app:testDebugUnitTest :ardia-mobile:testDebugUnitTest :design:testDebugUnitTest :engine:testDebugUnitTest
       - uses: ./.github/actions/rust-cache-save
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.prebuilt.outputs.cache-hit != 'true'
         with:
           key_prefix: ${{ steps.rust.outputs.key_prefix }}
           lock: ${{ steps.rust.outputs.lock }}
@@ -144,6 +144,11 @@ jobs:
         run: scripts/ci/xcode-cache-build.sh
       - id: mobile-lock
         run: echo "hash=$(python3 -I scripts/ci/mobile-lock-hash.py)" >> "$GITHUB_OUTPUT"
+      - id: core-sources
+        run: |
+          set -euo pipefail
+          hash=$(python3 -I scripts/ci/mobile-lock-hash.py --ios-sources)
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
       - id: prebuilt
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -151,7 +156,7 @@ jobs:
             mobile/core/ArdiaMobileFFI.xcframework
             mobile/core/Sources/ArdiaMobile/ArdiaMobile.swift
             mobile/core/.inputs-hash
-          key: mobile-core-xcframework-sim-mobile-ci-v2-${{ steps.xcode.outputs.build }}-${{ steps.mobile-lock.outputs.hash }}-${{ hashFiles('rust-toolchain.toml', 'scripts/lib/cargo-path.sh', 'scripts/mobile/build-core.sh', 'Cargo.toml', 'crates/**', 'spec/data/tlds.ts', 'spec/data/bangList.json') }}
+          key: mobile-core-xcframework-sim-mobile-ci-v3-${{ steps.xcode.outputs.build }}-${{ steps.mobile-lock.outputs.hash }}-${{ steps.core-sources.outputs.hash }}
       - id: spm
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:

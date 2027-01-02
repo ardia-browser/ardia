@@ -122,6 +122,10 @@ plaintext. None of these types implements `Serialize`, so putting one in a paylo
 - Control socket: `crates/app/src/control_ops/redact.rs` scrubs page console text and addresses with its own
   redaction rules (separate from telemetry's `sanitize.rs`, so unlabeled tokens such as bare `sk-` keys are covered by
   telemetry rather than the socket redactor), with its cases in `control_ops/fixtures/redaction.json`.
+- Logs: a page's path and query can hold a sign-in code or a reset link, and a Linux desktop session usually keeps stderr
+  in the system journal. A log line names a page through `origin_only` (`crates/app/src/logging.rs`), which keeps the
+  scheme, host and port. The `page-address-in-log` lint rule refuses a whole address by the name of its variable, so it
+  can't see one that was first built into another string, such as an error's text.
 
 Passwords and recovery phrases have no shape a scrubber can find, so for them the type is the only guard.
 

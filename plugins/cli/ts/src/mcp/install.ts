@@ -3,7 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { WINDOWS } from "../paths.ts";
-import { isBareName, savedCommand } from "./command.ts";
+import { type CommandCheck, isBareName, missingCommand, savedCommand } from "./command.ts";
+import { splitCsv } from "../util/space.ts";
 
 export type Client = "claude" | "codex" | "cursor";
 export const CLIENTS: readonly Client[] = ["claude", "codex", "cursor"];
@@ -63,7 +64,9 @@ export function parseManage(argv: readonly string[]): ManageArgs | { error: stri
       const given = value();
       if (given === null) return { error: "--client needs claude, codex, cursor or all" };
       const picked: Client[] = [];
-      for (const part of given.split(",").map((item) => item.trim().toLowerCase())) {
+      const parts = splitCsv(given).map((item) => item.toLowerCase());
+      if (parts.length === 0) return { error: "--client needs claude, codex, cursor or all" };
+      for (const part of parts) {
         if (part === "all") picked.push(...CLIENTS);
         else if ((CLIENTS as readonly string[]).includes(part)) picked.push(part as Client);
         else return { error: `--client takes claude, codex, cursor or all, not ${part}` };
@@ -746,12 +749,21 @@ function shown(file: string): string {
   return file === home || file.startsWith(`${home}${path.sep}`) ? `~${file.slice(home.length)}` : file;
 }
 
-export function outcomeLine(outcome: Outcome, action: Action, dryRun: boolean, windows: boolean = WINDOWS): string {
+export function outcomeLine(outcome: Outcome, action: Action, dryRun: boolean, windows: boolean = WINDOWS, check?: CommandCheck): string {
   const where = shown(outcome.path);
   if (action === "status") {
     if (outcome.entry === null) return `- ${outcome.name}: not set up (${where})`;
-    const unsafe = windows && isBareName(outcome.entry.command);
-    return `${unsafe ? "✗" : "✓"} ${outcome.name}: ${outcome.entry.command} ${outcome.entry.args.join(" ")} (${where})${unsafe ? "; run ardia mcp install to save its full path" : ""}`;
+    const command = outcome.entry.command;
+    const bare = windows && isBareName(command);
+    const missing = !bare && missingCommand(command, windows, check);
+    const advice = bare
+      ? "; run ardia mcp install to save its full path"
+      : missing
+        ? windows
+          ? "; executable not found, run ardia mcp install to save the current path"
+          : "; executable not found, run ardia mcp install to update it"
+        : "";
+    return `${advice ? "✗" : "✓"} ${outcome.name}: ${command} ${outcome.entry.args.join(" ")} (${where})${advice}`;
   }
   const verb: Record<Change, string> = {
     added: dryRun ? "would add ardia to" : "added ardia to",

@@ -607,6 +607,7 @@ fn move_with_clip(
             mv(&mut sprite.bounds);
             mask(&mut sprite.content_mask.bounds);
             translate_transformation(&mut sprite.transformation, delta);
+            sprite.animation = crate::scene::SpriteAnimationId::NONE;
         }
         Primitive::SubpixelSprite(sprite) => {
             mv(&mut sprite.bounds);
@@ -860,6 +861,16 @@ mod tests {
         assert!(holds_effects(&[PaintOperation::Primitive(
             Primitive::MonochromeSprite(sprite(SpriteAnimationId(0))),
         )]));
+    }
+
+    #[test]
+    fn moving_a_monochrome_sprite_clears_its_animation_id() {
+        let mut moved = Primitive::MonochromeSprite(sprite(SpriteAnimationId(3)));
+        super::move_primitive(&mut moved, crate::Point::default());
+        let Primitive::MonochromeSprite(moved) = moved else {
+            unreachable!();
+        };
+        assert_eq!(moved.animation, SpriteAnimationId::NONE);
     }
 
     #[test]

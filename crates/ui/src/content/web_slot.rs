@@ -1,3 +1,6 @@
+mod page_area;
+mod shades;
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -20,14 +23,13 @@ use crate::primitives::{favicon::render_favicon, tokens::space};
 use crate::window::chrome::{Chrome, tab_title};
 use crate::window::layout::RoundEach;
 
-mod shades;
-
 #[derive(Default)]
 struct Measured {
     frames: Vec<(TabId, PageSlot)>,
     holes: Vec<(usize, PageHole)>,
     shades: Vec<(usize, f32)>,
     shadows: Vec<(usize, ForeignWindowShadow)>,
+    area: Option<(Rect, [i32; 2])>,
 }
 
 type Shared = Rc<RefCell<Measured>>;
@@ -78,6 +80,7 @@ impl PageSlots {
             if window.shades_foreign_windows() {
                 window.set_foreign_window_shades(shades::page_shades(&measured));
             }
+            page_area::send(&host, &id, measured.area);
             super::page_cuts::send(&host, id, measured.frames, holes, window);
         });
         Some(slots)

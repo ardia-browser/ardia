@@ -8,7 +8,7 @@ use omnibox::url::same_page;
 use crate::{
     Delta, IncomingTab, LONGEST_TAB_STATE, OpenRequest, SharedTab, Store, StoreError, StoreEvent,
     StoreResult, Tab, TabAction, TabOrigin, TabPatch, TabSpaces, TabsData, TabsDeck, TabsOutcome,
-    TabsSnapshot, check_id, check_url, history, ids, navigation, rows, tabs,
+    TabsSnapshot, ThemeColorPatch, check_id, check_url, history, ids, navigation, rows, tabs,
 };
 
 const LONGEST_SNAPSHOT_NAME: usize = 1024;
@@ -46,16 +46,13 @@ fn clean_patch(patch: TabPatch) -> StoreResult<TabPatch> {
         Some(_) => return Err(StoreError::Invalid("favicon url")),
         None => None,
     };
-    let theme_color = match patch.theme_color {
-        Some(color)
-            if color.len() <= LONGEST_THEME_COLOR
-                && color.chars().all(|c| c.is_ascii_graphic()) =>
-        {
-            Some(color)
-        }
-        Some(_) => return Err(StoreError::Invalid("theme color")),
-        None => None,
-    };
+    if let Some(ThemeColorPatch::Set { color }) = &patch.theme_color
+        && (color.is_empty()
+            || color.len() > LONGEST_THEME_COLOR
+            || !color.chars().all(|c| c.is_ascii_graphic()))
+    {
+        return Err(StoreError::Invalid("theme color"));
+    }
     let snapshot_file = match patch.snapshot_file {
         Some(name) if name.len() <= LONGEST_SNAPSHOT_NAME && is_clean_url(&name) => Some(name),
         Some(_) => return Err(StoreError::Invalid("snapshot file")),
@@ -64,7 +61,6 @@ fn clean_patch(patch: TabPatch) -> StoreResult<TabPatch> {
     Ok(TabPatch {
         title: patch.title.map(|title| clean_title(&title)),
         favicon_url,
-        theme_color,
         snapshot_file,
         ..patch
     })
@@ -179,6 +175,7 @@ impl Store {
             let mut delta = Delta::default();
             let mut opened = None;
             let mut reopened = Vec::new();
+            let mut arranged = false;
             match action {
                 TabAction::Open { request } => {
                     let request = clean_request(request)?;
@@ -244,12 +241,13 @@ impl Store {
                     data.move_tabs_to_space(&ids, space_id.as_ref(), now, &mut delta);
                 }
                 TabAction::Move { id, before } => data.move_tab(&id, before.as_deref(), &mut delta),
+                TabAction::Arrange { ids } => arranged = data.arrange(ids, &mut delta),
                 TabAction::RunAutoArchive { interval, in_use } => {
                     data.run_auto_archive(interval, in_use, now, &mut delta);
                 }
             }
             let spaces = (data.spaces.current != space_before).then(|| data.spaces.clone());
-            self.commit_delta(&data, delta, opened, reopened, false, spaces)?
+            self.commit_delta(&data, delta, opened, reopened, arranged, spaces)?
         };
         Ok(self.emit_if_changed(outcome, changed))
     }
@@ -274,6 +272,11 @@ impl Store {
                 .is_some_and(|tab| same_page(&tab.url, &commit.url));
             if !stays {
                 data.forget_page_look(&commit.tab_id);
+                if commit.transition == history::Transition::Typed
+                    && self.navigation_of(&commit.tab_id).is_some()
+                {
+                    data.end_links(&commit.tab_id);
+                }
             }
             let patch = TabPatch {
                 url: Some(commit.url.clone()),

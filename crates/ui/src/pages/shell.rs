@@ -1,8 +1,8 @@
 use crate::primitives::tokens::typography::TextRole;
 use crate::scale::px;
 use gpui::{
-    AnyElement, App, ElementId, Entity, IntoElement, ParentElement, SharedString, Styled, Window,
-    div, prelude::*,
+    AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement, SharedString, Styled,
+    Window, div, prelude::*,
 };
 
 use crate::look::Palette;
@@ -24,13 +24,25 @@ pub fn search_field(
     let style = InputStyle::palette(p);
     let initial = initial.to_owned();
     window.use_keyed_state(ElementId::Name(key.into()), cx, move |_, cx| {
-        let mut input = TextInput::new(placeholder, cx);
-        input.set_style(style, cx);
-        if !initial.is_empty() {
-            input.set_text(initial, false, cx);
-        }
-        input
+        search_input(placeholder, initial, style, cx)
     })
+}
+
+pub(super) fn search_input(
+    placeholder: &'static str,
+    initial: String,
+    style: InputStyle,
+    cx: &mut Context<TextInput>,
+) -> TextInput {
+    let mut input = TextInput::new(placeholder, cx);
+    if crate::sidebar::app_menu::shown_on(crate::platform::current(cx)) {
+        input = input.tab_to_next();
+    }
+    input.set_style(style, cx);
+    if !initial.is_empty() {
+        input.set_text(initial, false, cx);
+    }
+    input
 }
 
 pub const PAGE_WIDTH: f32 = 880.0;

@@ -84,6 +84,7 @@ pub struct VerificationAsk {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DeviceOptionView {
+    pub id: String,
     pub name: String,
     pub connected: bool,
     pub paired: bool,
@@ -105,6 +106,20 @@ pub struct DeviceAsk {
     pub both_buttons_enabled: bool,
     pub show_signal: bool,
     pub options: Vec<DeviceOptionView>,
+}
+
+impl DeviceAsk {
+    pub fn option_keys(&self) -> Vec<String> {
+        let names: Vec<String> = self
+            .options
+            .iter()
+            .map(|option| match option.id.as_str() {
+                "" => format!("name:{}", option.name),
+                id => format!("id:{id}"),
+            })
+            .collect();
+        crate::primitives::row_keys::row_keys(&names)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1396,6 +1411,10 @@ mod tests {
             Some("https://[::1]:8443")
         );
         assert_eq!(site_origin("ardia://settings"), None);
+        assert_eq!(
+            site_origin("https://\\user@example.com/x").as_deref(),
+            Some("https://example.com")
+        );
     }
 
     #[test]

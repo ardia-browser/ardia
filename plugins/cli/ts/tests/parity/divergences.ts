@@ -35,6 +35,8 @@ export const RULES: Record<string, string> = {
     "a plugin.schema.json an older Ardia wrote can't state a manifest ceiling under 3 for a manifest of 3 or more, since this CLI checks manifest 3 itself, so a manifest 9 refusal says Ardia reads up to 3 where the capture said 1 (src/plugin-rules.ts)",
   "events-closed":
     "`ardia events` says that Ardia closed the connection when that happens after it subscribed, where the capture said Ardia isn't running (src/automation-cli.ts)",
+  "events-added":
+    "the event list in `ardia events --help` and in an unknown event's refusal, and the help's named-only list, read without the events added since the capture (src/events.ts)",
   "skills-targets":
     "skills install now accepts additional coding-agent targets (t3-code, hermes, openclaw, herdr, orca); its --target help lines, folder rows, --auto list and invalid-choice list read as the captured five targets (src/skills.ts)",
   "linux-config-dir":
@@ -151,6 +153,8 @@ const SKILLS_AUTO_THEN =
 
 const EVENTS_CLOSED_NOW = `ardia: ${EVENTS_CLOSED}\n`;
 const EVENTS_CLOSED_THEN = `ardia: ${NOT_REACHABLE} (${CLOSED})\n`;
+const EVENTS_ADDED = ", bookmarks.changed, history.removed, download.changed, profile.changed, permission.prompted, password.prompted, menu.opened, challenge.shown, challenge.cleared";
+const NAMED_ONLY_ADDED = ", password.prompted, challenge.shown, challenge.cleared, which come only when named";
 const LINUX_CFG_OPT_WRAPPED_NOW = "(default: $ARDIA_DATA_DIR, else\n                  ${XDG_CONFIG_HOME:-~/.config}/ardia)";
 const LINUX_CFG_OPT_WRAPPED_THEN = "(default: $ARDIA_DATA_DIR, else ${ARDIA_CONFIG_HOME:-\n                  ${XDG_CONFIG_HOME:-~/.config}}/ardia/config)";
 const LINUX_CFG_OPT_WRAPPED_19_NOW = "(default: $ARDIA_DATA_DIR, else\n                   ${XDG_CONFIG_HOME:-~/.config}/ardia)";
@@ -159,6 +163,10 @@ const LINUX_CFG_DEFAULT_NOW = "${XDG_CONFIG_HOME:-~/.config}/ardia";
 const LINUX_CFG_DEFAULT_THEN = "${ARDIA_CONFIG_HOME:-${XDG_CONFIG_HOME:-~/.config}}/ardia/config";
 const LINUX_PLUGINS_DEFAULT_NOW = "/.config/ardia/plugins, or <data dir>/config/plugins";
 const LINUX_PLUGINS_DEFAULT_THEN = "/.config/ardia/config/plugins, or <data dir>/config/plugins";
+
+export function withoutAddedEvents(text: string): string {
+  return text.split(EVENTS_ADDED).join("").split(NAMED_ONLY_ADDED).join(", which come only when named");
+}
 
 function swapped(text: string): string {
   let out = text.includes(V3_LEGACY_CHECK_NOW) ? text.split(V3_LEGACY_CHECK_NOW).join(V3_LEGACY_CHECK_THEN) : text;
@@ -169,6 +177,7 @@ function swapped(text: string): string {
   out = out.split(SKILLS_TARGET_ROWS_NOW).join("");
   out = out.split(SKILLS_AUTO_NOW).join(SKILLS_AUTO_THEN);
   out = out.split(EVENTS_CLOSED_NOW).join(EVENTS_CLOSED_THEN);
+  out = withoutAddedEvents(out);
   for (const swap of frozenSwaps()) if (out.includes(swap.now)) out = out.split(swap.now).join(swap.then);
   if (process.platform === "linux") {
     out = out.split(LINUX_CFG_OPT_WRAPPED_NOW).join(LINUX_CFG_OPT_WRAPPED_THEN);

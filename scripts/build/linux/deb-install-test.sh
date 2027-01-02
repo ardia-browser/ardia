@@ -74,7 +74,7 @@ alive() {
   local stat
   stat=$(cat "/proc/$1/stat" 2>/dev/null) || return 1
   stat=${stat##*") "}
-  [ -n "$stat" ] && [ "${stat%% *}" != Z ]
+  [ -n "$stat" ] && [[ "${stat%% *}" != [ZXx] ]]
 }
 stop_browser() {
   kill "$1" 2>/dev/null || true

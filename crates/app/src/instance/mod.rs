@@ -208,6 +208,21 @@ pub fn claim(data_dir: &Path) -> io::Result<Claim> {
     }
 }
 
+fn links_not_opened(asked: usize) -> &'static str {
+    if asked == 1 {
+        "the link didn't open"
+    } else {
+        "the links didn't open"
+    }
+}
+
+fn every_connection_in_use(who: &str, data_dir: &Path, missed: &str) -> String {
+    format!(
+        "{who} is running with {}, but every control connection is in use, so {missed}. Try again in a minute.",
+        data_dir.display()
+    )
+}
+
 fn launch_activation(background: bool, env: impl Fn(&str) -> Option<String>) -> LinkActivation {
     if background {
         return LinkActivation::Background;
@@ -280,6 +295,14 @@ pub fn hand_off_with(
                 );
                 return 1;
             }
+            Err(problem) if problem.kind() == io::ErrorKind::ResourceBusy => {
+                let missed = links_not_opened(asked);
+                eprintln!(
+                    "{}",
+                    every_connection_in_use(&who, &config.data_dir, missed)
+                );
+                return 1;
+            }
             Err(problem) => {
                 log::warn!("the running Ardia didn't answer: {problem}");
                 if let Some(code) = platform::leave_for_later(config, queue, &who) {
@@ -299,7 +322,7 @@ pub fn forward_lines(
     urls: &[String],
 ) -> usize {
     let mut deliveries = vec![LinkDelivery::Pending; urls.len()];
-    forward_lines_before(
+    let _ = forward_lines_before(
         reader,
         writer,
         urls,
@@ -331,6 +354,27 @@ enum LinkReply {
     Unsent,
 }
 
+fn is_full_refusal(reply: &serde_json::Value) -> bool {
+    use crate::control_doorbell::{Outcome, refusal};
+
+    let text = |field| reply["error"][field].as_str();
+    reply.get("id").is_some_and(serde_json::Value::is_null)
+        && reply.get("result").is_none()
+        && (text("code") == Some("busy")
+            || text("message") == Some(refusal(Outcome::Full).as_str()))
+}
+
+fn left_a_full_refusal(reader: &mut impl io::BufRead) -> bool {
+    use std::io::BufRead;
+
+    let mut line = String::new();
+    reader
+        .take(crate::ipc::wire::MAX_LINE as u64)
+        .read_line(&mut line)
+        .is_ok()
+        && serde_json::from_str(&line).is_ok_and(|reply| is_full_refusal(&reply))
+}
+
 fn send_link(
     reader: &mut impl io::BufRead,
     writer: &mut impl Write,
@@ -353,11 +397,14 @@ fn send_link(
     }
     let frame = format!("{request}\n");
     if let Err(problem) = writer.write_all(frame.as_bytes()) {
-        return if pipe_disconnected(&problem) {
-            Ok(LinkReply::Unsent)
+        if !pipe_disconnected(&problem) {
+            return Err(problem);
+        }
+        return Ok(if left_a_full_refusal(reader) {
+            LinkReply::Full
         } else {
-            Err(problem)
-        };
+            LinkReply::Unsent
+        });
     }
     *delivery = LinkDelivery::Written;
     writer.flush()?;
@@ -377,6 +424,9 @@ fn send_link(
     }
     let reply: Value = serde_json::from_str(&line)
         .map_err(|problem| io::Error::new(io::ErrorKind::InvalidData, problem))?;
+    if is_full_refusal(&reply) {
+        return Ok(LinkReply::Full);
+    }
     let answer_id = reply.get("id");
     let matches_request = answer_id.and_then(Value::as_u64) == Some(id as u64);
     let result = reply.get("result");
@@ -394,9 +444,6 @@ fn send_link(
             "the running Ardia sent an invalid reply",
         ));
     };
-    if refusal && error.get("code").and_then(Value::as_str) == Some("busy") {
-        return Ok(LinkReply::Full);
-    }
     let message = error
         .get("message")
         .and_then(Value::as_str)
@@ -405,6 +452,7 @@ fn send_link(
     Ok(LinkReply::Refused)
 }
 
+#[must_use]
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum LinkAttempt {
     Done,
@@ -503,13 +551,16 @@ mod tests {
         let mut written = Vec::new();
         let mut deliveries = [LinkDelivery::Pending; 2];
         let activation = LinkActivation::Token("a-123".into());
-        forward_lines_before(
-            &mut reader,
-            &mut written,
-            &["https://a/".into(), "https://b/".into()],
-            &mut deliveries,
-            activation.clone(),
-            || true,
+        assert_eq!(
+            forward_lines_before(
+                &mut reader,
+                &mut written,
+                &["https://a/".into(), "https://b/".into()],
+                &mut deliveries,
+                activation.clone(),
+                || true,
+            ),
+            LinkAttempt::Done
         );
         assert_eq!(deliveries, [LinkDelivery::Opened; 2]);
         let mut requests = written

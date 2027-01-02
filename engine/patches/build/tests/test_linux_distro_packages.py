@@ -894,6 +894,12 @@ class FlatpakTests(unittest.TestCase):
                 self.assertEqual(result.stdout, 'waiting\ninterrupted\n', result.stderr)
                 self.assertNotIn('finished', result.stderr)
 
+    def test_a_builder_child_that_is_a_zombie_or_being_reaped_no_longer_runs(self):
+        for state, running in (('Z', False), ('X', False), ('x', False), ('R', True), ('S', True), ('D', True)):
+            with self.subTest(state=state), \
+                 mock.patch.object(formats.pathlib.Path, 'read_text', return_value=f'42 (Z) Z name) {state} 1 42 42'):
+                self.assertEqual(formats.process_running(42), running)
+
     @unittest.skipUnless(pathlib.Path('/proc/self/stat').exists(), 'needs /proc')
     def test_stopping_a_wrapped_builder_stops_the_child_its_wrapper_does_not_signal(self):
         wrapper = subprocess.Popen(['sh', '-c', 'sleep 60 & echo $!; wait'], stdout=subprocess.PIPE, text=True)

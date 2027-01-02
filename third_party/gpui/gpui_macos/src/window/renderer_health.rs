@@ -70,6 +70,7 @@ pub(super) fn of(state: &MacWindowState) -> RendererHealth {
         gesture_mode: matches!(&state.frame_source, FrameSource::Metal(frames) if frames.is_in_gesture_mode()),
         pending_material_motion: state.pending_material_motion,
         presents_with_transaction: presents_with_transaction(&state.renderer),
+        transient_transaction: state.renderer.transient_transaction(),
         uses_chrome_surfaces: state.renderer.uses_chrome_surfaces(),
         chrome_surfaces_bound: state.renderer.chrome_surfaces_bound(),
         observing_commit: state
@@ -158,8 +159,10 @@ mod tests {
             "a chrome transaction presents with the Core Animation transaction even with the raw flag off"
         );
         renderer.set_chrome_transaction(false);
+        assert!(!renderer.transient_transaction());
         renderer.set_presents_with_transaction(true);
         assert!(presents_with_transaction(&renderer));
+        assert!(renderer.transient_transaction());
         Ok(())
     }
 

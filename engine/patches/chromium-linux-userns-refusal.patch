@@ -1,0 +1,19 @@
+A refused user namespace answers "no" instead of ending the start (#19245).
+
+Credentials::CanCreateProcessInNewUserNS() is a yes or no question, but it took only EPERM, EUSERS, EINVAL and ENOSPC
+as "no" and CHECK-failed on every other clone error, before ZygoteHostImpl::Init could choose the setuid sandbox helper.
+EAGAIN, ENOMEM and EACCES crashed the browser at start. Every refusal now logs its error and answers "no". Init then
+uses the setuid helper where one is installed and stops as before where none is, so nothing runs unsandboxed.
+MoveToNewUserNS() keeps its check.
+
+--- a/sandbox/linux/services/credentials.cc
++++ b/sandbox/linux/services/credentials.cc
+@@ -280,7 +280,7 @@
+       base::ForkWithFlags(CLONE_NEWUSER | SIGCHLD, nullptr, nullptr);
+ 
+   if (pid == -1) {
+-    CheckCloneNewUserErrno(errno);
++    PLOG(ERROR) << "Can't create a user namespace";
+     return false;
+   }
+ 

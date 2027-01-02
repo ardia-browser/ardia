@@ -1,3 +1,4 @@
+mod frozen;
 mod launch_order;
 mod placement;
 mod reload;
@@ -51,7 +52,7 @@ pub(crate) fn engine_restore_url(url: &str) -> String {
     let target = state::omnibox::url::to_engine_url(url);
     let lower = target.to_ascii_lowercase();
     if let Some(rest) = lower.strip_prefix("chrome://") {
-        let host = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+        let (host, _) = state::omnibox::url::split_authority(rest.trim_start_matches(['/', '\\']));
         if BLOCKED_RESTORE_CHROME_HOSTS.contains(&host) {
             return String::new();
         }
@@ -1179,6 +1180,7 @@ impl AppCoordinator {
                 bridge.strip_follow.forget(&window);
                 bridge.shown.remove(&window);
                 bridge.page_slots.remove(&window);
+                bridge.page_areas.remove(&window);
                 bridge.page_holes.remove(&window);
                 bridge.mounted_viewports.remove(&window);
                 bridge.chrome_recoverable.remove(&window);
@@ -2478,7 +2480,10 @@ impl AppCoordinator {
                     if !target.is_empty()
                         && let Err(problem) = engine.load_url(engine_tab, &target, true)
                     {
-                        log::warn!("{tab} couldn't load {url} after it was restored: {problem}");
+                        log::warn!(
+                            "{tab} couldn't load {} after it was restored: {problem}",
+                            crate::logging::origin_only(url)
+                        );
                     }
                 }
                 Some(engine_tab)
@@ -2990,20 +2995,14 @@ impl AppCoordinator {
             }
             let asleep = matches!(listed.page.kind, PageKind::Asleep | PageKind::Frozen { .. })
                 && !shown.contains(&tab);
+            if !asleep || applied.asleep || listed.page.kind == PageKind::Asleep {
+                next.frozen_refusals = 0;
+            }
             if asleep && !applied.asleep {
                 if listed.page.kind == PageKind::Asleep {
                     next.asleep = self.sleep_when_asked(listed, engine_tab, engine);
                 } else {
-                    next.asleep = match engine.discard(engine_tab) {
-                        Ok(true) => true,
-                        Ok(false) => engine
-                            .tab_info(engine_tab)
-                            .is_ok_and(|info| !info.closed && info.discarded),
-                        Err(_) => false,
-                    };
-                    if next.asleep {
-                        self.suspend_media_for_discard(&tab);
-                    }
+                    self.discard_frozen(&tab, engine_tab, engine.as_ref(), &mut next);
                 }
             } else if !asleep
                 && applied.asleep
@@ -5875,6 +5874,81 @@ mod tests {
                 pip(false);
                 assert!(take().is_empty());
             }
+        }
+    }
+
+    #[test]
+    fn hidden_pages_hear_the_page_area_once_a_resize_rests_and_leave_split_panes_alone() {
+        for backend in [EngineBackend::Linux, EngineBackend::Windows] {
+            let _scope = ControlScope::isolated();
+            let h = SlotApp::build(backend, false);
+            h.transport.speaks_v2.store(true, Ordering::Relaxed);
+            let start = Instant::now();
+            let passed = Arc::new(Mutex::new(Duration::ZERO));
+            let reading = passed.clone();
+            h.app.set_clock(move || start + *reading.lock());
+            let told = |h: &SlotApp| -> Vec<Value> {
+                h.calls_of("window.op")
+                    .into_iter()
+                    .filter(|args| args["op"] == "setPageArea")
+                    .collect()
+            };
+            let area = |width: f64| {
+                let area = Rect::new(240.0, 45.0, width, 560.0);
+                let dips = [(width / 1.25).round() as i32, 448];
+                h.app.page_area(h.window.clone(), area, dips);
+                h.pump_all();
+            };
+            h.slots(Vec::new());
+            assert!(told(&h).is_empty(), "{backend:?}: nothing was measured yet");
+            area(700.0);
+            assert_eq!(
+                told(&h),
+                [
+                    json!({ "op": "setPageArea", "width": 700.0, "height": 560.0, "widthDip": 560.0, "heightDip": 448.0, "keep": [] })
+                ],
+                "{backend:?}"
+            );
+            for step in 1..=60u32 {
+                *passed.lock() = Duration::from_millis(16) * step;
+                h.slots_at(
+                    Some(Rect::new(240.0, 45.0, 700.0 + f64::from(step), 560.0)),
+                    Vec::new(),
+                );
+                area(700.0 + f64::from(step));
+            }
+            assert_eq!(told(&h).len(), 1, "{backend:?}: the edge still moves");
+            *passed.lock() += crate::hidden_page_state::area::SETTLES_AFTER;
+            h.wait_until(|h| told(h).len() > 1);
+            let rested = told(&h);
+            assert_eq!(rested.len(), 2, "{backend:?}");
+            assert_eq!(rested[1]["width"], json!(760.0));
+
+            let other = h
+                .app
+                .dispatch_action(Action::NewTab {
+                    window: h.window.clone(),
+                    tab: state::actions::NewTab {
+                        url: Some("https://slot-reconcile.test/pane".into()),
+                        background: true,
+                        ..Default::default()
+                    },
+                })
+                .unwrap()
+                .tab
+                .unwrap();
+            h.pump_all();
+            assert_eq!(told(&h).len(), 2, "{backend:?}: a new tab resizes nothing");
+            h.app
+                .dispatch_action(Action::SplitTabs {
+                    tabs: vec![h.tab.clone(), other],
+                    orientation: state::model::Orientation::Horizontal,
+                })
+                .unwrap();
+            h.pump_all();
+            let split = told(&h);
+            assert_eq!(split.len(), 3, "{backend:?}");
+            assert_eq!(split[2]["keep"].as_array().map(Vec::len), Some(2));
         }
     }
 
@@ -10103,6 +10177,9 @@ mod tests {
             "ardia://restart",
             "ARDIA://Restart/now",
             "chrome://restart",
+            "chrome://crash\\x",
+            "chrome://\\crash",
+            "chrome:///crash",
             "about:restart",
             "ardia://quit",
             "ardia://crash",

@@ -505,6 +505,21 @@ fn on_whole_pixels(
     }
 }
 
+pub(crate) fn lone_page_size(
+    bounds: Bounds<gpui::ScaledPixels>,
+    scale: f32,
+    window: Bounds<i32>,
+) -> Option<gpui::Size<i32>> {
+    let frame = PaintNativeView::logical_rect(bounds, scale)?;
+    let page = NativeViewFrame {
+        frame,
+        visible: frame,
+        scale,
+        radii: gpui::Corners::default(),
+    };
+    Some(on_whole_pixels(&[page], 0, Some(window), false).frame.size)
+}
+
 fn crop_where_uncovered(
     pages: &[NativeViewFrame],
     index: usize,
@@ -4449,6 +4464,31 @@ mod tests {
         for scale in [1., 2., 3., 0., -1., f32::NAN, f32::INFINITY] {
             assert_eq!(super::grown_to_whole_pixels(801, scale), 801, "{scale}");
         }
+    }
+
+    #[test]
+    fn a_hidden_page_gets_the_size_the_page_on_screen_gets() {
+        let mut grown = 0;
+        for scale in [1., 1.25, 4. / 3., 1.5, 1.75, 2.] {
+            for (right, window) in (600..640).flat_map(|right| [(right, 640), (right, 700)]) {
+                let (left, top, bottom) = (250.5, 50., 511.);
+                let area = bounds(
+                    left * scale,
+                    top * scale,
+                    (right as f32 - left) * scale,
+                    (bottom - top) * scale,
+                );
+                let window = rect(0, 0, window, 519);
+                let shown = native_view_frame((area, area), scale).unwrap();
+                let placed = super::on_whole_pixels(&[shown], 0, Some(window), false);
+                let hidden = super::lone_page_size(area, scale, window).unwrap();
+                assert_eq!(hidden, placed.frame.size, "{right} at scale {scale}");
+                grown += usize::from(hidden != shown.frame.size);
+            }
+        }
+        assert!(grown > 0, "no case needed a larger page");
+        let nowhere = bounds(f32::NAN, 0., 100., 100.);
+        assert_eq!(super::lone_page_size(nowhere, 1., rect(0, 0, 9, 9)), None);
     }
 
     #[test]

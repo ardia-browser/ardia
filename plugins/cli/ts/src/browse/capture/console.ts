@@ -2,7 +2,7 @@ import { sleep } from "../cdp/cancel.ts";
 import { register } from "../commands/index.ts";
 import type { Ctx } from "../commands/ctx.ts";
 import { parse } from "../commands/parse.ts";
-import { BrowseError } from "../daemon-errors.ts";
+import { BrowseError, Usage } from "../daemon-errors.ts";
 import { Result } from "../daemon/render.ts";
 import type { Page } from "../state/page.ts";
 import { ERROR_DETAIL, type ErrorDetail, record } from "../state/records.ts";
@@ -28,7 +28,8 @@ async function opened(ctx: Ctx): Promise<[Page, boolean]> {
 }
 
 export async function cmdConsole(ctx: Ctx, argv: string[]): Promise<Result> {
-  const [options] = parse(argv, { "--clear": "bool" });
+  const [options, args] = parse(argv, { "--clear": "bool" });
+  if (args.length > 0) throw new Usage("Usage: ardia browse console [--clear]");
   const page = await ctx.state.page();
   const marks = watermarksOf(page);
   const diag = await readTabDiagnostics(ctx.state, page, { kind: "console", since: marks.consoleSince, limit: MAX_DIAGNOSTICS_LIMIT });
@@ -205,7 +206,8 @@ async function uncaught(ctx: Ctx, page: Page, errors: readonly unknown[]): Promi
 }
 
 export async function cmdErrors(ctx: Ctx, argv: string[]): Promise<Result> {
-  const [options] = parse(argv, { "--clear": "bool", "--uncaught": "bool" });
+  const [options, args] = parse(argv, { "--clear": "bool", "--uncaught": "bool" });
+  if (args.length > 0) throw new Usage("Usage: ardia browse errors [--clear] [--uncaught]");
   const [page, started] = await opened(ctx);
   const errors = [...page.errors.items];
   if (options["clear"]) {

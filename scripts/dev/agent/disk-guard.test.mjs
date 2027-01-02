@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
+import { runningState } from "../../lib/pid.mjs";
 import { LOW_DISK_STATUS, guardCommand } from "./disk-guard.mjs";
 
 const skip = process.platform === "win32" && "needs process groups";
@@ -13,15 +14,7 @@ const root = mkdtempSync(join(tmpdir(), "disk-guard-"));
 test.after(() => rmSync(root, { recursive: true, force: true }));
 let serial = 0;
 
-function running(pid) {
-  try {
-    process.kill(pid, 0);
-  } catch {
-    return false;
-  }
-  const state = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" });
-  return state.error !== undefined || (state.status === 0 && !state.stdout.trim().startsWith("Z"));
-}
+const running = (pid) => runningState(pid) !== null;
 
 async function until(done) {
   for (const deadline = Date.now() + 20_000; Date.now() < deadline; ) {

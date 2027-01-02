@@ -144,8 +144,44 @@ export function unknownFlag(name: string, known: readonly string[]): Usage {
   return new UnknownFlag(name, guess);
 }
 
-export function need(positionals: readonly string[], count: number, usage: string): void {
-  if (positionals.length < count) throw new Usage(`Usage: ardia browse ${usage}`);
+export const ANY_NUMBER = Number.POSITIVE_INFINITY;
+
+export function need(positionals: readonly string[], count: number, usage: string, most = ANY_NUMBER): void {
+  if (positionals.length < count || positionals.length > most) throw new Usage(`Usage: ardia browse ${usage}`);
+}
+
+export function refuseCloseWords(argv: readonly string[]): void {
+  need(parse(argv, { "--all": "bool", "--timeout": "value" })[1], 0, "close [--all]", 0);
+}
+
+export const SCRIPT_USAGE = "Usage: ardia repl [file.js | '<code>' | --file path | --eval code] [--timeout 90s] [--close] [--reset]";
+
+const SCRIPT_SOURCE_FLAGS: Flags = {
+  "--timeout": "value",
+  "--stdin": "bool",
+  "--repl": "bool",
+  "--persist": "bool",
+  "--reset": "bool",
+  "--file": "value",
+  "-f": "value",
+  "--eval": "value",
+  "-e": "value",
+  "-c": "value",
+  "--close": "bool",
+  "--keep": "multi",
+  "--ephemeral": "bool",
+  "--cleanup": "bool",
+};
+
+export function scriptWordLimit(options: Parsed): number {
+  if (options["help"] || options["help_all"] || options["h"]) return ANY_NUMBER;
+  return options["eval"] === undefined && options["file"] === undefined ? 1 : 0;
+}
+
+export function scriptWords(args: readonly string[], extra: Flags = {}): [Parsed, string[]] {
+  const [options, words] = parse(args, { ...SCRIPT_SOURCE_FLAGS, ...extra }, { "-f": "--file", "-e": "--eval", "-c": "--eval", "--persist": "--repl", "--ephemeral": "--close", "--cleanup": "--close" });
+  if (words.length > scriptWordLimit(options)) throw new Usage(SCRIPT_USAGE);
+  return [options, words];
 }
 
 export function normalizeUrl(given: string): string {

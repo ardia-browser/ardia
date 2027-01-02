@@ -63,6 +63,13 @@ runs:
       shell: bash
       working-directory: plugins/cli/ts
       run: sh scripts/build.sh --node-headers "$(node -p 'process.execPath.replace(/bin\/node$/, "include/node")')"
+    - name: User namespaces for the sandbox tests
+      if: inputs.setup-only != 'true' && runner.os == 'Linux' && (inputs.suite == 'all' || inputs.suite == 'unit')
+      shell: bash
+      run: |
+        if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" != 0 ]; then
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+        fi
     - name: Unit tests
       if: inputs.setup-only != 'true' && inputs.suite == 'all'
       shell: bash

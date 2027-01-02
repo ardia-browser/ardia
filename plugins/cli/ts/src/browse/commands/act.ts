@@ -31,7 +31,7 @@ import { isSecret, markSecret } from "../state/secrets.ts";
 import { targetScope, withTarget } from "../state/state.ts";
 import type { Ctx } from "./ctx.ts";
 import { hooks, register } from "./index.ts";
-import { leadingSelector, need, parse, SELECTOR_ALIAS, SELECTOR_FLAG, withSelector } from "./parse.ts";
+import { ANY_NUMBER, leadingSelector, need, parse, SELECTOR_ALIAS, SELECTOR_FLAG, withSelector } from "./parse.ts";
 import { resolveWithin, WITHIN_FLAG } from "./find-act.ts";
 import { tracksBorrowedNav } from "./borrowed.ts";
 import { formatG, groupThousands, parseFloatText } from "../../util/numbers.ts";
@@ -172,7 +172,7 @@ async function cmdClick(ctx: Ctx, argv: string[]): Promise<Result> {
     SELECTOR_ALIAS,
   );
   const args = withSelector(options, given, 0, 0);
-  need(args, 1, "click <selector> [--position x,y] [--new-tab]");
+  need(args, 1, "click <selector> [--position x,y] [--new-tab]", 1);
   const selector = args[0] as string;
   const position = parsePosition(options["position"]);
   if (position !== null && (options["new_tab"] || options["touch"])) {
@@ -198,7 +198,7 @@ async function cmdClick(ctx: Ctx, argv: string[]): Promise<Result> {
 
 async function cmdDblclick(ctx: Ctx, argv: string[]): Promise<Result> {
   const [options, args] = parse(argv, { "--position": "value", "--no-humanize": "bool", ...WITHIN_FLAG });
-  need(args, 1, "dblclick <selector> [--position x,y]");
+  need(args, 1, "dblclick <selector> [--position x,y]", 1);
   const position = parsePosition(options["position"]);
   const [page, element] = await resolve(ctx, args[0] as string, false, withinOf(options));
   const [, report] = await observe(ctx, page, () => click(page, element, humanizing(ctx, options), 2, "left", null, position));
@@ -207,7 +207,7 @@ async function cmdDblclick(ctx: Ctx, argv: string[]): Promise<Result> {
 
 async function cmdHover(ctx: Ctx, argv: string[]): Promise<Result> {
   const [options, args] = parse(argv, { "--position": "value", "--no-humanize": "bool", ...WITHIN_FLAG });
-  need(args, 1, "hover <selector> [--position x,y]");
+  need(args, 1, "hover <selector> [--position x,y]", 1);
   const position = parsePosition(options["position"]);
   const [page, element] = await resolve(ctx, args[0] as string, false, withinOf(options));
   const baseline = page.loader(element.frame);
@@ -219,7 +219,7 @@ async function cmdHover(ctx: Ctx, argv: string[]): Promise<Result> {
 
 async function cmdFocus(ctx: Ctx, argv: string[]): Promise<Result> {
   const [options, args] = parse(argv, { "--no-humanize": "bool", ...WITHIN_FLAG });
-  need(args, 1, "focus <selector>");
+  need(args, 1, "focus <selector>", 1);
   const [page, element] = await resolve(ctx, args[0] as string, false, withinOf(options));
   const [, report] = await observe(ctx, page, () => page.focusElement(element));
   return attach(new Result({ focused: args[0] }), report);
@@ -287,7 +287,7 @@ function samePair(a: unknown, b: unknown): boolean {
 async function cmdFill(ctx: Ctx, argv: string[]): Promise<Result> {
   const explicitSelector = argv.some((token) => token === "-s" || token === "--selector" || token.startsWith("--selector="));
   const [options, args] = parse(leadingSelector(argv), { "--no-humanize": "bool", ...WITHIN_FLAG }, {}, (positionals) => opaqueSlot("fill", positionals));
-  need(args, 2, "fill <selector> <text>");
+  need(args, 2, "fill <selector> <text>", ANY_NUMBER);
   const selector = args[0] as string;
   const [page, element] = await resolve(ctx, selector, explicitSelector, withinOf(options));
   const text = args.slice(1).join(" ");
@@ -319,7 +319,7 @@ async function cmdFill(ctx: Ctx, argv: string[]): Promise<Result> {
     const best = uniqueMatch(text, found) ? text : (found[0] as Item).text;
     result = withText(
       result,
-      `${result.text}\n→ ${found.length} suggestion${found.length !== 1 ? "s" : ""} showing, none picked. ` + `To pick one: ardia browse select ${selector} ${quoteShellWord(best)}`,
+      `${result.text}\n→ ${found.length} suggestion${found.length !== 1 ? "s" : ""} showing, none picked. ` + `To pick one: ardia browse select ${quoteShellWord(selector)} ${quoteShellWord(best)}`,
       { suggestions: found.map((item) => item.text) },
     );
   }
@@ -562,7 +562,7 @@ export async function fillFormBatch(ctx: Ctx, entries: readonly [string, string]
 
 async function cmdType(ctx: Ctx, argv: string[]): Promise<Result> {
   const [options, args] = parse(argv, { "--no-humanize": "bool", "--delay": "value", ...WITHIN_FLAG }, {}, (positionals) => opaqueSlot("type", positionals));
-  need(args, 2, "type <selector> <text>");
+  need(args, 2, "type <selector> <text>", ANY_NUMBER);
   const [page, element] = await resolve(ctx, args[0] as string, false, withinOf(options));
   const [[retargeted, typedSecret], report] = await observe(ctx, page, () => typeText(page, element, args.slice(1).join(" "), humanizing(ctx, options)), [element, null]).catch((error: unknown) => {
     if (isSecret(page.state, page, element.frame, page.loader(element.frame), element.backendId)) markSensitiveError(error);
@@ -574,7 +574,7 @@ async function cmdType(ctx: Ctx, argv: string[]): Promise<Result> {
 
 async function cmdPress(ctx: Ctx, argv: string[]): Promise<Result> {
   const [options, args] = parse(argv, { "--no-humanize": "bool" });
-  need(args, 1, "press [selector] <key>");
+  need(args, 1, "press [selector] <key>", 2);
   const humanize = humanizing(ctx, options);
   if (args.length >= 2) {
     const key = args[1] as string;
@@ -623,7 +623,7 @@ async function cmdPress(ctx: Ctx, argv: string[]): Promise<Result> {
 
 async function cmdKeydown(ctx: Ctx, argv: string[]): Promise<Result> {
   const [, args] = parse(argv, { "--no-humanize": "bool" });
-  need(args, 1, `${ctx.command} <key>`);
+  need(args, 1, `${ctx.command} <key>`, 1);
   const page = await ctx.state.page();
   const down = ctx.command === "keydown";
   const frame = ctx.state.frameFor(page) || page.mainFrame;
@@ -640,7 +640,7 @@ async function cmdKeydown(ctx: Ctx, argv: string[]): Promise<Result> {
 
 async function cmdKeyboard(ctx: Ctx, argv: string[]): Promise<Result> {
   const [options, args] = parse(argv, { "--no-humanize": "bool" }, {}, (positionals) => opaqueSlot("keyboard", positionals));
-  need(args, 2, "keyboard type|inserttext <text>");
+  need(args, 2, "keyboard type|inserttext <text>", ANY_NUMBER);
   const page = await ctx.state.page();
   const text = args.slice(1).join(" ");
   const input = inputOf(page);
@@ -689,7 +689,7 @@ async function cmdKeyboard(ctx: Ctx, argv: string[]): Promise<Result> {
 
 async function cmdCheck(ctx: Ctx, argv: string[]): Promise<Result> {
   const [options, args] = parse(argv, { "--no-humanize": "bool", ...WITHIN_FLAG });
-  need(args, 1, `${ctx.command} <selector>`);
+  need(args, 1, `${ctx.command} <selector>`, 1);
   const [page, element] = await resolve(ctx, args[0] as string, false, withinOf(options));
   const wanted = ctx.command === "check";
   const [changed, report] = await observe(ctx, page, () => setChecked(page, element, wanted, humanizing(ctx, options)));
@@ -765,7 +765,7 @@ export function dragText(outcome: Record<string, unknown>): string {
 
 async function cmdDrag(ctx: Ctx, argv: string[]): Promise<Result> {
   const [options, args] = parse(argv, { "--no-humanize": "bool", "--before": "bool", "--after": "bool", "--synthetic": "bool" });
-  need(args, 2, "drag <source> <target> [--before|--after]");
+  need(args, 2, "drag <source> <target> [--before|--after]", 2);
   if (options["before"] && options["after"]) throw new Usage("drag takes --before or --after, not both");
   const side = options["before"] ? "before" : options["after"] ? "after" : null;
   if (side) flag("drag_side_given", true);
@@ -791,7 +791,7 @@ function isFile(target: string): boolean {
 
 async function cmdUpload(ctx: Ctx, argv: string[]): Promise<Result> {
   const [options, args] = parse(argv, { "--no-humanize": "bool", ...WITHIN_FLAG });
-  need(args, 2, "upload <selector> <files...>");
+  need(args, 2, "upload <selector> <files...>", ANY_NUMBER);
   const files = args.slice(1).map((item) => ctx.path(item));
   for (const item of files) if (!isFile(item)) throw new BrowseError(`No such file: ${item}`);
   const [page, element] = await resolve(ctx, args[0] as string, false, withinOf(options));
@@ -801,6 +801,7 @@ async function cmdUpload(ctx: Ctx, argv: string[]): Promise<Result> {
 
 async function cmdScroll(ctx: Ctx, argv: string[]): Promise<Result> {
   const [options, args] = parse(argv, { "--selector": "value", "--no-humanize": "bool" }, { "-s": "--selector" });
+  need(args, 0, "scroll [up|down|left|right] [px] [-s <selector>]", 2);
   const direction = args.length > 0 ? (args[0] as string) : "down";
   const amount = args.length > 1 ? parseFloatText(args[1] as string) : SCROLL_DEFAULT;
   let page = await ctx.state.page();
@@ -813,7 +814,7 @@ async function cmdScroll(ctx: Ctx, argv: string[]): Promise<Result> {
 
 async function cmdScrollintoview(ctx: Ctx, argv: string[]): Promise<Result> {
   const [options, args] = parse(argv, { "--no-humanize": "bool" });
-  need(args, 1, "scrollintoview <selector>");
+  need(args, 1, "scrollintoview <selector>", 1);
   const [page, element] = await resolve(ctx, args[0] as string);
   const humanize = humanizing(ctx, options);
   await inputOf(page).gesture("scrollintoview", () => scrollIntoView(page, element, humanize), { allowHidden: true });
@@ -870,9 +871,11 @@ function parsePointBatch(rawArgs: readonly string[], minPoints: number, label: s
   return points;
 }
 
+const MOUSE_WORDS: ReadonlyMap<string | undefined, number> = new Map([["click", 4], ["dblclick", 4], ["move", 3], ["down", 2], ["up", 2], ["wheel", 3]]);
+
 async function cmdMouse(ctx: Ctx, argv: string[]): Promise<Result> {
   const [options, args] = parse(argv, { "--no-humanize": "bool", "--button": "value", "--count": "value", "--delay": "value" });
-  need(args, 1, "mouse click <x> <y> [button] | dblclick <x> <y> [button] | click-batch <points> | stroke <points> | move <x> <y> | down [button] | up [button] | wheel <dy> [dx]");
+  need(args, 1, "mouse click <x> <y> [button] | dblclick <x> <y> [button] | click-batch <points> | stroke <points> | move <x> <y> | down [button] | up [button] | wheel <dy> [dx]", MOUSE_WORDS.get(args[0]));
   const page = await ctx.state.page();
   const input = inputOf(page);
   const mouse = input.pointer;
@@ -910,7 +913,7 @@ async function cmdMouse(ctx: Ctx, argv: string[]): Promise<Result> {
     return new Result({ moved: true });
   }
   if (action === "down" || action === "up") {
-    const button = mouseButton(args.length > 1 ? args[1] : null);
+    const button = mouseButton((options["button"] as string | undefined) ?? args[1]);
     const run = action === "down" ? () => mouse.down(button) : () => mouse.up(button);
     const [x, y] = mouse.position;
     const over = await overFrame(page, x, y);
@@ -1015,7 +1018,7 @@ export async function waitDownload(ctx: Ctx, trigger: (() => Promise<void>) | nu
 
 async function cmdDownload(ctx: Ctx, argv: string[]): Promise<Result> {
   const [, args] = parse(argv);
-  need(args, 2, "download <selector> <path>");
+  need(args, 2, "download <selector> <path>", 2);
   const [page, element] = await resolve(ctx, args[0] as string);
   await waitDownload(ctx, () => click(page, element, ctx.humanize), ctx.path(args[1] as string), ctx.timeout);
   return new Result({ path: args[1] }, `✓ Downloaded to ${args[1]}`);

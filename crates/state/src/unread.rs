@@ -105,12 +105,18 @@ fn count_of(counted: &Counted) -> Option<Unread> {
     unread_count(n, counted.more)
 }
 
-fn leading_count(chars: &[char]) -> Option<Unread> {
-    if !matches!(chars.first(), Some('(' | '[')) {
-        return None;
+fn closing(open: char) -> Option<char> {
+    match open {
+        '(' => Some(')'),
+        '[' => Some(']'),
+        _ => None,
     }
+}
+
+fn leading_count(chars: &[char]) -> Option<Unread> {
+    let close = closing(*chars.first()?)?;
     let counted = count_at(chars, 1)?;
-    if !matches!(chars.get(counted.end), Some(')' | ']')) {
+    if chars.get(counted.end) != Some(&close) {
         return None;
     }
     chars[counted.end + 1..]
@@ -266,8 +272,8 @@ pub fn title_without_unread<'a>(title: &'a str, unread: Option<&Unread>) -> &'a 
     let trimmed = title.trim_start();
     let chars: Vec<char> = trimmed.chars().collect();
     let (said, mark_chars) = match chars.first() {
-        Some('(' | '[') => match count_at(&chars, 1) {
-            Some(counted) if matches!(chars.get(counted.end), Some(')' | ']')) => {
+        Some(&open @ ('(' | '[')) => match count_at(&chars, 1) {
+            Some(counted) if chars.get(counted.end).copied() == closing(open) => {
                 (count_of(&counted), counted.end + 1)
             }
             _ => return title,
@@ -296,8 +302,8 @@ pub fn origin_host(url: &str) -> Option<String> {
     {
         return None;
     }
-    let rest = &url[scheme_end + 3..];
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let (authority, _) =
+        crate::omnibox::url::split_scheme_authority(&url[..scheme_end], &url[scheme_end + 3..]);
     let host = authority.rsplit('@').next().unwrap_or("");
     let host = match host.rfind(':') {
         Some(at) if host[at + 1..].chars().all(|c| c.is_ascii_digit()) && !host.ends_with(']') => {
@@ -362,10 +368,10 @@ const BADGE_TOKENS: &[&str] = &[
 fn file_name_of(url: &str) -> &str {
     let path = url.split(['?', '#']).next().unwrap_or("");
     let path = path.find("://").map_or(path, |at| {
-        let rest = &path[at + 3..];
-        rest.find('/').map_or("", |slash| &rest[slash..])
+        let rest = crate::omnibox::url::trim_scheme_separators(&path[..at], &path[at + 3..]);
+        rest.find(['/', '\\']).map_or("", |slash| &rest[slash..])
     });
-    path.rsplit('/').next().unwrap_or("")
+    path.rsplit(['/', '\\']).next().unwrap_or("")
 }
 
 pub fn favicon_is_badge_named(url: &str) -> bool {
@@ -442,6 +448,8 @@ mod tests {
         assert_eq!(unread_in_title("(0) Inbox", ""), None);
         assert_eq!(unread_in_title("(1234567) Big", ""), None);
         assert_eq!(unread_in_title("(3)", ""), None);
+        assert_eq!(unread_in_title("(3] Inbox", ""), None);
+        assert_eq!(unread_in_title("[3) Inbox", ""), None);
     }
 
     #[test]
@@ -477,6 +485,8 @@ mod tests {
         let three = Unread::Count("3".to_owned());
         assert_eq!(title_without_unread("(3) Inbox", Some(&three)), "Inbox");
         assert_eq!(title_without_unread("(4) Inbox", Some(&three)), "(4) Inbox");
+        assert_eq!(title_without_unread("[3] Inbox", Some(&three)), "Inbox");
+        assert_eq!(title_without_unread("(3] Inbox", Some(&three)), "(3] Inbox");
         assert_eq!(
             title_without_unread("• Discord", Some(&Unread::Dot)),
             "Discord"
@@ -506,6 +516,21 @@ mod tests {
             origin_host("https://user@Mail.Example.com:8080/x"),
             Some("mail.example.com".to_owned())
         );
+        assert_eq!(
+            origin_host("https://evil.example\\@slack.com/x"),
+            Some("evil.example".to_owned())
+        );
+        assert_eq!(
+            origin_host("https://\\user@mail.example.com:8080/x"),
+            Some("mail.example.com".to_owned())
+        );
+        assert_eq!(
+            origin_host("https:///mail.example.com/x"),
+            Some("mail.example.com".to_owned())
+        );
+        assert_eq!(origin_host("https://\\"), None);
+        assert_eq!(origin_host("file:///Users/me/inbox.html"), None);
         assert_eq!(origin_host("about:blank"), None);
+        assert!(favicon_is_badge_named("https://x.com\\favicon-unread.ico"));
     }
 }

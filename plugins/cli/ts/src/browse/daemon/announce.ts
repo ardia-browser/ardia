@@ -4,6 +4,7 @@ import path from "node:path";
 import { hungUp } from "../../full-socket.ts";
 import { peerPid, peerUid } from "../../libc.ts";
 import { LINUX, uid, WINDOWS } from "../../paths.ts";
+import { servedByPid } from "../../pid-namespace.ts";
 import { appSocket, socketOrder } from "../../socket-folder.ts";
 
 export const ANNOUNCE_TIMEOUT = 1.0;
@@ -132,7 +133,7 @@ export function servedBy(socket: LocalSocket, pid: number | null): Server {
   }
   if (pid === null) return "expected";
   try {
-    return peerPid(fd) === pid ? "expected" : "another process";
+    return servedByPid(peerPid(fd), pid) ? "expected" : "another process";
   } catch (error) {
     return hungUp(error) ? "gone" : "another process";
   }

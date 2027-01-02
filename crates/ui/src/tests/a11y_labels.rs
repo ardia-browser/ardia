@@ -15,6 +15,8 @@ use crate::settings::SettingsWindowView;
 use crate::settings::rows::Pane;
 use crate::{UiHost, bind_global_keybindings};
 
+mod row_ids;
+
 #[derive(Clone, Debug)]
 struct Spoken {
     node: NodeId,
@@ -1359,4 +1361,189 @@ fn component_gallery_navigation_disables_only_the_arrow_at_the_boundary(cx: &mut
         );
     }
     assert_eq!(browser.active(), tab);
+}
+
+fn visit(browser: &Browser, cx: &mut TestAppContext, name: &str) {
+    browser.act(
+        cx,
+        Action::RecordVisit {
+            profile: super::support::profile_of(browser),
+            url: format!("https://{name}.example/"),
+            title: format!("Seen {name}"),
+            favicon: None,
+        },
+    );
+}
+
+fn visited(browser: &Browser, name: &str) -> bool {
+    let url = format!("https://{name}.example/");
+    browser
+        .state()
+        .history_of(&super::support::profile_of(browser))
+        .is_some_and(|history| history.entries().any(|entry| entry.url == url))
+}
+
+#[gpui::test]
+fn a_stale_remove_from_history_press_spares_the_suggestion_that_moved_there(
+    cx: &mut TestAppContext,
+) {
+    let names = ["alpha", "bravo", "charlie", "delta"];
+    let browser = Browser::open(cx);
+    for name in names {
+        visit(&browser, cx, name);
+    }
+    let window: AnyWindowHandle = browser.handle.into();
+    browser.keys(cx, "cmd-l");
+    browser.typed(cx, "seen");
+    let stale = find(&spoken(cx, window), Role::Button, "Remove from History").node;
+    let first = browser.update(cx, |view, _, _| {
+        view.panel.result.items[0].url().map(str::to_owned)
+    });
+    let first = first.expect("a page is suggested first");
+    let moved = names
+        .into_iter()
+        .find(|name| !first.contains(name))
+        .expect("another visited page");
+    browser.typed(cx, &format!(" {moved}"));
+    let shown = find(&spoken(cx, window), Role::Button, "Remove from History").node;
+    assert_ne!(stale, shown);
+
+    press(cx, window, stale);
+    assert!(visited(&browser, moved));
+    press(cx, window, shown);
+    for name in names {
+        assert_eq!(visited(&browser, name), name != moved, "{name}");
+    }
+}
+
+#[gpui::test]
+fn a_history_row_keeps_its_id_when_a_newer_visit_moves_it_down(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    visit(&browser, cx, "alpha");
+    browser.open_history_by_keyboard(cx);
+    let window: AnyWindowHandle = browser.handle.into();
+    let before = find(&spoken(cx, window), Role::Link, "Seen alpha").node;
+    visit(&browser, cx, "bravo");
+    let after = spoken(cx, window);
+    assert_eq!(find(&after, Role::Link, "Seen alpha").node, before);
+    assert_ne!(find(&after, Role::Link, "Seen bravo").node, before);
+}
+
+#[gpui::test]
+fn a_bookmark_row_keeps_its_id_when_the_row_above_is_deleted(cx: &mut TestAppContext) {
+    use crate::pages::bookmarks::edits;
+    let browser = Browser::open(cx);
+    let profile = super::support::profile_of(&browser);
+    let store = browser.host.store();
+    let add = |name: &str| {
+        let url = format!("https://{name}.example/");
+        edits::add_url_to_bar(store, &profile, name, &url).expect("a bookmark")
+    };
+    let first = add("Alpha");
+    add("Beta");
+    browser.new_tab(cx, "ardia://bookmarks");
+    let window: AnyWindowHandle = browser.handle.into();
+    let before = spoken(cx, window);
+    let gone = find(&before, Role::ListBoxOption, "Alpha").node;
+    let kept = find(&before, Role::ListBoxOption, "Beta").node;
+    edits::remove_many(store, &profile, &[first]);
+    let after = spoken(cx, window);
+    assert_eq!(find(&after, Role::ListBoxOption, "Beta").node, kept);
+    assert!(after.iter().all(|node| node.node != gone));
+}
+
+#[gpui::test]
+fn tab_search_and_little_search_rows_keep_their_ids_as_the_query_narrows(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    for name in ["alpha", "bravo", "charlie"] {
+        let url = format!("https://{name}.example/");
+        titled(&browser, cx, &url, &format!("Seen {name}"));
+    }
+    let option = |tree: &[Spoken], name: &str| {
+        tree.iter()
+            .find(|node| node.role == Role::ListBoxOption && node.label.contains(name))
+            .unwrap_or_else(|| panic!("{name} is listed"))
+            .node
+    };
+    browser.keys(cx, "cmd-shift-a");
+    let tabs: AnyWindowHandle = browser.handle.into();
+    let little = cx
+        .update(|cx| crate::little_search::open(browser.host.clone(), true, cx))
+        .expect("Little Ardia search opens");
+    for window in [tabs, little] {
+        cx.simulate_input(window, "seen");
+        cx.run_until_parked();
+        let before = spoken(cx, window);
+        let listed = ["alpha", "bravo", "charlie"].map(|name| option(&before, name));
+        cx.simulate_input(window, " bravo");
+        cx.run_until_parked();
+        let after = spoken(cx, window);
+        assert_eq!(option(&after, "bravo"), listed[1]);
+        assert!(
+            after
+                .iter()
+                .all(|node| node.node != listed[0] && node.node != listed[2])
+        );
+    }
+}
+
+#[gpui::test]
+fn open_tabs_at_one_address_never_share_a_suggestion_id(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    for name in ["Plan alpha", "Plan bravo"] {
+        titled(&browser, cx, "https://same.example/", name);
+    }
+    browser.new_tab(cx, "https://elsewhere.example/");
+    let bar: AnyWindowHandle = browser.handle.into();
+    browser.keys(cx, "cmd-l");
+    let little = cx
+        .update(|cx| crate::little_search::open(browser.host.clone(), true, cx))
+        .expect("Little Ardia search opens");
+    for window in [bar, little] {
+        let [alpha, bravo] = ["plan alpha", "plan bravo"].map(|query| {
+            cx.simulate_keystrokes(window, &super::support::chord("cmd-a"));
+            cx.simulate_input(window, query);
+            cx.run_until_parked();
+            let tree = spoken(cx, window);
+            let title = query.replace("plan", "Plan");
+            tree.iter()
+                .find(|node| node.role == Role::ListBoxOption && node.label.starts_with(&title))
+                .unwrap_or_else(|| panic!("{title} is suggested"))
+                .node
+        });
+        assert_ne!(alpha, bravo);
+    }
+}
+
+#[gpui::test]
+fn a_tab_listed_in_two_sections_of_tab_search_opens_from_either(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.patch(
+        cx,
+        SettingsPatch::new()
+            .set("tabLayout", "top")
+            .set("tabStripMode", "genius"),
+    );
+    let alpha = titled(&browser, cx, "https://alpha.example/", "Seen alpha");
+    let other = browser.new_tab(cx, "https://elsewhere.example/");
+    for copy in 0..2 {
+        browser.activate_tab(cx, &other);
+        browser.keys(cx, "cmd-shift-a");
+        let listed = spoken(cx, browser.handle.into())
+            .into_iter()
+            .filter(|node| node.role == Role::ListBoxOption && node.label == "Seen alpha");
+        assert_eq!(listed.count(), 2, "under Recent and under All Tabs");
+        let sections =
+            crate::sidebar::search_tabs::sections(&browser.state(), browser.window.as_str(), "");
+        let at = sections
+            .iter()
+            .flat_map(|(_, rows)| rows)
+            .enumerate()
+            .filter(|(_, row)| row.title == "Seen alpha")
+            .nth(copy)
+            .expect("both copies")
+            .0;
+        browser.click(cx, format!("search-row:{at}").leak());
+        assert_eq!(browser.active(), alpha, "copy {copy}");
+    }
 }

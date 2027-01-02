@@ -5,7 +5,7 @@ import { Delta, PageHeader, Panel, Stat } from "@/components/blocks";
 import { ListSkeleton, Loaded, StatsSkeleton, useRange, useSection } from "@/components/section";
 import { Skeleton } from "@/components/ui/skeleton";
 import { compareLabel, rangeSentence } from "@/lib/compare";
-import { formatExact, formatMs, formatPercent } from "@/lib/format";
+import { formatCounted, formatExact, formatMegabytes, formatMs, formatPercent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { SectionData } from "@/server/sections";
 import type { InsightCardData } from "@/server/sections/insights";
@@ -21,8 +21,6 @@ const TONE_DOT: Record<InsightCardData["tone"], string> = {
   critical: "bg-[var(--orchid-danger)]",
   discovery: "bg-[var(--orchid-accent)]",
 };
-
-const mb = (n: number | null) => (n === null ? "–" : n >= 1024 ? `${(n / 1024).toFixed(1)} GB` : `${Math.round(n)} MB`);
 
 function PulseCell({
   label,
@@ -155,7 +153,7 @@ function OverviewPage() {
                     p.d7Retention !== null
                       ? `${p.d1Retention !== null ? "D1 · " : "D1 pending · "}${formatPercent(p.d7Retention, 0)} D7${p.d7Historical ? " (last 14 cohorts)" : ""}`
                       : p.d1People !== null
-                        ? `${formatExact(p.d1People)} people`
+                        ? formatCounted(p.d1People, "person", "people")
                         : undefined
                   }
                   to="/funnels"
@@ -174,7 +172,7 @@ function OverviewPage() {
                 <PulseCell
                   label="Warm launch"
                   value={p.warmLaunchMs !== null ? formatMs(p.warmLaunchMs) : "–"}
-                  sub={`${mb(p.memoryMb)} p50 RAM`}
+                  sub={`${p.memoryMb === null ? "–" : formatMegabytes(p.memoryMb)} p50 RAM`}
                   to="/performance"
                 />
               </div>
@@ -352,7 +350,7 @@ function KeyNumbers({ data, loading }: { data: SectionData<"attention"> | undefi
             source={["daily", "feed"]}
             label="New installs"
             value={k.installs ? formatExact(k.installs.newInstalls.value) : "–"}
-            sub={k.installs ? `${formatExact(k.installs.firstLaunches.value)} first launches (update checks)` : undefined}
+            sub={k.installs ? `${formatCounted(k.installs.firstLaunches.value, "first launch", "first launches")} (update checks)` : undefined}
           />
           <Stat
             source="site"
@@ -365,7 +363,7 @@ function KeyNumbers({ data, loading }: { data: SectionData<"attention"> | undefi
             source="app"
             label="D1 retention, opted-in"
             value={formatPercent(k.d1?.value, 0)}
-            sub={k.d1 ? `${k.d1.cohorts} cohorts, ${formatExact(k.d1.people)} people` : undefined}
+            sub={k.d1 ? `${formatCounted(k.d1.cohorts, "cohort")}, ${formatCounted(k.d1.people, "person", "people")}` : undefined}
           />
           <Stat
             source="app"

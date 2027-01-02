@@ -708,7 +708,7 @@ impl LittleArdiaWindowView {
                 Outcome::Stay
             }
             PanelMsg::Key(PanelKey::RemoveSelected) => self.panel.remove_selected(),
-            PanelMsg::Remove(index) => self.panel.remove_at(index),
+            PanelMsg::Remove(url) => Outcome::Remove(url),
             PanelMsg::RowsHovered(over) => {
                 self.panel.rows_hovered(over, cx);
                 Outcome::Stay
@@ -1394,7 +1394,7 @@ impl LittleArdiaWindowView {
             toast_focus: Some(&self.toast_focus),
         };
         if let Some((target, _)) = native_menu {
-            crate::popovers::context_menu::present_native(&chrome, &target, window, cx);
+            let _ = crate::popovers::context_menu::present_native(&chrome, &target, window, cx);
         }
         let p = self.look.p;
         let history_capsule =

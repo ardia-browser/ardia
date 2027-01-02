@@ -190,6 +190,57 @@ fn a_window_left_presenting_in_a_transaction_while_idle_counts_once_a_stretch() 
 }
 
 #[test]
+fn settled_bound_chrome_surfaces_are_not_counted_as_stuck_while_transient_flags_still_are() {
+    use crate::expect::Handoff;
+
+    for idle in [false, true] {
+        for presents_with_transaction in [false, true] {
+            for chrome_surfaces_bound in [false, true] {
+                for transient_transaction in [false, true] {
+                    with_clock(|clock| {
+                        expect::window_opened(WINDOW, Category::Main);
+                        let push = || {
+                            expect::update_health(WINDOW, |health| {
+                                health.presenting.renderer = Some(Renderer {
+                                    presentation: if idle {
+                                        "idle_detached"
+                                    } else {
+                                        "animated_display_link"
+                                    },
+                                    path: PresentPath {
+                                        presents_with_transaction,
+                                        ..PresentPath::default()
+                                    },
+                                    transient_transaction,
+                                    handoff: Handoff {
+                                        uses_chrome_surfaces: chrome_surfaces_bound,
+                                        chrome_surfaces_bound,
+                                        observing_commit: false,
+                                    },
+                                    ..Renderer::default()
+                                });
+                            });
+                        };
+                        push();
+                        clock.advance(ms(5_000));
+                        push();
+                        let expected = u64::from(
+                            idle && (transient_transaction
+                                || (presents_with_transaction && !chrome_surfaces_bound)),
+                        );
+                        assert_eq!(
+                            stuck(),
+                            expected,
+                            "idle={idle} tx={presents_with_transaction} bound={chrome_surfaces_bound} transient={transient_transaction}"
+                        );
+                    });
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn the_hourly_event_counts_only_what_began_while_sharing() {
     with_clock(|clock| {
         expect::window_opened(WINDOW, Category::Main);

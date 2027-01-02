@@ -1,5 +1,5 @@
 use super::*;
-use crate::chrome_slots::{SlotId, compose, shown_for, shown_in};
+use crate::chrome_slots::{SlotId, compose, shown_for, shown_in, shown_matching};
 
 pub fn sidebar_body(c: &Chrome, window: &Window) -> AnyElement {
     compose(SlotId::SidebarRoot, c.window.id.as_str(), None, || {
@@ -18,18 +18,126 @@ pub(super) fn header(c: &Chrome) -> AnyElement {
     })
 }
 
-pub(super) fn page_requires_live_render(window: &str) -> bool {
+const PAGE_LIVE_SLOTS: [SlotId; 5] = [
+    SlotId::SidebarTabRow,
+    SlotId::SidebarGroupRow,
+    SlotId::SidebarTabs,
+    SlotId::SidebarPinned,
+    SlotId::ComponentButton,
+];
+
+fn page_slots_require_live_render(window: &str) -> bool {
     tile_transition::in_motion(window)
         || pinned_grid::glide::in_motion(window)
-        || [
-            SlotId::SidebarTabRow,
-            SlotId::SidebarGroupRow,
-            SlotId::SidebarTabs,
-            SlotId::SidebarPinned,
-            SlotId::ComponentButton,
-        ]
-        .into_iter()
-        .any(|slot| crate::chrome_slots::inspection::inspecting(slot) || shown_in(slot, window))
+        || PAGE_LIVE_SLOTS
+            .into_iter()
+            .any(crate::chrome_slots::inspection::inspecting)
+        || shown_in(SlotId::ComponentButton, window)
+}
+
+fn entry_shows_tab(
+    state: &state::BrowserState,
+    window: &str,
+    entry: &model::Entry,
+    key: &str,
+) -> bool {
+    match entry {
+        model::Entry::Tab { tab, .. } => tab.id.as_str() == key,
+        model::Entry::Split { .. } => false,
+        model::Entry::Group {
+            group, children, ..
+        } => {
+            if !group.collapsed {
+                return children
+                    .iter()
+                    .any(|child| entry_shows_tab(state, window, child, key));
+            }
+            let rows = model::FoldedRows::new(state, window, group);
+            children
+                .iter()
+                .any(|child| folded_entry_shows_tab(&rows, child, key))
+        }
+    }
+}
+
+fn folded_entry_shows_tab(rows: &model::FoldedRows, entry: &model::Entry, key: &str) -> bool {
+    match entry {
+        model::Entry::Tab { tab, .. } => tab.id.as_str() == key && rows.keeps(entry),
+        model::Entry::Split { .. } => false,
+        model::Entry::Group { children, .. } => children
+            .iter()
+            .any(|child| folded_entry_shows_tab(rows, child, key)),
+    }
+}
+
+fn entry_shows_group(
+    state: &state::BrowserState,
+    window: &str,
+    entry: &model::Entry,
+    key: &str,
+) -> bool {
+    let model::Entry::Group {
+        group, children, ..
+    } = entry
+    else {
+        return false;
+    };
+    if group.id.as_str() == key {
+        return true;
+    }
+    if !group.collapsed {
+        return children
+            .iter()
+            .any(|child| entry_shows_group(state, window, child, key));
+    }
+    let rows = model::FoldedRows::new(state, window, group);
+    children
+        .iter()
+        .filter(|child| rows.keeps(child))
+        .any(|child| entry_shows_group(state, window, child, key))
+}
+
+fn pinned_entry_matches(
+    pinned: &[model::Entry],
+    retained: live_folders::FoldedPinned<'_>,
+    mut predicate: impl FnMut(&model::Entry) -> bool,
+) -> bool {
+    match retained {
+        live_folders::FoldedPinned::Expanded => pinned.iter().any(predicate),
+        live_folders::FoldedPinned::Entry { index, tab } => pinned
+            .get(index)
+            .is_some_and(|entry| model::with_folded_pin_kept(Some(tab), || predicate(entry))),
+        live_folders::FoldedPinned::Empty | live_folders::FoldedPinned::LiveFolder { .. } => false,
+    }
+}
+
+pub(super) fn page_requires_live_render(c: &Chrome, profile: &ProfileId) -> bool {
+    let window = c.window.id.as_str();
+    if page_slots_require_live_render(window)
+        || shown_for(SlotId::SidebarTabs, window, Some(profile.as_str()))
+        || shown_for(SlotId::SidebarPinned, window, Some(profile.as_str()))
+    {
+        return true;
+    }
+    let sections = c.sections;
+    let retained = std::cell::OnceCell::new();
+    let retained =
+        || *retained.get_or_init(|| live_folders::folded_pinned(c, profile, &sections.pinned));
+    shown_matching(SlotId::SidebarTabRow, window, |key| {
+        pinned_entry_matches(&sections.pinned, retained(), |entry| {
+            entry_shows_tab(c.state, window, entry, key)
+        }) || sections
+            .unpinned
+            .iter()
+            .any(|entry| entry_shows_tab(c.state, window, entry, key))
+    }) || shown_matching(SlotId::SidebarGroupRow, window, |key| {
+        pinned_entry_matches(&sections.pinned, retained(), |entry| {
+            entry_shows_group(c.state, window, entry, key)
+        }) || sections
+            .unpinned
+            .iter()
+            .any(|entry| entry_shows_group(c.state, window, entry, key))
+    })
 }
 
 pub(super) fn tiles_shown(c: &Chrome, profile: &ProfileId, empty: bool) -> bool {
@@ -226,7 +334,7 @@ pub(super) fn can_anchor_pins(c: &Chrome, first: &ProfileId, second: &ProfileId)
 fn picking_requires_live_sidebar_rows_without_plugins(cx: &mut gpui::TestAppContext) {
     use crate::chrome_slots::inspection;
     cx.update(|cx| {
-        assert!(!page_requires_live_render("window"));
+        assert!(!page_slots_require_live_render("window"));
         inspection::change(
             inspection::Inspection {
                 picking: true,
@@ -234,8 +342,8 @@ fn picking_requires_live_sidebar_rows_without_plugins(cx: &mut gpui::TestAppCont
             },
             cx,
         );
-        assert!(page_requires_live_render("window"));
+        assert!(page_slots_require_live_render("window"));
         inspection::reset(cx);
-        assert!(!page_requires_live_render("window"));
+        assert!(!page_slots_require_live_render("window"));
     });
 }

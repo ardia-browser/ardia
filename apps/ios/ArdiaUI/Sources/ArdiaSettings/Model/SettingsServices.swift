@@ -17,6 +17,7 @@ public protocol SettingsServices: SettingsStorage {
   var sitePermissions: [SitePermissionRow] { get }
   var siteEntries: [String: SiteEntry] { get }
   func updateSite(_ host: String, _ change: (inout SiteEntry) -> Void)
+  func deleteSite(_ host: String)
   func setTrustedHosts(_ hosts: [String]) -> Bool
   var engines: [SearchEngineRow] { get }
   var currentEngineID: String { get }

@@ -99,6 +99,8 @@ pub(crate) mod gpui_window;
 #[cfg(test)]
 #[path = "../handoff/pressed.rs"]
 mod handoff_pressed;
+#[path = "../hangup/macos.rs"]
+pub(crate) mod hangup;
 #[path = "../hidden_pages/macos.rs"]
 pub mod hidden_pages_mac;
 #[path = "../host_window/macos.rs"]

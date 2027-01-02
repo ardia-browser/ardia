@@ -47,15 +47,15 @@ function fakePort() {
   const killed: number[] = [];
   let nextId = 10;
   let failWrites = false;
-  let earlyOutput: string | null = null;
+  let earlyOutput: Omit<Output, "id"> | null = null;
   const port: ProcessPort = {
     spawn: async (command, args) => {
       const id = nextId++;
       spawned.push({ command, args, id });
       if (earlyOutput !== null) {
-        const data = earlyOutput;
+        const early = earlyOutput;
         earlyOutput = null;
-        for (const listener of outputs) listener({ id, stream: "stdout", data });
+        for (const listener of outputs) listener({ id, ...early });
       }
       return { id };
     },
@@ -81,7 +81,7 @@ function fakePort() {
     exit,
     sent,
     breakWrites: () => (failWrites = true),
-    emitDuringSpawn: (data: string) => (earlyOutput = data),
+    emitDuringSpawn: (data: string, stream: Output["stream"] = "stdout") => (earlyOutput = { stream, data }),
   };
 }
 
@@ -232,6 +232,27 @@ test("an unexpected exit fails pending requests and restarts the daemon", async 
   assert.equal(fake.writes[fake.writes.length - 1].id, fake.spawned[1].id);
   fake.emit(fake.spawned[1].id, `{"id":${last?.id},"result":"pong"}\n`);
   assert.equal(await again, "pong");
+});
+
+test("each engine stop is reported with its own reason, not an earlier one", async () => {
+  const fake = fakePort();
+  const engine = client(fake, fakeTimers().timers);
+  const stop = async (reason: string) => {
+    const asked = engine.request("ping").catch((error: Error) => error.message);
+    await settle();
+    if (reason) fake.emit(engine.pid, `${reason}\n`, "stderr");
+    fake.exit(engine.pid);
+    const message = await asked;
+    await settle();
+    return message;
+  };
+  assert.equal(await stop("bad font table"), "The PDF engine stopped: bad font table");
+  assert.equal(await stop(""), "The PDF engine stopped.");
+  fake.emitDuringSpawn("no space left\n", "stderr");
+  assert.equal(await stop("out of memory"), "The PDF engine stopped: out of memory");
+  assert.equal(await stop(""), "The PDF engine stopped: no space left");
+  assert.equal(engine.state, "failed");
+  await assert.rejects(engine.request("ping"), { message: "The PDF engine keeps stopping: no space left" });
 });
 
 test("exits from an old process are ignored", async () => {

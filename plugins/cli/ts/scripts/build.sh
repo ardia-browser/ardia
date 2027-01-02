@@ -25,13 +25,17 @@ out=$here/dist/ardia-ts
 headers=
 bun_only=${ARDIA_BUN_ONLY:-}
 case $bun_only in ''|0) bun_only= ;; *) bun_only=1 ;; esac
+fail() {
+  printf 'build.sh: %s\n' "$1" >&2
+  exit 64
+}
 while [ $# -gt 0 ]; do
   case $1 in
     -h|--help) awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"; exit 0 ;;
-    --version) version=$2; shift 2 ;;
-    --target) target=$2; shift 2 ;;
-    --out) out=$2; shift 2 ;;
-    --node-headers) headers=$2; shift 2 ;;
+    --version) [ $# -ge 2 ] || fail "$1 needs a value"; version=$2; shift 2 ;;
+    --target) [ $# -ge 2 ] || fail "$1 needs a value"; target=$2; shift 2 ;;
+    --out) [ $# -ge 2 ] || fail "$1 needs a value"; out=$2; shift 2 ;;
+    --node-headers) [ $# -ge 2 ] || fail "$1 needs a value"; headers=$2; shift 2 ;;
     --bun-only) bun_only=1; shift ;;
     *) echo "build.sh: unknown argument $1" >&2; exit 64 ;;
   esac

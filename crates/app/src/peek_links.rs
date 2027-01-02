@@ -9,6 +9,7 @@ use state::windows::WindowKind;
 use state::{Action, BrowserState, TabId};
 
 use crate::coordinator::AppCoordinator;
+use crate::logging::origin_only;
 
 pub(crate) mod open_pages;
 
@@ -168,6 +169,14 @@ pub fn peek_tracing() -> bool {
     std::env::var_os("ARDIA_PEEK_TRACE").is_some()
 }
 
+fn traced(message: &PageMessage) -> Value {
+    let mut data = message.data().unwrap_or_default();
+    if let Some(url) = data.get_mut("url") {
+        *url = json!(origin_only(url.as_str().unwrap_or_default()));
+    }
+    data
+}
+
 pub fn peek_config(state: &BrowserState, tab: &TabId) -> String {
     json!({
         "modifier": peek_key(state.settings.peek_modifier),
@@ -281,7 +290,7 @@ impl AppCoordinator {
                 true
             }
             "peekTrace" => {
-                log::debug!("peek trace {}", message.json);
+                log::debug!("peek trace {}", traced(message));
                 true
             }
             _ => false,
@@ -558,6 +567,28 @@ impl AppCoordinator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_peek_trace_keeps_only_the_site_of_its_link() {
+        let trace = |json: &str| {
+            traced(&PageMessage {
+                kind: "peekTrace".to_owned(),
+                json: json.to_owned(),
+                frame_id: String::new(),
+                main_frame: true,
+                origin: None,
+            })
+        };
+        assert_eq!(
+            trace(r#"{"what":"other keys","url":"https://example.com/reset?token=abc#top"}"#),
+            json!({ "what": "other keys", "url": "https://example.com" })
+        );
+        assert_eq!(
+            trace(r#"{"what":"the page handled the click"}"#),
+            json!({ "what": "the page handled the click" })
+        );
+        assert_eq!(trace("https://example.com/?token=abc"), Value::Null);
+    }
 
     #[test]
     fn a_click_noted_in_one_test_scope_is_not_spent_by_another() {

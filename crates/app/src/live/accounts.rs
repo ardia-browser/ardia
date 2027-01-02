@@ -1,6 +1,8 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use state::live::LiveSourceId;
+use state::live::{LiveAccount, LiveFolder, LiveSourceId, LiveState};
 
 use super::{LiveHub, source_slot};
 
@@ -49,7 +51,11 @@ impl LiveHub {
         if !self.secrets.delete(&self.endpoints.account(source)) {
             return false;
         }
-        self.update(true, |s| s.set_account(source, None));
+        self.update_if(
+            true,
+            |s| s.accounts.contains_key(&source),
+            |s| s.set_account(source, None),
+        );
         true
     }
 
@@ -81,5 +87,99 @@ impl LiveHub {
             self.changed(true);
         }
         disconnected
+    }
+
+    pub(super) fn set_account_state(
+        &self,
+        source: LiveSourceId,
+        account: Option<LiveAccount>,
+        next_github_gen: Option<u64>,
+    ) {
+        let _ui = (source == LiveSourceId::Github).then(|| self.github_ui.lock());
+        let mut guard = self.state.lock();
+        let state = Arc::make_mut(&mut guard);
+        if source == LiveSourceId::Github {
+            self.github_marks
+                .account_changes(state.accounts.get(&source), account.as_ref());
+        }
+        state.set_account(source, account);
+        self.bump_source_gen(source);
+        self.next_auto_at.lock().retain(|id, _| {
+            state
+                .folders
+                .get(id)
+                .is_some_and(|f| !f.sources.contains(&source))
+        });
+        if source == LiveSourceId::Github {
+            if let Some(next_gen) = next_github_gen {
+                self.github_generation.store(next_gen, Ordering::Release);
+            }
+            let pending: Vec<(String, Vec<String>)> = state
+                .completing
+                .iter()
+                .map(|(folder, ids)| {
+                    (
+                        folder.clone(),
+                        ids.iter()
+                            .filter(|id| id.starts_with("github:"))
+                            .cloned()
+                            .collect::<Vec<_>>(),
+                    )
+                })
+                .filter(|(_, ids)| !ids.is_empty())
+                .collect();
+            for (folder, ids) in pending {
+                state.finish_completing(&folder, &ids);
+            }
+        }
+        drop(guard);
+        self.forget_another_accounts_marks();
+    }
+
+    pub(crate) fn mark_accounts_changed(&self, source: LiveSourceId) {
+        let guard = self.state.lock();
+        self.bump_source_gen(source);
+        self.next_auto_at.lock().retain(|id, _| {
+            guard
+                .folders
+                .get(id)
+                .is_some_and(|f| !f.sources.contains(&source))
+        });
+    }
+
+    pub(super) fn sync_auto_schedule(
+        &self,
+        before_accounts: &BTreeMap<LiveSourceId, LiveAccount>,
+        before_folders: &BTreeMap<String, LiveFolder>,
+        state: &LiveState,
+    ) {
+        if state.accounts != *before_accounts {
+            for src in [
+                LiveSourceId::Github,
+                LiveSourceId::Bitbucket,
+                LiveSourceId::Notion,
+                LiveSourceId::Confluence,
+                LiveSourceId::Gdrive,
+            ] {
+                if state.accounts.get(&src) != before_accounts.get(&src) {
+                    self.bump_source_gen(src);
+                }
+            }
+            self.next_auto_at.lock().retain(|id, _| {
+                state.folders.get(id).is_some_and(|f| {
+                    f.sources
+                        .iter()
+                        .all(|src| state.accounts.get(src) == before_accounts.get(src))
+                })
+            });
+        } else if state.folders != *before_folders {
+            let mut next_auto = self.next_auto_at.lock();
+            next_auto.retain(|id, _| {
+                state
+                    .folders
+                    .get(id)
+                    .is_some_and(|f| before_folders.get(id) == Some(f))
+            });
+        }
     }
 }

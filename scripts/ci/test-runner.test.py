@@ -532,7 +532,11 @@ class CoverageTest(unittest.TestCase):
             gpui.run_macos(["gpui_macos"], macos)
         build.assert_called_once()
         self.assertEqual(build.call_args.args[1], pairs)
-        self.assertEqual(build.call_args.kwargs["target_flags"], ["--lib", "--test", "question_keeps_keyboard", "--test", "window_zoom"])
+        targets = gpui.package_integration_tests("gpui_macos") | {name for _, name in pairs}
+        flags = ["--lib"]
+        for name in sorted(targets):
+            flags.extend(["--test", name])
+        self.assertEqual(build.call_args.kwargs["target_flags"], flags)
         listing.assert_not_called()
         self.assertEqual(sorted(call.args[0].name for call in run.call_args_list), ["question_keeps_keyboard", "window_zoom"])
         self.assertEqual(json.loads(macos.read_text())["passed"], [f"gpui_macos/{name}/@harness" for _, name in pairs])
@@ -1214,6 +1218,9 @@ class DiscoveryTest(unittest.TestCase):
         ))
         self.assertTrue(gpui.is_selected(
             ui_selectors, "ui", "primitives::web_image::platform::tests::a_null_from_image_io_is_never_released",
+        ))
+        self.assertTrue(gpui.is_selected(
+            ui_selectors, "ui", "primitives::web_image::platform::tests::translucent_icons_shrink_like_every_other_platform",
         ))
         self.assertTrue(gpui.is_selected(
             ui_selectors, "ui", "tests::a11y_coverage::old_labels_in_peek",

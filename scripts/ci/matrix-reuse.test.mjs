@@ -20,12 +20,14 @@ const FILES = { kani: ["verify-formal.yml", "plan", "prove", "jobs"] };
 const docs = Object.fromEntries(Object.entries(FILES).map(([kind, [file]]) => [kind, YAML.parse(readFileSync(join(REPO, ".github/workflows", file), "utf8"))]));
 const NOW = Date.parse("2026-12-26T12:00:00Z");
 const SHA = "a".repeat(40);
+const MERGE = "b".repeat(40);
+const MERGE_AFTER_MAIN_MOVED = "c".repeat(40);
 
 const { suites } = readRegistry();
 const ALL = ciJobs(suites);
 const BLOCKING = ciJobs(suites.filter((suite) => PR_BLOCKING_SUITES.has(suite.name)));
-const KANI = { matrix: ALL, only: "" };
-const WAITING = { matrix: [], only: "" };
+const KANI = { matrix: ALL, only: "", merge: MERGE };
+const WAITING = { matrix: [], only: "", merge: MERGE };
 
 const checksOf = (kind, scope) => WORKFLOWS[kind].groups(scope).flatMap(({ checks }) => checks);
 const noted = (kind, scope) => {
@@ -52,7 +54,7 @@ const evaluate = (expression, context) => new Function(...Object.keys(context), 
 test("land runs only the Kani jobs that didn't already pass before it", () => {
   assert.ok(BLOCKING.length > 0 && BLOCKING.length < ALL.length);
   const names = new Set(BLOCKING.map((job) => job.name));
-  assert.deepEqual(left("kani", [suite("kani", 10, { matrix: BLOCKING, only: "" })], KANI), ALL.filter((job) => !names.has(job.name)));
+  assert.deepEqual(left("kani", [suite("kani", 10, { ...KANI, matrix: BLOCKING })], KANI), ALL.filter((job) => !names.has(job.name)));
   assert.deepEqual(left("kani", [suite("kani", 10, KANI)], KANI), []);
   assert.deepEqual(left("kani", [], KANI), ALL);
 });
@@ -64,9 +66,22 @@ test("a job that failed, was cancelled, was skipped or still runs is never reuse
   }
 });
 
+test("a job reruns once another pull request lands on main, though its own head, plan and green checks are the same", () => {
+  for (const [kind, scope] of [["kani", KANI]]) {
+    const moved = { ...scope, merge: MERGE_AFTER_MAIN_MOVED };
+    assert.deepEqual(left(kind, [suite(kind, 10, scope)], scope), []);
+    assert.deepEqual(left(kind, [suite(kind, 10, scope)], moved), scope.matrix);
+    assert.deepEqual(left(kind, [suite(kind, 10, scope), suite(kind, 20, moved)], moved), []);
+    for (const merge of [undefined, "", "main", SHA.slice(1)]) {
+      assert.throws(() => record(kind, { ...scope, merge }), /merge commit/);
+      assert.throws(() => left(kind, [suite(kind, 10, scope)], { ...scope, merge }), /merge commit/);
+    }
+  }
+});
+
 test("a job reruns when its suites changed or its recorded scope can't be read", () => {
   const widened = ALL.map((job, at) => (at ? job : { ...job, suites: `${job.suites} new-suite` }));
-  assert.deepEqual(left("kani", [suite("kani", 10, KANI)], { matrix: widened, only: "" }), [widened[0]]);
+  assert.deepEqual(left("kani", [suite("kani", 10, KANI)], { ...KANI, matrix: widened }), [widened[0]]);
   for (const [kind, scope] of [["kani", KANI]]) {
     const note = noted(kind, scope)[1];
     for (const notes of [[], [note, note], [{ ...note, title: "Other" }], [{ ...note, message: "none" }]]) assert.deepEqual(left(kind, [suite(kind, 10, scope, {}, { notes })], scope), scope.matrix);
@@ -103,6 +118,8 @@ test("formal verification records every pull request run, look up only on a labe
     const planned = lookup.env.MATRIX.match(/steps\.(\w+)\.outputs\.(\w+)/);
     const outputOf = (matrix) => evaluate(jobs[planner].outputs[output], { steps: { reuse: { outputs: matrix ? { matrix } : {} }, [planned[1]]: { outputs: { [planned[2]]: "[1]" } } } });
     assert.deepEqual([outputOf(), outputOf("[]"), outputOf("[2]")], ["[1]", "[]", "[2]"]);
+    const proven = jobs[runner].steps.filter((step) => step.uses?.startsWith("actions/checkout@"));
+    assert.deepEqual(proven.map((step) => [step.with.ref, step.with.repository]), [[undefined, undefined]], "the jobs run on GITHUB_SHA, the merge commit their scope records");
     const starts = (value) => evaluate(jobs[runner].if, { cancelled: () => false, needs: { gate: { result: "skipped", outputs: {} }, [planner]: { result: "success", outputs: { [output]: value } } } });
     assert.deepEqual([starts("[]"), starts("[1]")], [false, true]);
     const checkouts = steps.filter((step) => step.uses?.startsWith("actions/checkout@") && evaluate(step.if ?? "true", { github: { event_name: "pull_request" } }));
@@ -164,14 +181,14 @@ test("the script asks GitHub once, records without asking, and runs everything w
   const dir = mkdtempSync(join(tmpdir(), "matrix-reuse-test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(join(dir, "gh"), '#!/bin/bash\necho "$1 $2" >>"$DIR/calls"\ncat "$DIR/answer"\nexit "$STATUS"\n', { mode: 0o755 });
-  const run = (kind, scope, body, { status = 0, mode = [] } = {}) => {
+  const run = (kind, scope, body, { status = 0, mode = [], merge = MERGE } = {}) => {
     writeFileSync(join(dir, "answer"), body);
     for (const name of ["calls", "output"]) writeFileSync(join(dir, name), "");
     const result = spawnSync(process.execPath, [join(REPO, "scripts/ci/matrix-reuse.mjs"), kind, ...mode], {
       encoding: "utf8",
       env: {
         PATH: `${dir}:${process.env.PATH}`, DIR: dir, STATUS: String(status), GITHUB_REPOSITORY: "o/r", GITHUB_RUN_ID: "99", GITHUB_OUTPUT: join(dir, "output"),
-        PR: "7", HEAD_SHA: SHA, DEFAULT_BRANCH: "main", MATRIX: JSON.stringify(scope.matrix), ONLY: scope.only,
+        PR: "7", HEAD_SHA: SHA, GITHUB_SHA: merge, DEFAULT_BRANCH: "main", MATRIX: JSON.stringify(scope.matrix), ONLY: scope.only,
       },
     });
     assert.equal(result.status, 0, result.stderr);
@@ -182,6 +199,13 @@ test("the script asks GitHub once, records without asking, and runs everything w
     assert.deepEqual(run(kind, scope, "", { mode: ["--record"] }), { stdout: `${record(kind, scope)}\n`, calls: "", output: "" });
     const found = run(kind, scope, answer(kind, scope));
     assert.deepEqual([found.calls, found.output], ["api graphql\n", "matrix=[]\n"]);
+    assert.equal(run(kind, scope, answer(kind, scope), { merge: MERGE_AFTER_MAIN_MOVED }).output, "", "main moved since the earlier run");
+    for (const mode of [[], ["--record"]]) {
+      const unknown = run(kind, scope, answer(kind, scope), { mode, merge: "" });
+      assert.equal(unknown.output, "");
+      assert.match(unknown.stdout, /^::warning::Could not record or look up job scopes/);
+      assert.doesNotMatch(unknown.stdout, /::notice/);
+    }
     assert.equal(run(kind, scope, answer(kind, WAITING)).output, "");
     assert.equal(run(kind, scope, answer(kind, scope, { file: { path: ".github/workflows/ci.yml" } })).output, "", "the script checks the workflow file too");
     for (const [body, status] of [["", 1], ["not json", 0], [JSON.stringify({ data: { repository: { pullRequest: null, object: null } } }), 0]]) {

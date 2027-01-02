@@ -285,6 +285,7 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
         _holes: Vec<(TabId, engine::PageHole)>,
     ) {
     }
+    fn page_area(&self, _window: WindowId, _area: engine::Rect, _dips: [i32; 2]) {}
     fn devtools_layout(&self, _tab_id: TabId, _size: [f32; 2]) -> Option<engine::DevToolsLayout> {
         None
     }
@@ -737,6 +738,7 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
         reply
     }
 
+    #[must_use]
     fn show_menu(
         &self,
         items: Vec<NativeMenuItem>,
@@ -745,6 +747,7 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
         None
     }
 
+    #[must_use]
     fn show_popup_menu(
         &self,
         items: Vec<NativeMenuItem>,
@@ -1780,7 +1783,7 @@ impl UtilityWindowKind {
     pub fn from_app_url(url: &str) -> Option<Self> {
         let page = url
             .strip_prefix("ardia://")?
-            .split(['/', '?', '#'])
+            .split(['/', '\\', '?', '#'])
             .next()?;
         match page {
             "import" => Some(Self::Import),

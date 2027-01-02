@@ -1,5 +1,5 @@
+import ArdiaDesign
 import Foundation
-import ImageIO
 import Observation
 import UIKit
 
@@ -22,23 +22,19 @@ nonisolated enum SharePreviewIcon {
   }
 
   static func thumbnail(_ item: (any NSSecureCoding)?) -> UIImage? {
-    let data: Data?
+    let image: UIImage?
     switch item {
-    case let image as UIImage: data = image.pngData()
-    case let bytes as Data: data = bytes
-    case let url as URL where url.isFileURL: data = try? Data(contentsOf: url, options: .mappedIfSafe)
-    default: data = nil
+    case let shared as UIImage:
+      image = shared.cgImage.flatMap { WebImage.extensionThumbnail($0, maxSide: pixelSide) }
+        .map { UIImage(cgImage: $0, scale: 1, orientation: shared.imageOrientation) }
+    case let bytes as Data: image = thumbnail(of: bytes)
+    case let url as URL where url.isFileURL: image = (try? Data(contentsOf: url, options: .mappedIfSafe)).flatMap(thumbnail(of:))
+    default: image = nil
     }
-    guard let data, data.count <= 4 * 1024 * 1024,
-      let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)
-    else { return nil }
-    let options: [CFString: Any] = [
-      kCGImageSourceCreateThumbnailFromImageAlways: true,
-      kCGImageSourceCreateThumbnailWithTransform: true,
-      kCGImageSourceShouldCacheImmediately: true,
-      kCGImageSourceThumbnailMaxPixelSize: pixelSide,
-    ]
-    guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary), image.width >= 16 else { return nil }
-    return UIImage(cgImage: image)
+    return image.flatMap { $0.size.width >= 16 ? $0 : nil }
+  }
+
+  private static func thumbnail(of data: Data) -> UIImage? {
+    WebImage.extensionThumbnail(data, maxSide: pixelSide).map { UIImage(cgImage: $0) }
   }
 }

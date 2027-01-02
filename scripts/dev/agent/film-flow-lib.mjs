@@ -195,8 +195,30 @@ export function settingsPage(page = "general", scroll = 0) {
   };
 }
 
+const tabKeys = (key, presses) => Array.from({ length: presses }, (_, n) => [
+  { type: "rpc", method: "input", params: inSettings([{ type: "key", key }]), label: `${key}-${n}` },
+  { type: "wait", ms: 220, label: `${key}-${n}-rest`, ...(n === presses - 1 ? { capture: key } : {}) },
+]).flat();
+
 export const SCENARIOS = Object.freeze({
   "settings-page": settingsPage(),
+  "settings-tab-keys": {
+    name: "settings-tab-keys",
+    description: "Walk the keyboard down Settings › General with Tab, then back up with Shift+Tab",
+    route: "ardia://settings/general",
+    fps: DEFAULT_FPS,
+    window: "settings",
+    seed: { sidebarOpen: true, settings: { tabLayout: "sidebar" }, env: {} },
+    actions: [
+      { type: "rpc", method: "open_url", params: { url: "ardia://settings/general" }, label: "open-page" },
+      { type: "wait", ms: 1800, label: "settle-page" },
+      ...tabKeys("tab", 24),
+      { type: "wait", ms: 800, label: "hold-below" },
+      ...tabKeys("shift-tab", 20),
+      { type: "wait", ms: 800, label: "hold-above" },
+    ],
+    keyframes: [{ label: "page", atSec: 1.5 }, { label: "tab", atSec: 7.5 }, { label: "shift-tab", atSec: 12.5 }],
+  },
   "sidebar-grain": {
     name: "sidebar-grain",
     description: "A dark profile theme with no grain, normal grain and full grain (on a Mac only with --visible)",
@@ -634,6 +656,45 @@ export const SCENARIOS = Object.freeze({
     keyframes: [
       { label: "alone", atSec: 0.4 },
       { label: "merged", atSec: 4.0 },
+    ],
+  },
+  "group-header": {
+    name: "group-header",
+    description: "Hover a long-named tab group's header in the sidebar, leave it, then close and open the group from its folder",
+    route: "ardia://newtab",
+    fps: DEFAULT_FPS,
+    window: "main",
+    seed: {
+      sidebarOpen: true,
+      settings: { tabLayout: "sidebar" },
+      env: {},
+    },
+    actions: [
+      { type: "rpc", method: "new_tab", params: { url: "ardia://history", background: true }, saveAs: "first", label: "open-first-tab" },
+      { type: "rpc", method: "new_tab", params: { url: "ardia://bookmarks", background: true }, saveAs: "second", label: "open-second-tab" },
+      {
+        type: "rpc",
+        method: "apply",
+        params: { ops: [{ op: "group.create", tabs: ["$first.tab", "$second.tab"], name: "Kitchen renovation quotes", pinned: false }] },
+        label: "group-tabs",
+      },
+      { type: "rpc", method: "input", params: { actions: [{ type: "move", x: 600, y: 320 }, { type: "move", x: 610, y: 320 }] }, label: "rest-pointer" },
+      { type: "wait", ms: 1500, label: "settle-resting" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "move", x: 90, y: 115 }, { type: "move", x: 100, y: 115 }] }, label: "hover-header" },
+      { type: "wait", ms: 1200, label: "settle-hovered", capture: "hovered" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "move", x: 600, y: 320 }, { type: "move", x: 610, y: 320 }] }, label: "leave-header" },
+      { type: "wait", ms: 900, label: "settle-left" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "click", x: 18, y: 115 }] }, label: "close-group" },
+      { type: "wait", ms: 300, label: "settle-closed", capture: "closed" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "click", x: 18, y: 115 }] }, label: "open-group" },
+      { type: "wait", ms: 900, label: "settle-open" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "move", x: 600, y: 320 }, { type: "move", x: 610, y: 320 }] }, label: "leave-again" },
+      { type: "wait", ms: 900, label: "settle-final" },
+    ],
+    keyframes: [
+      { label: "resting", atSec: 1.2 },
+      { label: "hovered", atSec: 2.5 },
+      { label: "closed", atSec: 3.9 },
     ],
   },
   peek: {

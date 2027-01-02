@@ -740,3 +740,32 @@ fn moving_onto_a_hidden_tab_position_tie_keeps_core_order() {
     let ids: Vec<&str> = data.open.iter().map(|t| t.id.as_str()).collect();
     assert_eq!(ids, vec!["C", "B", "A", "D"]);
 }
+
+#[test]
+fn background_links_keep_their_order_and_other_tabs_open_right_after_the_shown_one() {
+    for private in [false, true] {
+        let mut data = TabsData::default();
+        let (page, _) = open(&mut data, "https://page.example/", 1, private, None);
+        open(&mut data, "https://other.example/", 2, private, None);
+        select(&mut data, &page.id, 3);
+        let mut open_behind = |url: &str, origin| {
+            let request = OpenRequest {
+                is_private: private,
+                after: Some(page.id.clone()),
+                selecting: false,
+                ..OpenRequest::new(url, origin)
+            };
+            data.open_tab(&request, 4, next_id(), &mut Delta::default());
+        };
+        open_behind("https://first.example/", TabOrigin::Link);
+        open_behind("https://second.example/", TabOrigin::Link);
+        open_behind("https://third.example/", TabOrigin::Link);
+        open_behind("https://typed.example/", TabOrigin::Typed);
+        let order: Vec<String> = data.deck_order().into_iter().map(|t| t.url).collect();
+        assert_eq!(
+            order,
+            ["page", "typed", "first", "second", "third", "other"]
+                .map(|name| format!("https://{name}.example/"))
+        );
+    }
+}

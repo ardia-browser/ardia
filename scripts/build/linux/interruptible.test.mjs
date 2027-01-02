@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile as execFileCallback, spawn } from "node:child_process";
+import { execFile as execFileCallback, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,21 +9,11 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { endGroup } from "../../lib/end-group.mjs";
-import { isAlive } from "../../lib/pid.mjs";
+import { runningState } from "../../lib/pid.mjs";
 
 const execFile = promisify(execFileCallback);
 const root = fileURLToPath(new URL("../../..", import.meta.url));
 const skip = process.platform === "win32";
-
-function isRunning(pid) {
-  if (process.platform !== "linux") return isAlive(Number(pid));
-  try {
-    return !/\) Z/.test(readFileSync(`/proc/${pid}/stat`, "utf8"));
-  } catch (error) {
-    if (error.code === "ENOENT" || error.code === "ESRCH") return false;
-    throw error;
-  }
-}
 
 const RUNNER = `
 import importlib.machinery, importlib.util, os, pathlib, signal, subprocess, sys, tempfile, threading, time
@@ -103,11 +93,12 @@ async function interrupted(t, body, { jobs = 1, wakes = false, stop = "SIGINT", 
   const closed = once(run, "close");
   const [, signal] = await once(run, "exit");
   clearTimeout(late);
-  const alive = readdirSync(join(tmp, "busy")).filter((name) => /^\d+$/.test(name) && isRunning(name));
+  const pids = readdirSync(join(tmp, "busy")).filter((name) => /^\d+$/.test(name));
+  const survivors = pids.map((pid) => ({ pid, state: runningState(Number(pid)) })).filter(({ state }) => state !== null);
   await endGroup(run);
   await closed;
   assert.equal(signal, stop, output);
-  assert.deepEqual(alive, [], `children left running: ${output}`);
+  assert.deepEqual(survivors, [], `children left running: ${output}`);
   assert.deepEqual(readdirSync(join(tmp, "scratch")), [], `left behind: ${output}`);
   return { tmp, output };
 }
@@ -361,7 +352,7 @@ for (const stop of ["SIGINT", "SIGTERM"])
     clearTimeout(late);
     assert.match(child ?? "", /^\d+$/);
     assert.equal(signal, stop);
-    assert.equal(isRunning(child), false, `${child} was left running`);
+    assert.equal(runningState(Number(child)), null, `${child} was left running`);
   });
 
 test("a build that can't find what to stop says so once and still ends", { skip: process.platform !== "linux" }, async (t) => {
@@ -377,6 +368,17 @@ except KeyboardInterrupt:
     interruptible.stop_all(jobs=True)
     raise`);
   assert.match(output, /^the kernel won't hand over orphans \(.+\), so .+\nps can't start \(.+\), so .+\n$/);
+});
+
+test("a process that has ended but still has a row in ps is not one left to stop", { skip }, (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), "interruptible-"));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const rows = ["Z", "Z+", "X", "x", "R", "Ss", "D", "T"].map((state, index) => `${4194000 + index} 1 ${state} Sat Jan  2 12:00:00 2027`);
+  program(tmp, "ps", `cat <<'ROWS'\n${rows.join("\n")}\nROWS`);
+  const list = "import json, sys; sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[1]); import interruptible; print(json.dumps(sorted(interruptible.processes())))";
+  const listed = spawnSync("python3", ["-c", list, join(root, "scripts/build/linux")], { encoding: "utf8", env: { ...process.env, PATH: `${join(tmp, "bin")}:${process.env.PATH}` } });
+  assert.equal(listed.status, 0, listed.stderr);
+  assert.deepEqual(JSON.parse(listed.stdout), [4194004, 4194005, 4194006, 4194007]);
 });
 
 const EVERY_STEP = `

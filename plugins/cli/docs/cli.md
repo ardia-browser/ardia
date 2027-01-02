@@ -1576,8 +1576,9 @@ plain rule, and what a rule can't fix is kept as structured data for whoever fix
   fingerprint is no longer in the flow proposes nothing); `--apply` writes them
   and drops those episodes. `--step n --selector <sel>`, `--step n --role <role> --name <name>` or `--patch
   file.json` (`{"steps": [{"seq": n, "candidates": [...], "fingerprint": {...}, "intent": "..."}]}`) set new
-  locators; `--clear` forgets the episodes. `--json` returns every episode whole, so a plugin can work out a fix for a
-  step no rule could and hand it back as a patch. A malformed patch (unknown fields, a repeated or missing `seq`,
+  locators. `--selector`, `--role` or `--name` without `--step`, `--role` without `--name` (or the reverse), and `--patch`
+  next to any of them or `--step` are usage errors that change nothing. `--clear` forgets the episodes. `--json`
+  returns every episode whole, so a plugin can work out a fix for a step no rule could and hand it back as a patch. A malformed patch (unknown fields, a repeated or missing `seq`,
   a candidate of an unknown kind) is a usage error before anything is read. A patch is refused whole (`heal_rejected`) when a candidate keys on
   a generated id (`ember123`, `:r4:`, a UUID, a long hex run, a mixed letter and digit run), a hashed class (`css-…`,
   `sc-…`, `jsx-…`, CSS-module and atomic class names), a far `nth-child`, or holds a value from one run: a param's
@@ -1975,7 +1976,17 @@ Console messages (1,000 and 16 MB), errors (500 and 16 MB) and network requests 
 buffers that count what they drop; each record's text is cut at 64 KB, header values at 8 KB and a record's headers at
 64 KB. Response bodies are capped at 1 MB for `network request`, 2 MB each and 64 MB in all for a HAR, trace events at
 2 million, a request to the daemon at 16 MB and its answer at 256 MB. `network requests` and `har` start capturing
-at their first use (`Network.enable`).
+at their first use (`Network.enable`). A word a `network` command doesn't take (`network requests api`, `har start out.har`,
+a second `unroute` pattern) is a usage error that changes nothing, and so is any word after `console` or `errors`
+(`errors clear` for `errors --clear`), or one too many for `trace`, `profiler`, `stream`,
+`logpoint list`, `clear` and `scripts`, `session`, `tools`, `check-layout` or `flow steps`: `logpoint clear lp1`
+removes nothing, and `logpoint rm lp1` removes that one.
+
+Every other `browse` command refuses a word it doesn't use in the same way, with its usage line and before it touches the page:
+`click #save #cancel`, `check Accept terms` (quote the label), `open a.test b.test` (`read` takes several), `pdf a.pdf b.pdf`,
+`screenshot #card a.png b.png`, `mouse move 1 2 3`, `find role button click Save`, `react tree x`, `flow rm a b`, `auth delete a b`,
+`plugin list x`, and a file named beside `script -e` or `-f`. `close t2` closes nothing (`tab close t2` closes that tab). Commands that use every word still take
+them unquoted: the text of `fill`, `type`, `keyboard` and `edit-cell`, the code of `eval`, the values of `select`, the files of `upload`.
 
 `stream enable [--port N] [--input] [--url-file PATH]` (once allowed) binds 127.0.0.1 only, with its own random token in the URL (never
 the CDP token), checks `Host` and `Origin` exactly (localhost or 127.0.0.1 on its port, or no Origin; `null` is refused), takes at most
@@ -2331,7 +2342,7 @@ nothing else runs the command against a real token connection.
 
 The a11y command uses axe-core 4.10.3 embedded in the program from `ts/vendor/axe.min.js` (its tarball's sha256 and
 npm's sha512 and the file's own sha256 in `ts/vendor/axe.json`, checked by `ts/tests/m3/capture.test.ts`); it never
-looks on disk.
+looks on disk. It takes one address: a second word (`a11y a.test b.test`) is a usage error before any page opens.
 
 ## Browsing data
 
@@ -2531,6 +2542,16 @@ announces callers on) without following links, and goes ahead only when it is a 
 and the process answering it runs as the user (peer credentials); otherwise it stops there, so a stale file with a
 recycled pid never sends its token anywhere, and the line says why: no socket, nothing accepting, a socket someone
 else owns or serves, or a refusal a sandbox or the folder's permissions may cause.
+
+On Linux a CLI in its own PID namespace (`bwrap --unshare-pid`, a container; `/proc/self/ns/pid` isn't the initial one)
+can't see Ardia's pid, so there a `pid` that `kill(pid, 0)` can't find gets the same socket check (`hidesPids` in
+`ts/src/pid-namespace.ts`). `SO_PEERCRED` reports pid 0 for a server outside the namespace, so there, and only there, 0
+counts as the control file's process (`servedByPid`); any other pid that differs still means another Ardia. The user
+check stays: a container running as another user is refused, and so is a CLI whose own uid has no mapping (65534), where
+other users' processes look like its own. When no socket passes, the line says why, as above. The sandbox has to share
+the data folder and the host's loopback network, because the DevTools connection goes to 127.0.0.1.
+The daemon's instance check while it is idle reads the file without the socket check, as it does for a pid it can't
+signal, so an idle daemon there stays up for the next command.
 
 The token comes from the control socket, not the file (`fromControl` in `ts/src/browse/endpoint.ts`). The CLI asks
 `control.devtoolsEndpoint` (ardia-browser/ardia #3908), which answers `{port, token, generation}` only to a program the
@@ -3273,7 +3294,9 @@ program printed and sent before comparing (the frozen outcomes are never edited)
 tag, the `remedy:` lines, a `--json` failure's `remedy` key and the `remedy_shown` and `did_you_mean` flags;
 `skill-docs` reads the shipped skill's current `SKILL.md` and `references/troubleshooting.md` as their captured
 text (`ts/tests/parity/fixtures/frozen`), drops `references/commands.md` and the marker's `hash`, and moves
-`output_chars` by the difference; `help-text` does the same for the browse overview and changed help entries.
+`output_chars` by the difference; `help-text` does the same for the browse overview and changed help entries;
+`events-added` takes the events added since the capture out of the lists that `ardia events --help` and an unknown
+event's refusal print.
 The `linux-gpui` rule covers `pinned`, `history` and `scripts uninstall` cases with a nested
 `Chromium/ArdiaControl.json` and no flat control file. When the captured Linux CLI missed that file and
 reported Ardia offline, the runner checks the complete outcome recorded for the nested profile on macOS,

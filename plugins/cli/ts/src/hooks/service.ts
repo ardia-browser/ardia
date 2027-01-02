@@ -2,7 +2,7 @@ import { closeSync, constants, openSync, readFileSync, renameSync, statSync, lst
 import { dumps, type JsonObject, type Value } from "../json.ts";
 import { EVENTS, NAMED_ONLY_EVENTS, TAB_IDLE_EVENTS, USER_IDLE_EVENTS } from "../events.ts";
 import { MethodError, type StreamConnection, Unreachable } from "../stream.ts";
-import { Decider, type Accepted } from "./decide.ts";
+import { Decider, type Accepted, minimizedUrl } from "./decide.ts";
 import { type Hook, HooksError, readHooks } from "./model.ts";
 import type { LogSink } from "./log.ts";
 import { CommandRunner, dataOf, HookRunner, sleep } from "./runner.ts";
@@ -19,15 +19,14 @@ export const WATCH_INTERVAL = 1;
 
 export function minimizedEvent(event: JsonObject): JsonObject {
   const data = event.get("data");
-  if (!(data instanceof Map) || typeof data.get("url") !== "string") return event;
-  const url = data.get("url") as string;
-  const cuts = [url.indexOf("?"), url.indexOf("#")].filter((at) => at >= 0);
-  if (cuts.length === 0) return event;
-  const copy = new Map(event);
+  if (!(data instanceof Map)) return event;
+  const url = data.get("url");
+  const urls = data.get("urls");
+  if (typeof url !== "string" && !Array.isArray(urls)) return event;
   const trimmed = new Map(data);
-  trimmed.set("url", url.slice(0, Math.min(...cuts)));
-  copy.set("data", trimmed);
-  return copy;
+  if (typeof url === "string") trimmed.set("url", minimizedUrl(url));
+  if (Array.isArray(urls)) trimmed.set("urls", urls.map((each) => (typeof each === "string" ? minimizedUrl(each) : each)));
+  return new Map(event).set("data", trimmed);
 }
 
 export class LaunchSeen {
@@ -210,18 +209,21 @@ export class Service {
         delay = Math.min(delay * 2, this.backoffMax);
         continue;
       }
-      delay = this.backoffStart;
       reported = undefined;
       this.connections += 1;
       const gap = this.connections > 1 ? " (events in between may have been missed)" : "";
       const version = connection.info.get("version");
       this.log.write(`connected to Ardia ${version === undefined ? "" : strOf(version)}`.trimEnd() + gap);
+      this.subscribed = false;
       this.connection = connection;
       try {
         await this.serve(connection);
+        if (this.subscribed) delay = this.backoffStart;
       } catch (error) {
+        if (this.subscribed) delay = this.backoffStart;
         if (error instanceof Unreachable) this.log.write(`lost Ardia: ${error.message}`);
         else if (error instanceof MethodError) {
+          if (this.stopping) return;
           this.log.write(`Ardia refused the subscription (${error.code}: ${error.message}); retrying`);
           await this.pause(delay);
           delay = Math.min(delay * 2, this.backoffMax);

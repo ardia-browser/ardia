@@ -418,6 +418,217 @@ fn an_arc_profile_without_spaces_is_listed_beside_the_spaces(cx: &mut TestAppCon
     assert_eq!(plan.profiles.len(), 2);
 }
 
+fn planned_profiles(host: &MockUiHost) -> Vec<String> {
+    let plan = last_plan(host);
+    plan.profiles.into_iter().map(|p| p.id).collect()
+}
+
+#[gpui::test]
+fn a_profile_whose_spaces_are_all_unticked_is_left_out(cx: &mut TestAppContext) {
+    let mut browser = arc();
+    browser.profiles.push(ImportBrowserProfile {
+        id: "Profile 1".into(),
+        name: "Work".into(),
+        path: "/browsers/arc-work".into(),
+        spaces: vec![crate::host_data::ImportSpace {
+            id: "clients".into(),
+            name: "Clients".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    let (host, handle) = open(cx, browser);
+    click(cx, handle, "import-start");
+    click(cx, handle, "import-space:home");
+    click(cx, handle, "import-space:work");
+    click(cx, handle, "import-start");
+    assert_eq!(last_plan(&host).spaces, ["clients"]);
+    assert_eq!(planned_profiles(&host), ["Profile 1"]);
+}
+
+#[gpui::test]
+fn picking_only_a_profile_without_spaces_leaves_the_default_one_out(cx: &mut TestAppContext) {
+    let mut browser = arc();
+    browser.profiles.push(ImportBrowserProfile {
+        id: "Profile 1".into(),
+        name: "Work".into(),
+        path: "/browsers/arc-work".into(),
+        ..Default::default()
+    });
+    let (host, handle) = open(cx, browser);
+    click(cx, handle, "import-start");
+    click(cx, handle, "import-space:home");
+    click(cx, handle, "import-space:work");
+    click(cx, handle, "import-profile:Profile 1");
+    click(cx, handle, "import-start");
+    assert_eq!(planned_profiles(&host), ["Profile 1"]);
+}
+
+#[gpui::test]
+fn every_choice_imports_only_profiles_with_a_ticked_row(cx: &mut TestAppContext) {
+    use crate::host_data::{ImportSidebar, ImportSpace};
+
+    const ROWS: [(&str, &str); 5] = [
+        ("import-profile:Default", "Default"),
+        ("import-profile:Profile 1", "Profile 1"),
+        ("import-space:home", "Default"),
+        ("import-space:work", "Default"),
+        ("import-space:clients", "Profile 1"),
+    ];
+    let named = |ids: &[&str]| -> Vec<ImportSpace> {
+        ids.iter()
+            .map(|id| ImportSpace {
+                id: (*id).into(),
+                name: (*id).into(),
+                ..Default::default()
+            })
+            .collect()
+    };
+    let mut choices = 0;
+    for sidebar in [ImportSidebar::None, ImportSidebar::Arc, ImportSidebar::Zen] {
+        for default_spaces in [&[][..], &["home"], &["home", "work"]] {
+            for other_spaces in [&[][..], &["clients"]] {
+                let mut browser = two_profiles();
+                browser.sidebar = sidebar;
+                browser.kinds = vec!["bookmarks".into(), "passwords".into(), "cookies".into()];
+                browser.profiles[0].spaces = named(default_spaces);
+                browser.profiles[1].spaces = named(other_spaces);
+                let (host, handle) = open(cx, browser);
+                send(cx, handle, "import:start");
+                let mut visual = VisualTestContext::from_window(handle.into(), cx);
+                let shown: Vec<_> = ROWS
+                    .into_iter()
+                    .filter(|(row, _)| visual.debug_bounds(row).is_some())
+                    .collect();
+                assert!(shown.len() >= 2);
+                for ticks in 0..1_u32 << shown.len() {
+                    assert_eq!(stage(cx, handle), Stage::Profiles);
+                    let mut wanted = Vec::new();
+                    for (bit, (row, profile)) in shown.iter().enumerate() {
+                        let tick = ticks & (1 << bit) != 0;
+                        let id = row
+                            .split_once(':')
+                            .expect("a row names its id")
+                            .1
+                            .to_owned();
+                        let ticked = handle.read_view(cx, |view, _| {
+                            if row.starts_with("import-space:") {
+                                view.spaces.contains(&id)
+                            } else {
+                                view.source_profiles.contains(&id)
+                            }
+                        });
+                        if tick != ticked {
+                            send(cx, handle, &row.replacen('-', ":", 1));
+                        }
+                        if tick && !wanted.contains(profile) {
+                            wanted.push(*profile);
+                        }
+                    }
+                    wanted.sort_unstable();
+                    let runs = |host: &MockUiHost| {
+                        host.calls()
+                            .iter()
+                            .filter(|c| matches!(c, HostCall::RunImport(_)))
+                            .count()
+                    };
+                    let before = runs(&host);
+                    send(cx, handle, "import:start");
+                    let case = format!("{sidebar:?} {shown:?} {ticks:b}");
+                    assert_eq!(runs(&host) - before, usize::from(ticks != 0), "{case}");
+                    if ticks != 0 {
+                        assert_eq!(planned_profiles(&host), wanted, "{case}");
+                        send(cx, handle, "import:again");
+                        send(cx, handle, "import:start");
+                    }
+                    choices += 1;
+                }
+                handle.with_view(cx, |_, window, _| window.remove_window());
+                cx.run_until_parked();
+            }
+        }
+    }
+    assert_eq!(choices, 88);
+}
+
+#[gpui::test]
+fn refreshed_spaces_keep_only_the_rows_still_checked(cx: &mut TestAppContext) {
+    for keep_home in [false, true] {
+        let mut browser = arc();
+        let (host, handle) = open(cx, browser.clone());
+        click(cx, handle, "import-start");
+        if !keep_home {
+            click(cx, handle, "import-space:home");
+        }
+        browser.profiles[0].spaces[1].id = "clients".into();
+        host.set_import_browsers(Some(vec![browser]));
+        cx.run_until_parked();
+        assert_eq!(
+            handle.read_view(cx, |view, _| view.profiles_ready()),
+            keep_home
+        );
+        send(cx, handle, "import:start");
+        if !keep_home {
+            assert_eq!(stage(cx, handle), Stage::Profiles);
+            assert!(
+                !host
+                    .calls()
+                    .iter()
+                    .any(|c| matches!(c, HostCall::RunImport(_)))
+            );
+            click(cx, handle, "import-space:home");
+            click(cx, handle, "import-start");
+        }
+        assert_eq!(last_plan(&host).spaces, ["home"]);
+        handle.with_view(cx, |_, window, _| window.remove_window());
+        cx.run_until_parked();
+    }
+}
+
+#[gpui::test]
+fn a_refresh_cannot_turn_unticked_spaces_into_a_checked_profile(cx: &mut TestAppContext) {
+    let mut browser = arc();
+    let (host, handle) = open(cx, browser.clone());
+    click(cx, handle, "import-start");
+    click(cx, handle, "import-space:home");
+    click(cx, handle, "import-space:work");
+    browser.profiles[0].spaces.clear();
+    host.set_import_browsers(Some(vec![browser]));
+    cx.run_until_parked();
+    assert!(!handle.read_view(cx, |view, _| view.profiles_ready()));
+    click(cx, handle, "import-profile:Default");
+    click(cx, handle, "import-start");
+    assert_eq!(planned_profiles(&host), ["Default"]);
+    assert!(last_plan(&host).spaces.is_empty());
+}
+
+#[gpui::test]
+fn a_refresh_during_unlock_cannot_import_a_replacement_profile(cx: &mut TestAppContext) {
+    let mut browser = chrome();
+    let (host, handle) = open(cx, browser.clone());
+    click(cx, handle, "import-start");
+    browser.profiles[0].id = "Work".into();
+    handle.with_view(cx, |view, window, cx| {
+        view.handle_command("import:start", window, cx);
+        assert!(view.unlocking);
+        host.set_import_browsers(Some(vec![browser]));
+    });
+    cx.run_until_parked();
+    assert_eq!(stage(cx, handle), Stage::Profiles);
+    assert!(!handle.read_view(cx, |view, _| view.profiles_ready()));
+    assert!(
+        !host
+            .calls()
+            .iter()
+            .any(|c| matches!(c, HostCall::RunImport(_)))
+    );
+    assert!(host.calls().contains(&HostCall::ForgetImportKeys));
+    click(cx, handle, "import-profile:Work");
+    click(cx, handle, "import-start");
+    click(cx, handle, "import-unlock");
+    assert_eq!(planned_profiles(&host), ["Work"]);
+}
+
 #[gpui::test]
 fn closing_the_window_mid_import_cancels_it_and_forgets_the_key(cx: &mut TestAppContext) {
     let (host, handle) = open(cx, chrome());

@@ -20,7 +20,7 @@ pub const MAX_CACHED_ICONS: usize = 512;
 pub const MAX_FAILED_ICONS: usize = 1024;
 pub const RETRY_FAILED_AFTER: Duration = Duration::from_secs(300);
 pub const DISK_ICON_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
-const SVG_THEME_SIDE: u32 = 32;
+const THEME_ICON_SIDE: u32 = theme::icon_theme::MAX_THEME_SIDE as u32;
 pub const ICON_RASTER_SIDE: u32 = 64;
 pub const MAX_PENDING_ICONS: usize = 128;
 pub const MAX_ICON_FETCHES: usize = 6;
@@ -58,10 +58,14 @@ fn looks_like_svg(bytes: &[u8]) -> bool {
 }
 
 pub fn decode(bytes: &[u8]) -> Option<DecodedIcon> {
+    decode_within(bytes, MAX_ICON_SIDE)
+}
+
+fn decode_within(bytes: &[u8], max_side: u32) -> Option<DecodedIcon> {
     if bytes.is_empty() || bytes.len() > MAX_ICON_BYTES || looks_like_svg(bytes) {
         return None;
     }
-    let image = ui::primitives::web_image::thumbnail(bytes, MAX_ICON_SIDE)?;
+    let image = ui::primitives::web_image::thumbnail(bytes, max_side)?;
     let (width, height) = image.dimensions();
     (width > 0 && height > 0).then(|| DecodedIcon {
         width: width as usize,
@@ -117,7 +121,7 @@ pub(crate) fn svg_raster(bytes: &[u8], side: u32) -> Option<image::RgbaImage> {
 }
 
 pub fn svg_theme(bytes: &[u8]) -> Option<IconTheme> {
-    let raster = svg_raster(bytes, SVG_THEME_SIDE)?;
+    let raster = svg_raster(bytes, THEME_ICON_SIDE)?;
     Some(classify_icon(IconPixels {
         width: raster.width() as usize,
         height: raster.height() as usize,
@@ -140,49 +144,26 @@ pub fn is_avif(bytes: &[u8]) -> bool {
 fn bounded_raster(bytes: &[u8]) -> Option<image::RgbaImage> {
     let raster = match sniff(bytes) {
         Some(ImageFormat::Svg) => return svg_raster(bytes, ICON_RASTER_SIDE),
-        Some(_) => decoded_raster(bytes)?,
-        None if is_avif(bytes) => decoded_raster(bytes)?,
+        Some(_) => decoded_raster(bytes, ICON_RASTER_SIDE)?,
+        None if is_avif(bytes) => decoded_raster(bytes, ICON_RASTER_SIDE)?,
         None => return None,
     };
     let (width, height) = raster.dimensions();
     if width <= ICON_RASTER_SIDE && height <= ICON_RASTER_SIDE {
         return Some(raster);
     }
-    let scale = ICON_RASTER_SIDE as f32 / width.max(height) as f32;
-    let fit = |extent: u32| ((extent as f32 * scale).round() as u32).clamp(1, ICON_RASTER_SIDE);
-    Some(downscaled(&raster, fit(width), fit(height)))
+    let (target_w, target_h) =
+        ui::primitives::web_image::fit_within(width, height, ICON_RASTER_SIDE);
+    Some(downscaled(&raster, target_w, target_h))
 }
 
-fn decoded_raster(bytes: &[u8]) -> Option<image::RgbaImage> {
-    let icon = decode(bytes)?;
+fn decoded_raster(bytes: &[u8], max_side: u32) -> Option<image::RgbaImage> {
+    let icon = decode_within(bytes, max_side)?;
     image::RgbaImage::from_raw(icon.width as u32, icon.height as u32, icon.rgba)
 }
 
 pub fn downscaled(raster: &image::RgbaImage, width: u32, height: u32) -> image::RgbaImage {
-    let premultiplied = image::Rgba32FImage::from_fn(raster.width(), raster.height(), |x, y| {
-        let [r, g, b, a] = raster.get_pixel(x, y).0.map(|v| f32::from(v) / 255.0);
-        image::Rgba([r * a, g * a, b * a, a])
-    });
-    let resized = image::imageops::resize(
-        &premultiplied,
-        width,
-        height,
-        image::imageops::FilterType::Lanczos3,
-    );
-    image::RgbaImage::from_fn(width, height, |x, y| {
-        let [r, g, b, a] = resized.get_pixel(x, y).0;
-        let alpha = a.clamp(0.0, 1.0);
-        let channel = |value: f32| {
-            let straight = if alpha > 0.0 { value / alpha } else { 0.0 };
-            (straight.clamp(0.0, 1.0) * 255.0).round() as u8
-        };
-        image::Rgba([
-            channel(r),
-            channel(g),
-            channel(b),
-            (alpha * 255.0).round() as u8,
-        ])
-    })
+    ui::primitives::web_image::downscale_rgba(raster, width, height)
 }
 
 #[derive(Clone, Debug)]
@@ -719,7 +700,7 @@ pub fn theme_for_bytes(bytes: &[u8]) -> IconTheme {
     if looks_like_svg(bytes) {
         return svg_theme(bytes).unwrap_or(IconTheme::Default);
     }
-    decode(bytes).map_or(IconTheme::Default, |icon| icon.theme())
+    decode_within(bytes, THEME_ICON_SIDE).map_or(IconTheme::Default, |icon| icon.theme())
 }
 
 #[derive(Default)]
@@ -1475,6 +1456,75 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn large_raster_icons_downscale_and_classify_cleanly_at_bounded_size() {
+        let flat_large = png(MAX_ICON_SIDE, MAX_ICON_SIDE, |x, y| {
+            if (168..856).contains(&x) && (280..744).contains(&y) {
+                [234, 51, 35, 255]
+            } else {
+                [0, 0, 0, 0]
+            }
+        });
+        let entry = prepare(&flat_large).expect("1024x1024 png");
+        assert_eq!(decoded_side(&entry), (ICON_RASTER_SIDE, ICON_RASTER_SIDE));
+        let bgra = entry.image.as_bytes(0).unwrap();
+        let mut edge_pixels = 0;
+        for px in bgra.as_chunks::<4>().0 {
+            let [b, g, r, a] = *px;
+            if a > 0 && a < 255 {
+                edge_pixels += 1;
+            }
+            if a >= 16 {
+                assert!(r >= 220, "a dark fringe crept in: {px:?}");
+                assert!(g <= 70 && b <= 55, "{px:?}");
+            }
+        }
+        assert!(edge_pixels > 0);
+        assert!(matches!(entry.theme, IconTheme::Template { .. }));
+        assert!(matches!(
+            theme_for_bytes(&flat_large),
+            IconTheme::Template { .. }
+        ));
+
+        let colorful_large = png(MAX_ICON_SIDE, MAX_ICON_SIDE, |x, y| {
+            if x < MAX_ICON_SIDE / 2 {
+                if y < MAX_ICON_SIDE / 2 {
+                    [240, 40, 40, 255]
+                } else {
+                    [40, 200, 80, 255]
+                }
+            } else if y < MAX_ICON_SIDE / 2 {
+                [40, 120, 240, 255]
+            } else {
+                [245, 210, 40, 255]
+            }
+        });
+        let colorful_entry = prepare(&colorful_large).expect("colorful 1024x1024 png");
+        assert_eq!(
+            decoded_side(&colorful_entry),
+            (ICON_RASTER_SIDE, ICON_RASTER_SIDE)
+        );
+        assert!(matches!(colorful_entry.theme, IconTheme::Blur { .. }));
+        assert!(matches!(
+            theme_for_bytes(&colorful_large),
+            IconTheme::Blur { .. }
+        ));
+
+        let quadrants = RgbaImage::from_fn(MAX_ICON_SIDE, MAX_ICON_SIDE, |x, y| {
+            if x < MAX_ICON_SIDE / 2 {
+                Rgba([240, 40, 40, 255])
+            } else if y < MAX_ICON_SIDE / 2 {
+                Rgba([40, 120, 240, 255])
+            } else {
+                Rgba([0, 0, 0, 0])
+            }
+        });
+        let shrunk = downscaled(&quadrants, ICON_RASTER_SIDE, ICON_RASTER_SIDE);
+        assert_eq!(shrunk.get_pixel(8, 8).0, [240, 40, 40, 255]);
+        assert_eq!(shrunk.get_pixel(48, 8).0, [40, 120, 240, 255]);
+        assert_eq!(shrunk.get_pixel(48, 48).0, [0, 0, 0, 0]);
+    }
+
+    #[test]
     fn svgs_classify_from_their_raster() {
         let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="16" height="32" fill="#ff0000"/><rect x="16" width="16" height="32" fill="#0000ff"/></svg>"##;
         assert!(matches!(
@@ -1693,6 +1743,53 @@ pub(crate) mod tests {
             "glyph",
             Box::new(|i| {
                 black_box(white_glyph_image(&icons[i]).unwrap());
+            }),
+        );
+        let large_raster = RgbaImage::from_fn(MAX_ICON_SIDE, MAX_ICON_SIDE, |x, y| {
+            if (128..896).contains(&x) && (128..896).contains(&y) {
+                Rgba([((x / 4) & 0xff) as u8, ((y / 4) & 0xff) as u8, 180, 255])
+            } else {
+                Rgba([0, 0, 0, 0])
+            }
+        });
+        let mut large_png = Cursor::new(Vec::new());
+        large_raster
+            .write_to(&mut large_png, ImageFormat::Png)
+            .unwrap();
+        let large_bytes = large_png.into_inner();
+        let measure_large = |name: &str, count: usize, mut job: Box<dyn FnMut() + '_>| {
+            let start = Instant::now();
+            for _ in 0..count {
+                job();
+            }
+            println!(
+                "PERF\t{name}\t{count}\t{:.1}",
+                start.elapsed().as_secs_f64() * 1e6
+            );
+        };
+        measure_large(
+            "downscaled_1024",
+            20,
+            Box::new(|| {
+                black_box(downscaled(
+                    &large_raster,
+                    ICON_RASTER_SIDE,
+                    ICON_RASTER_SIDE,
+                ));
+            }),
+        );
+        measure_large(
+            "prepare_1024",
+            20,
+            Box::new(|| {
+                black_box(prepare(&large_bytes).unwrap());
+            }),
+        );
+        measure_large(
+            "theme_1024",
+            20,
+            Box::new(|| {
+                black_box(theme_for_bytes(&large_bytes));
             }),
         );
     }

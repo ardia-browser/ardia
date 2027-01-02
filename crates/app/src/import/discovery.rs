@@ -26,10 +26,18 @@ pub(crate) fn inside_root(root: &Path, relative: &str) -> Option<PathBuf> {
     (real.starts_with(&real_root) && real != real_root).then_some(joined)
 }
 
+const PROFILE_FILES: [&str; 4] = ["Preferences", "Bookmarks", "History", "Login Data"];
+
 fn is_chromium_profile(dir: &Path) -> bool {
-    ["Preferences", "Bookmarks", "History", "Login Data"]
-        .iter()
-        .any(|file| dir.join(file).is_file())
+    PROFILE_FILES.iter().any(|file| dir.join(file).is_file())
+}
+
+fn hides_a_profile(dir: &Path) -> bool {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    PROFILE_FILES.iter().any(|file| {
+        std::fs::metadata(dir.join(file))
+            .is_err_and(|error| !matches!(error.kind(), NotFound | NotADirectory))
+    })
 }
 
 pub fn chromium_reads(dir: &Path, kind: &str) -> bool {
@@ -89,12 +97,34 @@ pub fn firefox_has(dir: &Path, kind: &str) -> bool {
 }
 
 pub fn chromium_profiles(definition: &BrowserDefinition, root: &Path) -> Vec<ImportBrowserProfile> {
-    let local_state = crate::import_readers::read_regular(
+    scan_chromium_profiles(definition, root).0
+}
+
+pub(crate) fn every_chromium_profile(
+    definition: &BrowserDefinition,
+    root: &Path,
+) -> Option<Vec<ImportBrowserProfile>> {
+    let (profiles, complete) = scan_chromium_profiles(definition, root);
+    complete.then_some(profiles)
+}
+
+fn scan_chromium_profiles(
+    definition: &BrowserDefinition,
+    root: &Path,
+) -> (Vec<ImportBrowserProfile>, bool) {
+    let mut complete = true;
+    let local_state = match crate::import_readers::read_regular(
         &root.join("Local State"),
         crate::import_readers::PROFILE_FILE_BYTES,
-    )
-    .ok()
-    .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    ) {
+        Ok(bytes) => serde_json::from_slice::<Value>(&bytes)
+            .inspect_err(|_| complete = false)
+            .ok(),
+        Err(error) => {
+            complete = error.kind() == std::io::ErrorKind::NotFound;
+            None
+        }
+    };
     let profile = local_state.as_ref().and_then(|s| s.get("profile"));
     let empty = serde_json::Map::new();
     let info_cache = profile
@@ -125,9 +155,10 @@ pub fn chromium_profiles(definition: &BrowserDefinition, root: &Path) -> Vec<Imp
         }
     }
     let mut listed: Vec<String> = std::fs::read_dir(root)
+        .inspect_err(|_| complete = false)
         .into_iter()
         .flatten()
-        .flatten()
+        .filter_map(|entry| entry.inspect_err(|_| complete = false).ok())
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .filter(|n| n == "Default" || n.starts_with("Profile "))
         .collect();
@@ -152,9 +183,12 @@ pub fn chromium_profiles(definition: &BrowserDefinition, root: &Path) -> Vec<Imp
     let mut fallback = 0;
     for dir in dirs {
         let Some(path) = inside_root(root, &dir) else {
+            complete &= std::fs::symlink_metadata(root.join(&dir))
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
             continue;
         };
         if !is_chromium_profile(&path) {
+            complete &= !hides_a_profile(&path);
             continue;
         }
         fallback += 1;
@@ -188,7 +222,7 @@ pub fn chromium_profiles(definition: &BrowserDefinition, root: &Path) -> Vec<Imp
             ..ImportBrowserProfile::default()
         });
     }
-    out
+    (out, complete)
 }
 
 const ARC_SIDEBAR_KINDS: [&str; 4] = ["spaces", "pinnedTabs", "tabs", "favorites"];
@@ -228,7 +262,9 @@ fn attach_arc_spaces(home: &Path, user_data: &Path, profiles: &mut Vec<ImportBro
     let Some(folder) = arc_folder_of(user_data) else {
         return;
     };
-    let sidebar = arc_sidebar::load(folder);
+    let loaded = arc_sidebar::load(folder);
+    let unreadable = loaded.is_err();
+    let sidebar = loaded.ok().flatten();
     for id in sidebar.iter().flat_map(sidebar_profile_ids) {
         if !profiles.iter().any(|p| p.id == id) {
             profiles.push(sidebar_only_profile(user_data, id));
@@ -271,7 +307,7 @@ fn attach_arc_spaces(home: &Path, user_data: &Path, profiles: &mut Vec<ImportBro
         }
     }
     let Some(sidebar) = sidebar else {
-        if !crate::import_readers::confirmed_absent(&folder.join(arc_sidebar::SIDEBAR_FILE)) {
+        if unreadable {
             for profile in profiles {
                 for kind in ARC_SIDEBAR_KINDS {
                     add_kind(&mut profile.kinds, kind);

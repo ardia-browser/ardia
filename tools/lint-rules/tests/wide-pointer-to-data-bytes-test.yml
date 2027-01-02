@@ -1,0 +1,16 @@
+id: wide-pointer-to-data-bytes
+valid:
+  - "fn f() { unsafe { let bytes: *const c_void = msg_send![data, bytes]; } }"
+  - "fn f() { unsafe { let bytes: *const std::ffi::c_void = msg_send![&*data, bytes]; } }"
+  - "fn f() { let bytes: *const u8 = unsafe { msg_send![data, bytes] }; }"
+  - "fn f() { let bytes: *const [u8; 32] = unsafe { msg_send![data, bytes] }; }"
+  - "fn f() { unsafe { let length: usize = msg_send![data, length]; } }"
+  - "fn f() { unsafe { let event: *mut AnyObject = msg_send![manager, currentAppleEvent]; } }"
+  - "fn f() { unsafe { let bytes: *const c_void = if data.is_null() { ptr::null() } else { msg_send![data, bytes] }; } }"
+invalid:
+  - "fn f() { unsafe { let bytes: *const u32 = msg_send![data, bytes]; } }"
+  - "fn f() { let bytes: *const u32 = unsafe { msg_send![&*data, bytes] }; }"
+  - "fn f() { unsafe { let bytes: *mut f64 = objc2::msg_send![data, mutableBytes]; } }"
+  - "fn f() { unsafe { let token: *const audit_token_t = msg_send![\n  data,\n  bytes\n]; } }"
+  - "fn f() { unsafe { let words: *const [u32; 8] = msg_send![data, bytes]; } }"
+  - "fn f() { unsafe { let bytes: *const u32 = if data.is_null() { ptr::null() } else { msg_send![data, bytes] }; } }"

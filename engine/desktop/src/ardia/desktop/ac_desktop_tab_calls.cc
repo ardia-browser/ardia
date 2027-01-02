@@ -26,6 +26,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "chrome/app/chrome_command_ids.h"
+#include "chrome/browser/ardia/ac_auto_pip.h"
 #include "chrome/browser/ardia/ac_devtools_call_shared.h"
 #include "chrome/browser/ardia/ac_engine.h"
 #include "chrome/browser/ardia/ac_page_commands.h"
@@ -694,13 +695,16 @@ bool DispatchDesktopTabOp(content::WebContents* contents,
       result.Set("opened", false);
       if (session &&
           content::ArdiaMainFrameHandlesEnterPictureInPicture(contents)) {
+        NotePictureInPictureRequest(contents);
         session->EnterPictureInPicture();
         result.Set("route", "session");
       } else if (RequestPlayerPictureInPicture(contents)) {
+        NotePictureInPictureRequest(contents);
         result.Set("route", "element");
       } else {
         const auto info = session ? session->GetMediaSessionInfoSync() : nullptr;
         if (SessionIsActive(info) && SessionHasVideo(*info)) {
+          NotePictureInPictureRequest(contents);
           session->EnterPictureInPicture();
           result.Set("route", "session");
         } else {

@@ -461,7 +461,7 @@ def domain_substituted(helium_checkout, pristine):
         return {path: ((tree / path).read_bytes(), mode) for path, (_, mode) in pristine.items()}
 
 
-def step3_reason(path, helium_checkouts, absent, named):
+def step3_reason(path, helium_checkouts, absent, named, replay=None):
     if not series_base.safe_relative(path):
         return f"{path!r} isn't a safe relative path"
     if path in absent:
@@ -469,14 +469,19 @@ def step3_reason(path, helium_checkouts, absent, named):
     if path.lower().endswith(STEP3_REWRITES_EVERY) or path in named:
         return f"{path}: a step-3 stage rewrites it"
     mentions = helium_mentions(helium_checkouts, path)
-    if mentions:
+    if replay:
+        expected = f"{os.path.basename(helium_checkouts[0][0])}/patches/{replay}"
+        if mentions != [expected]:
+            return f"{path}: expected only {expected}, found {mentions}"
+    elif mentions:
         return f"{path}: step 3 may change it ({', '.join(mentions)} names it)"
     return None
 
 
-def step3_blockers(paths, helium_checkouts, absent=(), named=None):
+def step3_blockers(paths, helium_checkouts, absent=(), named=None, replays=None):
     named = step3_named_files() if named is None else named
-    reasons = {path: step3_reason(path, helium_checkouts, absent, named) for path in paths}
+    replays = replays or {}
+    reasons = {path: step3_reason(path, helium_checkouts, absent, named, replays.get(path)) for path in paths}
     return {path: reason for path, reason in reasons.items() if reason}
 
 
@@ -560,13 +565,22 @@ def extension_pins(extended, paths, commit):
                    for path in sorted(paths))
 
 
+def pin_fields(line):
+    fields = line.split("\t")
+    if len(fields) == 7:
+        name, digest = fields[5:]
+        if not series_base.safe_relative(name) or not name.endswith(".patch") or not re.fullmatch("[a-f0-9]{64}", digest):
+            raise series_base.Problem(f"invalid Helium patch pin: {line!r}")
+    elif len(fields) != 5:
+        raise series_base.Problem(f"expected five tab-separated fields and an optional patch and digest: {line!r}")
+    return fields
+
+
 def merged_pins(*texts):
     rows = {}
     for text in texts:
         for line in text.splitlines():
-            fields = line.split("\t")
-            if len(fields) != 5:
-                raise series_base.Problem(f"expected five tab-separated fields: {line!r}")
+            fields = pin_fields(line)
             rows[fields[4], fields[0]] = line
     return "".join(rows[key] + "\n" for key in sorted(rows))
 

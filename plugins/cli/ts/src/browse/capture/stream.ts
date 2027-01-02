@@ -273,6 +273,7 @@ function writeStreamUrl(file: string, url: string): void {
 
 export async function cmdStream(ctx: Ctx, argv: string[]): Promise<Result> {
   const [options, args] = parse(argv, { "--port": "value", "--input": "bool", "--url-file": "value" });
+  if (args.length > 1) throw new Usage(USAGE);
   const action = args[0] ?? "status";
   const urlFile = options["url_file"] as string | undefined;
   if (urlFile !== undefined && action !== "enable") throw new Usage("--url-file is only for stream enable");

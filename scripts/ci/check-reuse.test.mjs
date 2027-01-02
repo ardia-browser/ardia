@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { earlierRuns, newest, notice, orRunEverything, passed } from "./check-reuse.mjs";
+import { earlierRuns, fingerprint, newest, notice, orRunEverything, passed } from "./check-reuse.mjs";
 
 const NOW = Date.parse("2026-12-26T12:00:00Z");
 const connection = (nodes) => ({ totalCount: nodes.length, nodes });
@@ -33,6 +33,13 @@ test("a workflow path, when asked for, has to match on every run with that name"
 test("a scope is read from a ready or a draft notice, never from both", () => {
   const scopes = (options) => runs(suite(1, options))[0].scopes;
   assert.deepEqual([scopes(), scopes({ ready: [], draft: [note] }), scopes({ draft: [note] })], [{ a: "1", b: "2" }, { a: "1", b: "2" }, {}]);
+});
+
+test("a fingerprint changes with the merge commit or the scope, and there is none without a merge commit", () => {
+  const [merge, moved] = ["a".repeat(40), "b".repeat(40)];
+  assert.equal(fingerprint(merge, { name: "state" }), fingerprint(merge, { name: "state" }));
+  assert.equal(new Set([fingerprint(merge, { name: "state" }), fingerprint(moved, { name: "state" }), fingerprint(merge, { name: "sync" })]).size, 3);
+  for (const unknown of [undefined, null, "", "main", merge.slice(1), `${merge}a`]) assert.throws(() => fingerprint(unknown, {}), /merge commit/);
 });
 
 test("a skipped job looks further back, and a repeated check passes only when every copy did", () => {

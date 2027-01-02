@@ -54,6 +54,16 @@ What stays:
   same page.
 - A computer with 0.2.53 doesn't have this rule. If the old key reaches it, it can still replace the other pin and sync that.
 
+## A tab closed before sync has loaded
+
+Sync reads its files on a thread of its own after launch. A tab can close before that is done. Without a note of the close, its
+record looks like a tab from another computer, and the next sync opens it again (#21008).
+
+So the app watches for closed tabs from launch on (`crates/app/src/sync_engine/ui_bridge/watch_store.rs`). Until sync has
+loaded, a close waits with the sync settings that were changed in that time. It is written to `tabCloses` before the first sync,
+or at the quit if sync never loaded. A close that came after sync was turned off is dropped. If Ardia crashes before sync has
+loaded, the waiting closes are lost, and those tabs can come back.
+
 ## Folders hidden past 32 levels
 
 `adapters/pinned/folds.rs` notes which synced folders a computer hides in a shallower one, so they aren't published as deleted.
@@ -214,6 +224,30 @@ with their data, and the other computers it knows.
   receipt couldn't be saved before the deletion arrived. A different computer whose clock is behind the earlier deletions leaves
   the Space listed. If sync starts over in a folder that misses a record from the receipt, the phone never clears that Space
   again.
+
+## A deleted profile that an older session brings back
+
+When sync has finished with a deleted profile, its link is gone. If Ardia then starts with an older session, that profile is
+there without a link, like one that was just made, and would go to every computer again under a new id (#15036). So sync
+notes each deletion under `deletedProfile:<profile id>` in its own document, which doesn't go back with the session
+(`profile_sync.rs`). A profile with that note stays on this computer, with its sync switch off, until somebody turns it on.
+
+- The note is `true` while the profile stays local and `false` once it was turned on. Linking removes it. Until then another
+  deletion or turning it off counts, so the last choice wins.
+- A quit notes deletions too, because no sync may have run since. If a deletion was noted while the link was still there, the
+  link goes even though the older session has the profile.
+- The note names the profile's id, never its name or a time. A new profile with the same name syncs, and no clock matters.
+- It stays on this computer. Turning sync off drops it, so setting sync up again offers every profile that is there.
+
+What stays:
+
+- A deletion that sync finished with before this version has no note.
+- If Ardia crashes after a deletion and before the next sync, there is no note. The link is still there, so the profile goes on
+  under its old id and no second copy is offered.
+- The first profile's id is always `default`. If it was deleted and all sessions are lost later, the new first profile starts
+  with sync off.
+
+`tests/stateright_sync/deleted_profiles.rs` goes through every order of deletions, choices, quits, crashes and starts.
 
 ## A pin that opens a local file
 

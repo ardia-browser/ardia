@@ -535,16 +535,40 @@ def tagged_source(version, path, cache):
     return TaggedSource(*entry, checkouts[checkout], f"{checkout} {revision}", inside)
 
 
+def replay_helium_patch(checkout, platform, path, data, name, digest):
+    step3 = packer.load_step3()
+    relative = f"patches/{name}"
+    files = packer.helium_files(*checkout, ("patches/series", relative))
+    patch = files[relative].decode()
+    head, sections = step3.file_sections(patch)
+    if (head or [target for target, _ in sections] != [path] or
+            not patch.startswith(f"--- a/{path}\n+++ b/{path}\n@@ ") or path.startswith(step3.OMITTED)):
+        raise series_base.Problem(f"{name} must edit only {path} in place")
+    with tempfile.TemporaryDirectory(prefix="ac-series-replay-") as directory:
+        root = pathlib.Path(directory)
+        packer.write_files(root, files)
+        skips = step3.platform_skips(series_base.PLATFORM_HELIUM[platform])
+        if list(step3.series(root)).count(name) != 1 or name in skips:
+            raise series_base.Problem(f"step 3 does not apply {name} exactly once")
+        tree = root / "tree"
+        packer.write_files(tree, {path: data})
+        result = step3.run_patch(argparse.Namespace(tree=tree), root / relative, dry=False)
+        if result.returncode or parse_offsets(result.stdout):
+            raise series_base.Problem(f"{name} does not apply exactly to {path}")
+        patched = (tree / path).read_bytes()
+        if hashlib.sha256(patched).hexdigest() != digest or patched == data:
+            raise series_base.Problem(f"{path} after {name} does not match the pinned result")
+        return patched
+
+
 def stage_extensions(row, manifest, scratch, cache, table=series_base.EXTENSIONS):
     if not table.exists():
         return
-    selected = {}
+    selected, replays, results = {}, {}, {}
     pinned = packer.helium_pin("chromium", "commit")
     for number, line in enumerate(table.read_text().splitlines(), 1):
-        fields = line.split("\t")
-        if len(fields) != 5:
-            raise series_base.Problem(f"{table}:{number}: expected five tab-separated fields")
-        parent, commit, mode, digest, path = fields
+        fields = packer.pin_fields(line)
+        parent, commit, mode, digest, path = fields[:5]
         if parent != row["sha256"]:
             continue
         if not (re.fullmatch("[a-f0-9]{40}", commit) and re.fullmatch("[a-f0-9]{64}", digest)
@@ -555,10 +579,12 @@ def stage_extensions(row, manifest, scratch, cache, table=series_base.EXTENSIONS
         if path in selected or path in manifest["files"] or path in manifest["absent"]:
             raise series_base.Problem(f"{table}:{number}: the base already records {path}")
         selected[path] = (mode, digest)
+        if len(fields) == 7:
+            replays[path], results[path] = fields[5:]
     if not selected:
         return
     checkouts = packer.helium_for_check(manifest, cache)
-    blocked = packer.step3_blockers(selected, checkouts, manifest["absent"])
+    blocked = packer.step3_blockers(selected, checkouts, manifest["absent"], replays=replays)
     if blocked:
         raise series_base.Problem(packer.REPACK + "\n  ".join(blocked.values()))
     pristine, origins = {}, {}
@@ -580,7 +606,11 @@ def stage_extensions(row, manifest, scratch, cache, table=series_base.EXTENSIONS
         blob = subprocess.run(["git", "hash-object", "--no-filters", "--stdin"], input=data, capture_output=True)
         if blob.returncode or blob.stdout.decode().strip() != tagged.blob:
             raise series_base.Problem(f"{path} does not match Chromium's blob at the tag")
-        pristine[path], origins[path] = (data, int(mode, 8)), tagged.origin or f"chromium {pinned}"
+        origins[path] = tagged.origin or f"chromium {pinned}"
+        if path in replays:
+            data = replay_helium_patch(checkouts[0], manifest["platform"], path, data, replays[path], results[path])
+            origins[path] += f" + {replays[path]} at {manifest['helium_chromium']}"
+        pristine[path] = (data, int(mode, 8))
     for path, (data, mode) in packer.domain_substituted(checkouts[0], pristine).items():
         target = pathlib.Path(scratch, path)
         try:

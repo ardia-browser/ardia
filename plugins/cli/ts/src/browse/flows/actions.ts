@@ -64,7 +64,7 @@ function withoutFlags(argv: readonly string[]): string[] {
   const out: string[] = [];
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index] as string;
-    if (token === "--name" || token === "--nth") {
+    if (token === "--name" || token === "--nth" || token === "--within") {
       index += 1;
       continue;
     }
@@ -72,6 +72,11 @@ function withoutFlags(argv: readonly string[]): string[] {
     out.push(token);
   }
   return out;
+}
+
+function typedWords(words: readonly string[]): string {
+  const scope = words.indexOf("--within", 1);
+  return (scope < 0 ? words : words.slice(0, scope)).join(" ");
 }
 
 function make(type: string, candidates: Candidate[], fingerprint: Fingerprint | null, value: string | null = null): Action {
@@ -115,7 +120,7 @@ export function actionFromReplay(replay: readonly string[] | null | undefined): 
     const plain = withoutFlags(rest);
     return plain[0] ? make(name, candidatesFromSelector(plain[0]), null) : null;
   }
-  if (name === "fill" || name === "type") return rest[0] ? make(name, candidatesFromSelector(rest[0]), null, rest.slice(1).join(" ")) : null;
+  if (name === "fill" || name === "type") return rest[0] ? make(name, candidatesFromSelector(rest[0]), null, typedWords(rest.slice(1))) : null;
   if (name === "select") return rest[0] ? make("select", candidatesFromSelector(rest[0]), null, rest.slice(1).join(" ")) : null;
   if ((PAGE_ACTIONS as readonly string[]).includes(name)) {
     return { type: name, intent: name === "keyboard" ? "type at the focused field" : `${name} the page`, candidates: [], fingerprint: null, argv: [...replay].slice(0, MAX_ARGV) };

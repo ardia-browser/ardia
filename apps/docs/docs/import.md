@@ -40,7 +40,7 @@ If the browser has several profiles or spaces, choose which ones to bring over. 
 
 ### Unlock encrypted data [!toc]
 
-Passwords and cookies are encrypted by the other browser. macOS asks for your computer password once for each selected profile. Choose **Skip Encrypted Data** if you'd rather import without them.
+Passwords and cookies are encrypted by the other browser. macOS may ask for your computer password so Ardia can read the browser’s key from your keychain. Choose **Skip Encrypted Data** if you'd rather import without them.
 :::
 
 When it finishes, Ardia shows what it imported. If you used Chrome Web Store extensions in the other browser, it lists them with **Open in Chrome Web Store** so you can add them again.

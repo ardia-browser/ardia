@@ -1,4 +1,5 @@
 import { hostLabel } from "./mask.ts";
+import { parseOrigin } from "./matching.ts";
 import type { Kind, Login, VaultItem } from "./items.ts";
 
 export type Draft = { id?: string; title: string; username: string; password: string; url: string; totp: string };
@@ -12,6 +13,11 @@ export type PanelSource = {
   save(kind: Kind, data: unknown, id?: string): Promise<VaultItem | null>;
 };
 
+export function newDraft(url: string | null | undefined): Draft {
+  const page = url ? parseOrigin(url) : null;
+  return { ...EMPTY_DRAFT, url: page?.scheme === "https" ? page.origin : "" };
+}
+
 export function draftOf(item: VaultItem): Draft | null {
   if (item.kind !== "login") return null;
   const login = item.data as Login;
@@ -23,11 +29,11 @@ export function loginFromDraft(draft: Draft, existing: Login | null): Record<str
   const url = draft.url.trim();
   return {
     ...(existing ?? {}),
-    title: draft.title || hostLabel(url) || "Login",
+    title: draft.title.trim() || hostLabel(url) || "Login",
     username: draft.username,
     password: draft.password,
     urls: url ? [url, ...others] : others,
-    totp: draft.totp || undefined,
+    totp: draft.totp.trim() || undefined,
   };
 }
 

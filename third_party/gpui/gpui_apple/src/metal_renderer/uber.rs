@@ -898,14 +898,16 @@ impl<'a> Run<'a> {
                 let lo = bg_base.add(2).cast::<u64>().read_unaligned();
                 let hi = bg_base.add(4).cast::<u64>().read_unaligned();
                 ptr::copy_nonoverlapping(
-                    ptr::from_ref(&quad.bounds).cast::<u8>(),
+                    ptr::from_ref(quad)
+                        .cast::<u8>()
+                        .add(std::mem::offset_of!(Quad, bounds)),
                     dst.cast::<u8>(),
                     32,
                 );
                 let color_ref = cache.rgba_table_bits_ref(lo, hi);
                 let tail = dst.cast::<u8>().add(32);
                 ptr::copy_nonoverlapping(ptr::from_ref(color_ref).cast::<u8>(), tail, 16);
-                tail.add(16).cast::<[u64; 2]>().write([tail0, 0]);
+                tail.add(16).cast::<[u64; 2]>().write_unaligned([tail0, 0]);
                 return dst.add(1);
             }
         }
@@ -1910,5 +1912,35 @@ mod tests {
                 "precision for {v}: {decoded}"
             );
         }
+    }
+    #[test]
+    fn fast_quad_copies_its_own_bounds_and_mask() {
+        let rect = |x: f32| {
+            Bounds::new(
+                gpui::point(ScaledPixels(x), ScaledPixels(x + 1.0)),
+                gpui::size(ScaledPixels(x + 2.0), ScaledPixels(x + 3.0)),
+            )
+        };
+        let quad = Quad {
+            bounds: rect(10.0),
+            content_mask: gpui::ContentMask { bounds: rect(20.0) },
+            background: gpui::hsla(0.62, 0.35, 0.25, 0.85).into(),
+            ..Quad::default()
+        };
+        let mut slot = std::mem::MaybeUninit::<UberSlot>::uninit();
+        let mut extras = Vec::new();
+        let end = Run::write_quad_fast::<0>(
+            &quad,
+            slot.as_mut_ptr(),
+            &mut extras,
+            &mut HslaCache::default(),
+            &mut UberTier::Solid,
+        );
+        assert_eq!(end, slot.as_mut_ptr().wrapping_add(1));
+        assert!(extras.is_empty());
+        let packed = unsafe { slot.assume_init().quad };
+        assert_eq!(packed.bounds, quad.bounds);
+        assert_eq!(packed.mask, quad.content_mask.bounds);
+        assert_eq!(packed.kind_flags, KIND_SOLID);
     }
 }

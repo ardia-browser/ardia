@@ -109,6 +109,7 @@ fi
 if [[ -n $ready ]]; then
   stage="$ready"
   trap 'rm -rf "$stage"; rmdir "$(dirname "$stage")" 2>/dev/null || true' EXIT
+  rm -rf target
 elif [[ $1 == unpack && ! -f $archive ]]; then
   if [[ -f target/fingerprints.tar ]]; then
     windows_tar -xf target/fingerprints.tar

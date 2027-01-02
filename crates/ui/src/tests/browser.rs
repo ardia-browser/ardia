@@ -1030,6 +1030,27 @@ fn control_n_and_p_walk_the_command_bar_suggestions(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn control_j_and_k_walk_the_command_bar_suggestions(cx: &mut TestAppContext) {
+    use state::platform::Platform;
+    let zed = [("https://github.com/zed-industries/zed", "Zed on GitHub")];
+    for platform in [Platform::Mac, Platform::Linux, Platform::Windows] {
+        cx.update(|cx| crate::platform::set(platform, cx));
+        let b = H::open_gh(cx, &zed, "github");
+        let (rows, first) = b.view(cx, |v| {
+            (v.panel().result.items.len(), v.panel().selected_index())
+        });
+        assert!(rows >= 2, "{platform:?}: {rows} rows");
+        b.host.take_calls();
+        for (key, expected) in [("ctrl-j", first + 1), ("ctrl-k", first)] {
+            b.keys(cx, key);
+            assert_eq!(b.panel_sel(cx), expected, "{platform:?} {key}");
+        }
+        assert!(b.host.take_calls().is_empty(), "{platform:?}");
+        assert!(b.panel_text(cx).starts_with("github"), "{platform:?}");
+    }
+}
+
+#[gpui::test]
 fn late_rows_wait_while_the_pointer_is_over_the_list(cx: &mut TestAppContext) {
     let b = H::open_gh(cx, &[], "githu");
     let keys = |cx: &mut TestAppContext| {

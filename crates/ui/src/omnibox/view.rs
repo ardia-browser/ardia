@@ -3,6 +3,7 @@ mod slots;
 mod suggestions;
 
 use crate::chrome_slots;
+use crate::keybindings::COMMAND_BAR_CONTEXT;
 use suggestions::suggestion_list;
 
 pub use layout::FIELD_ANCHOR;
@@ -807,7 +808,8 @@ pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
             crate::window::page_overlays::takes_tab_drops(this, c, to)
         })
         .when(live, |this| {
-            this.occlude()
+            this.key_context(COMMAND_BAR_CONTEXT)
+                .occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                 .capture_action(move |_: &AcceptCompletion, window, cx| {

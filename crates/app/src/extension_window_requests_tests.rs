@@ -1265,7 +1265,7 @@ fn an_extensions_new_tab_lands_where_it_asked() {
                 profile_id: Some(engine_profile),
                 window: app.engine_window(&first),
                 target_window: Some(second_ew),
-                before: Some(engine_tab(&app, &anchor)),
+                placement: Some(OfferPlacement::Before(engine_tab(&app, &anchor))),
                 ..TabOffer::default()
             },
             engine_profile,
@@ -1282,4 +1282,67 @@ fn an_extensions_new_tab_lands_where_it_asked() {
         assert_eq!(at(&adopted) + 1, at(&anchor), "{url}: {after:?}");
         assert!(app.bridge.lock().extension_windows.placements.is_empty());
     }
+}
+
+#[test]
+fn an_extensions_new_tab_without_index_keeps_new_tab_position_and_end_moves_to_end() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (app, engine, first) = world_on(true, EngineBackend::Linux);
+    let middle = new_tab(&app, &first, "https://middle.test/");
+    let _tail = new_tab(&app, &first, "https://tail.test/");
+    act(
+        &app,
+        Action::UpdateSettings {
+            patch: state::settings::SettingsPatch::new()
+                .set("newTabPosition", serde_json::json!("nextToCurrent")),
+            from_sync: false,
+        },
+    );
+    let first_ew = app.engine_window(&first).unwrap();
+    let profile = app
+        .store()
+        .snapshot()
+        .window(first.as_str())
+        .unwrap()
+        .profile_id
+        .clone();
+    let engine_profile = app.engine_profile(&profile).unwrap();
+
+    let offer = |id: &str, url: &str, placement: Option<OfferPlacement>| -> (TabId, Vec<TabId>) {
+        act(&app, Action::ActivateTab { tab: middle.clone() });
+        let before = tab_ids(&app, &first);
+        engine.offer_tab(
+            TabOffer {
+                id: id.into(),
+                url: url.into(),
+                foreground: true,
+                profile_id: Some(engine_profile),
+                window: Some(first_ew),
+                target_window: Some(first_ew),
+                placement,
+                ..TabOffer::default()
+            },
+            engine_profile,
+        );
+        settle(&app);
+        let after = tab_ids(&app, &first);
+        let adopted = after
+            .iter()
+            .find(|tab| !before.contains(tab))
+            .unwrap()
+            .clone();
+        assert!(app.bridge.lock().extension_windows.placements.is_empty());
+        (adopted, after)
+    };
+
+    let (adopted, after) = offer("ardiacore:80", "https://extension.test/no-index", None);
+    let at = |tab: &TabId| after.iter().position(|id| id == tab).unwrap();
+    assert_eq!(at(&adopted), at(&middle) + 1, "{after:?}");
+
+    let (adopted_end, after_end) = offer(
+        "ardiacore:81",
+        "https://extension.test/explicit-end",
+        Some(OfferPlacement::End),
+    );
+    assert_eq!(after_end.last(), Some(&adopted_end), "{after_end:?}");
 }

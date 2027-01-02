@@ -1227,7 +1227,7 @@ new file mode 100644
 index 0000000..f5e57ee
 --- /dev/null
 +++ b/chrome/browser/extensions/ardia_app_windows.cc
-@@ -0,0 +1,1633 @@
+@@ -0,0 +1,1634 @@
 +#include "chrome/browser/extensions/ardia_app_windows.h"
 +
 +#include <algorithm>
@@ -2800,6 +2800,7 @@ index 0000000..f5e57ee
 +  placement.profile = ProfileKey(window->profile.get());
 +  placement.active = active;
 +  if (index) {
++    placement.has_index = true;
 +    placement.before_tab = policy::UnpinnedBefore(
 +        window->tabs, TheRegistry().PinnedIn(*window), *index);
 +  }
@@ -2866,7 +2867,7 @@ new file mode 100644
 index 0000000..1183e6d
 --- /dev/null
 +++ b/chrome/browser/extensions/ardia_app_windows.h
-@@ -0,0 +1,161 @@
+@@ -0,0 +1,162 @@
 +#ifndef CHROME_BROWSER_EXTENSIONS_ARDIA_APP_WINDOWS_H_
 +#define CHROME_BROWSER_EXTENSIONS_ARDIA_APP_WINDOWS_H_
 +
@@ -2936,6 +2937,7 @@ index 0000000..1183e6d
 +  uint64_t app_window = 0;
 +  uint64_t profile = 0;
 +  int before_tab = -1;
++  bool has_index = false;
 +  bool active = false;
 +};
 +

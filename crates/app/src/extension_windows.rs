@@ -80,7 +80,7 @@ pub struct ExtensionWindows {
     wanted_looks: HashMap<WindowId, ExtensionWindowState>,
     done: HashMap<WindowId, Vec<PendingDone>>,
     pub(crate) applying: bool,
-    pub(crate) placements: HashMap<EngineTabId, Option<EngineTabId>>,
+    pub(crate) placements: HashMap<EngineTabId, engine::OfferPlacement>,
 }
 
 fn engine_tab_order(

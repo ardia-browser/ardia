@@ -4206,6 +4206,16 @@ class ExtensionWindowsWiringTests(unittest.TestCase):
         self.assertIn('args.FindInt("pinned")', self.host)
         self.assertIn('found->second.state, active, pinned,', self.host)
 
+    def test_an_extension_tab_without_index_omits_before_in_its_offer(self):
+        place = patch_function(self.patch, '+void PlaceNextTab(')
+        self.assertIn('if (index) {\n+    placement.has_index = true;', place)
+        describe = self.host[self.host.index('void DesktopExtensionWindows::DescribeOffer('):]
+        describe = describe[:describe.index('\n}\n')]
+        self.assertLess(
+            describe.index('if (!placement->has_index) {\n    return;\n  }'),
+            describe.index('offer.Set("before"'),
+        )
+
     def test_a_window_without_a_web_tab_is_listed_for_its_shown_profile(self):
         start = self.patch.index('+  void SetAppWindow(')
         record = self.patch[start:self.patch.index('\n+  }\n', start)]

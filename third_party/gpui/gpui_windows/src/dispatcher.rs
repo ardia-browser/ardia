@@ -17,7 +17,7 @@ use windows::Win32::{
         TP_CALLBACK_ENVIRON_V3, TP_CALLBACK_PRIORITY, TP_CALLBACK_PRIORITY_HIGH,
         TP_CALLBACK_PRIORITY_LOW, TP_CALLBACK_PRIORITY_NORMAL, TrySubmitThreadpoolCallback,
     },
-    UI::WindowsAndMessaging::PostMessageW,
+    UI::WindowsAndMessaging::{PostMessageW, PostQuitMessage},
 };
 
 use crate::{HWND, SafeHwnd, WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD};
@@ -27,6 +27,7 @@ use gpui::{
 
 pub(crate) struct WindowsDispatcher {
     pub(crate) wake_posted: AtomicBool,
+    pub(crate) quit_posted: AtomicBool,
     main_sender: PriorityQueueSender<RunnableVariant>,
     main_thread_id: ThreadId,
     pub(crate) platform_window_handle: SafeHwnd,
@@ -48,6 +49,38 @@ impl WindowsDispatcher {
             platform_window_handle,
             validation_number,
             wake_posted: AtomicBool::new(false),
+            quit_posted: AtomicBool::new(false),
+        }
+    }
+
+    pub(crate) fn post_quit(&self) {
+        self.quit_posted.store(true, Ordering::SeqCst);
+        unsafe { PostQuitMessage(0) };
+    }
+
+    pub(crate) fn repeat_quit(&self) {
+        if self.quit_posted.load(Ordering::SeqCst) {
+            unsafe { PostQuitMessage(0) };
+        }
+    }
+
+    pub(crate) fn resume_after_quit(&self) {
+        if self.quit_posted.swap(false, Ordering::SeqCst)
+            && !self.wake_posted.swap(true, Ordering::SeqCst)
+        {
+            if unsafe {
+                PostMessageW(
+                    Some(self.platform_window_handle.as_raw()),
+                    WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD,
+                    WPARAM(self.validation_number),
+                    LPARAM(0),
+                )
+            }
+            .log_err()
+            .is_none()
+            {
+                self.wake_posted.store(false, Ordering::SeqCst);
+            }
         }
     }
 
@@ -118,7 +151,9 @@ impl PlatformDispatcher for WindowsDispatcher {
     fn dispatch_on_main_thread(&self, runnable: RunnableVariant, priority: Priority) {
         match self.main_sender.send(priority, runnable) {
             Ok(_) => {
-                if !self.wake_posted.swap(true, Ordering::AcqRel) {
+                if !self.quit_posted.load(Ordering::SeqCst)
+                    && !self.wake_posted.swap(true, Ordering::SeqCst)
+                {
                     unsafe {
                         PostMessageW(
                             Some(self.platform_window_handle.as_raw()),

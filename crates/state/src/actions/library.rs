@@ -349,6 +349,7 @@ impl Tx<'_> {
             Some(mut boost) => {
                 boost.updated_at = self.now;
                 next.upsert(&engine, &edit.origin, boost)
+                    .map_err(|_| ActionError::Invalid("this Boost is too large to save"))?
             }
             None => next.remove(&engine, &edit.origin),
         };

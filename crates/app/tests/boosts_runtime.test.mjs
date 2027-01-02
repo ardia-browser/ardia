@@ -38,6 +38,7 @@ function makeMockDom() {
     setAttribute(k, v) { this.attrs.set(k, String(v)); }
     getAttribute(k) { return this.attrs.get(k) ?? null; }
     removeAttribute(k) { this.attrs.delete(k); }
+    replaceChildren() { this.children = []; }
     appendChild(child) {
       child.parentElement = this;
       this.children.push(child);
@@ -230,4 +231,57 @@ test("Bright CRA Zap resolves 1-4 intensity scopes, never adds a dark scrim, and
   api.apply({ enabled: false });
   assert.equal(document.getElementById("__ardia_boost_style"), null);
   for (const item of items) assert.equal(item.style.getPropertyValue("display"), "");
+});
+
+const key = (press) => ({ isTrusted: true, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, blocked: false, preventDefault() { this.blocked = true; }, stopImmediatePropagation() {}, ...press });
+
+test("Zap leaves shortcuts, redo and text editing to the page", async () => {
+  const { api, listeners, document } = makeMockDom();
+  api.apply({ enabled: true, zappedSelectors: [".promo-banner"] });
+  const pending = api.startZap(2, "meta");
+  const down = listeners.get("keydown")[0];
+  const field = document.createElement("textarea");
+  for (const press of [
+    { key: "[", metaKey: true }, { key: "]", ctrlKey: true }, { key: "]", target: field },
+    { key: "z", metaKey: true, shiftKey: true }, { key: "z", ctrlKey: true }, { key: "z", metaKey: true, target: field },
+  ]) {
+    const event = key(press);
+    down(event);
+    assert.equal(event.blocked, false, JSON.stringify({ ...press, target: undefined }));
+  }
+  const undo = key({ key: "z", metaKey: true });
+  down(undo);
+  assert.equal(undo.blocked, true);
+  assert.equal((await pending).kind, "undo");
+
+  api.apply({ enabled: false });
+  const next = api.startZap(2, "meta");
+  const idle = key({ key: "z", metaKey: true });
+  listeners.get("keydown").at(-1)(idle);
+  assert.equal(idle.blocked, false, "nothing is left to undo");
+  const bare = key({ key: "]" });
+  listeners.get("keydown").at(-1)(bare);
+  assert.deepEqual({ ...(await next) }, { kind: "intensity", level: 3 });
+});
+
+test("a click on empty page space hides nothing, not even the element hovered before", () => {
+  const { api, document, listeners, items, setHit } = makeMockDom();
+  api.startZap(1, "meta");
+  const at = { clientX: 750, clientY: 300 };
+  listeners.get("pointermove")[0](at);
+  setHit(document.body);
+  listeners.get("click")[0]({ ...at, isTrusted: true, button: 0, preventDefault() {}, stopImmediatePropagation() {} });
+  assert.equal(items[0].style.getPropertyValue("display"), "");
+});
+
+test("an element whose selector could not be stored stays visible", () => {
+  const { api, listeners, items, document } = makeMockDom();
+  items[0].dataset.zapId = `x${"é".repeat(300)}`;
+  items[0].parentElement = null;
+  api.startZap(1, "meta");
+  const at = { clientX: 750, clientY: 300 };
+  listeners.get("pointermove")[0](at);
+  listeners.get("click")[0]({ ...at, isTrusted: true, button: 0, preventDefault() {}, stopImmediatePropagation() {} });
+  assert.equal(items[0].style.getPropertyValue("display"), "");
+  assert.ok(document.querySelector("ardia-boost-zap"), "Zap goes on");
 });

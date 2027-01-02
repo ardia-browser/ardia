@@ -37,8 +37,11 @@ if (!window[KEY]) {
   const cssEscape = (s) => (typeof CSS !== "undefined" && CSS.escape ? CSS.escape(s) : String(s).replace(/([^\w-])/g, "\\$1"));
   const badToken = (t) => !t || t.length > 40 || /\d{3,}/.test(t) || GEN_CLS.test(t) || /[^\w-]/.test(t);
   const stableClasses = (el) => [...(el.classList || [])].filter((c) => !badToken(c) && !STATE_CLS.test(c));
+  const MAX_SELECTOR_BYTES = 512;
+  const storable = (sel) =>
+    encodeURIComponent(sel).replace(/%../g, "x").length <= MAX_SELECTOR_BYTES && !/[\u0000-\u001f\u007f-\u009f{};<]|\/\*|\*\//.test(sel);
   const matchesOnly = (sel, el) => {
-    try { const m = document.querySelectorAll(sel); return m.length === 1 && m[0] === el; } catch { return false; }
+    try { if (!storable(sel)) return false; const m = document.querySelectorAll(sel); return m.length === 1 && m[0] === el; } catch { return false; }
   };
   const selectorFor = (el) => {
     if (!el || el.nodeType !== 1) return null;
@@ -204,6 +207,8 @@ if (!window[KEY]) {
     return true;
   };
   let zap = null;
+  let hasZaps = false;
+  const editable = (el) => !!el && (el.isContentEditable || /^(?:INPUT|TEXTAREA|SELECT)$/.test(el.tagName || ""));
   let hiddenByZap = [];
   const showHiddenByZap = () => {
     for (const [el, value, priority] of hiddenByZap) {
@@ -220,6 +225,7 @@ if (!window[KEY]) {
     prove: (c) => (((SECRET ^ c) >>> 0) * 65537 + c),
     apply(cfg) {
       showHiddenByZap();
+      hasZaps = !!(cfg && cfg.zappedSelectors && cfg.zappedSelectors.length);
       if (!cfg || !cfg.enabled) {
         delete document.documentElement.dataset.ardiaBoost;
         setStyleNode("__ardia_boost_style", "");
@@ -264,7 +270,7 @@ if (!window[KEY]) {
       return zap ? zap.level : Math.max(1, Math.min(4, Math.round(level || 1)));
     },
     resolveTargetsForTest: resolveTargets,
-    startZap(initialLevel) {
+    startZap(initialLevel, undoKey) {
       if (zap) zap.finish({ kind: "replaced" });
       return new Promise((resolve) => {
         const host = document.createElement("ardia-boost-zap");
@@ -301,7 +307,7 @@ if (!window[KEY]) {
         };
         const draw = () => {
           targets = hovered && hovered.isConnected ? resolveTargets(hovered, session.level) : [];
-          secWrap.innerHTML = "";
+          secWrap.replaceChildren();
           if (!targets.length) { primary.style.display = "none"; tag.style.display = "none"; return; }
           const r = targets[0].getBoundingClientRect();
           primary.style.display = "block";
@@ -326,21 +332,19 @@ if (!window[KEY]) {
         };
         const block = (e) => { e.preventDefault(); e.stopImmediatePropagation(); };
         const onMove = (e) => {
-          const el = document.elementFromPoint(e.clientX, e.clientY);
-          if (pickable(el) && el !== hovered) { hovered = el; draw(); }
+          const under = document.elementFromPoint(e.clientX, e.clientY);
+          const el = pickable(under) ? under : null;
+          if (el !== hovered) { hovered = el; draw(); }
         };
         const onClick = (e) => {
           block(e);
           if (!e.isTrusted || e.button !== 0) return;
-          if (!targets.length) {
-            const el = document.elementFromPoint(e.clientX, e.clientY);
-            if (pickable(el)) { hovered = el; draw(); }
-          }
-          if (!targets.length) return;
-          const selectors = [...new Set(targets.map(selectorFor).filter(Boolean))];
+          onMove(e);
+          const found = targets.map((el) => [el, selectorFor(el)]).filter(([, selector]) => selector);
+          const selectors = [...new Set(found.map(([, selector]) => selector))];
           if (!selectors.length) return;
           const label = labelFor(targets[0], session.level, targets.length);
-          for (const el of targets) {
+          for (const [el] of found) {
             hiddenByZap.push([el, el.style.getPropertyValue("display"), el.style.getPropertyPriority("display")]);
             el.style.setProperty("display", "none", "important");
           }
@@ -348,10 +352,19 @@ if (!window[KEY]) {
         };
         const onKey = (e) => {
           if (!e.isTrusted) return;
-          if (e.key === "Escape") { block(e); session.finish({ kind: "done" }); }
-          else if (e.key === "]" || e.key === "ArrowUp") { block(e); session.setLevel(session.level + 1); session.finish({ kind: "intensity", level: session.level }); }
-          else if (e.key === "[" || e.key === "ArrowDown") { block(e); session.setLevel(session.level - 1); session.finish({ kind: "intensity", level: session.level }); }
-          else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") { block(e); session.finish({ kind: "undo" }); }
+          const held = e.ctrlKey || e.metaKey || e.altKey || e.shiftKey;
+          const step = { "]": 1, ArrowUp: 1, "[": -1, ArrowDown: -1 }[e.key];
+          const target = (e.composedPath && e.composedPath()[0]) || e.target;
+          if (e.key === "Escape") { block(e); session.finish({ kind: "done" }); return; }
+          if (editable(target)) return;
+          if (step && !held) {
+            block(e);
+            session.setLevel(session.level + step);
+            session.finish({ kind: "intensity", level: session.level });
+          } else if (hasZaps && e.key.toLowerCase() === "z" && !e.altKey && !e.shiftKey && e.metaKey === (undoKey === "meta") && e.ctrlKey === (undoKey !== "meta")) {
+            block(e);
+            session.finish({ kind: "undo" });
+          }
         };
         const onScroll = () => requestAnimationFrame(draw);
         const onHide = () => session.finish({ kind: "done" });

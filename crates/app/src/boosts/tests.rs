@@ -97,3 +97,18 @@ fn new_zaps_never_reuse_the_id_of_a_saved_one_after_a_restart() {
     assert!(saved.push_zap(id, "Card".into(), vec![".card".into()]));
     assert_eq!(saved.zapped.len(), 3);
 }
+
+#[test]
+fn calls_made_for_one_origin_do_nothing_on_another() {
+    let keys = BoostKeys {
+        secret: 7,
+        challenge: 9,
+    };
+    let script = runtime_call_on(keys, "https://one.example", "runJs", &[json!("return 1")]);
+    assert!(posts_its_result(&script));
+    assert!(posts_only_strings(&script));
+    assert!(script.starts_with("if (location.origin !== \"https://one.example\")"));
+    assert!(answered_elsewhere(Some(&json!({ "elsewhere": true }))));
+    assert!(!answered_elsewhere(Some(&json!({ "applied": true }))));
+    assert!(!answered_elsewhere(None));
+}

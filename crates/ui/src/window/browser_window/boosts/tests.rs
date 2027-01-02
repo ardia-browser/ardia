@@ -132,3 +132,63 @@ fn the_toggle_command_acts_on_the_active_tab_not_the_one_with_the_dock(cx: &mut 
     assert!(on("https://one.example/"));
     assert!(!on("https://two.example/"));
 }
+
+#[gpui::test]
+fn every_hidden_item_has_a_chip(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, "https://one.example/");
+    browser.update(cx, |view, window, cx| {
+        view.boost_open_command(window, cx);
+        let (tab, origin, mut boost) = view.active_boost_target().unwrap();
+        for n in 0..9 {
+            boost.push_zap(
+                format!("zap-{n}"),
+                format!("Card {n}"),
+                vec![format!(".c{n}")],
+            );
+        }
+        view.save_boost(tab.profile_id, origin, boost, window, cx);
+        view.boosts.tray = BoostTray::Zap;
+    });
+    browser.redraw(cx);
+    for n in 0..9 {
+        let chip: &'static str = Box::leak(format!("boost-ghost-wrap:zap-{n}").into_boxed_str());
+        assert!(browser.bounds(cx, chip).is_some(), "{chip}");
+    }
+}
+
+#[gpui::test]
+fn a_boost_too_large_to_save_says_so_once(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, "https://one.example/");
+    let full = "a".repeat(60_000);
+    for n in 0..17 {
+        let (css, js) = (full.clone(), full.clone());
+        browser.update(cx, |view, window, cx| {
+            let (tab, _, mut boost) = view.active_boost_target().unwrap();
+            (boost.css, boost.js) = (css, js);
+            view.save_boost(
+                tab.profile_id,
+                format!("https://s{n}.example"),
+                boost,
+                window,
+                cx,
+            );
+        });
+    }
+    browser.update(cx, |view, window, cx| {
+        assert!(!view.boosts.refused);
+        for _ in 0..2 {
+            let (tab, origin, mut boost) = view.active_boost_target().unwrap();
+            (boost.css, boost.js) = (full.clone(), full.clone());
+            view.save_boost(tab.profile_id, origin, boost, window, cx);
+            assert!(view.boosts.refused);
+        }
+    });
+    let state = browser.state();
+    let shown = state.window(browser.window.as_str()).unwrap();
+    let toasts = crate::popovers::toast::shown_toasts(&state, shown)
+        .filter(|toast| toast.message.contains("too large"))
+        .count();
+    assert_eq!(toasts, 1);
+}

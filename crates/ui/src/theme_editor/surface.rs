@@ -6,7 +6,7 @@ use theme::{GrainTexture, GrainTile};
 
 pub(super) const INSET: f32 = KNOB * 1.5;
 
-pub(super) fn pad_inset(side: f32) -> f32 {
+fn pad_inset(side: f32) -> f32 {
     if side < PAD { 34.0 } else { INSET }
 }
 const WAVE_HEIGHT: f32 = 46.;
@@ -230,7 +230,7 @@ impl ThemeEditor {
             )
             .child(field);
         gesture
-            .bind(pad, Part::Color(0), self, Some(centers))
+            .bind(pad, Part::Color(0), self, Some((centers, inset)))
             .on_mouse_down(MouseButton::Right, move |_, window, cx| {
                 Options::show(&context, Tool::Color, window, cx);
                 cx.stop_propagation();

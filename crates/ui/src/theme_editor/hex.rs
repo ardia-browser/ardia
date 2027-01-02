@@ -191,7 +191,7 @@ pub struct HexEntry {
     pub color: RgbaColor,
     pub apply: ApplyHex,
     pub p: Palette,
-    pub width: f32,
+    pub width: gpui::Length,
 }
 
 impl RenderOnce for HexEntry {
@@ -206,7 +206,7 @@ impl RenderOnce for HexEntry {
         let p = self.p;
         let debug_id = self.id.clone();
         div()
-            .w(px(self.width))
+            .w(self.width)
             .flex()
             .flex_row()
             .items_center()

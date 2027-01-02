@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use state::boosts::{
     BoostEdit, SiteBoost, ZappedGroup, canonical_origin, sanitize_label, sanitize_selector,
 };
+use state::platform::{PlatformProfile, PrimaryModifier};
 use state::{Action, TabId};
 use theme::profile_theme::ThemeMode;
 use ui::host::boost::{BoostCommand, BoostSessionView};
@@ -52,6 +53,7 @@ struct TabBoostState {
     zap_intensity: u8,
     zap_gen: u64,
     js_status: Option<String>,
+    document: u64,
 }
 
 impl Default for TabBoostState {
@@ -62,6 +64,7 @@ impl Default for TabBoostState {
             zap_intensity: 1,
             zap_gen: 0,
             js_status: None,
+            document: 0,
         }
     }
 }
@@ -119,6 +122,28 @@ pub(crate) fn runtime_call(keys: BoostKeys, op: &str, args: &[Value]) -> String 
         challenge = keys.challenge,
         answer = keys.answer(),
     )
+}
+
+pub(crate) fn runtime_call_on(keys: BoostKeys, origin: &str, op: &str, args: &[Value]) -> String {
+    format!(
+        "if (location.origin !== {}) post(\"result\", \"{{\\\"elsewhere\\\":true}}\");\nelse {{\n{}\n}}",
+        json!(origin),
+        runtime_call(keys, op, args)
+    )
+}
+
+fn answered_elsewhere(reply: Option<&Value>) -> bool {
+    reply
+        .and_then(|value| value.get("elsewhere"))
+        .and_then(Value::as_bool)
+        == Some(true)
+}
+
+fn undo_key() -> &'static str {
+    match PlatformProfile::current().capabilities.primary_modifier() {
+        PrimaryModifier::Command => "meta",
+        PrimaryModifier::Control => "ctrl",
+    }
 }
 
 pub(crate) fn boost_payload(boost: Option<&SiteBoost>, ui_dark: bool) -> Value {
@@ -250,12 +275,14 @@ impl AppCoordinator {
                 let mut bridge = self.bridge.lock();
                 bridge.boosts.tabs.get_mut(&tab).is_some_and(|s| {
                     s.applied = false;
+                    s.document = s.document.wrapping_add(1);
+                    let had_status = s.js_status.take().is_some();
                     let was = s.zap_active;
                     if was {
                         s.zap_active = false;
                         s.zap_gen = s.zap_gen.wrapping_add(1);
                     }
-                    was
+                    was || had_status
                 })
             };
             if cleared {
@@ -273,11 +300,21 @@ impl AppCoordinator {
     }
 
     pub(crate) fn sync_boost_in_tab(&self, tab: &TabId) {
+        self.sync_boost(tab, None);
+    }
+
+    fn sync_boost(&self, tab: &TabId, refused_on: Option<&str>) {
         let state = self.store().snapshot();
         let Some(listed) = state.tab(tab.as_str()) else {
             return;
         };
         if !state::boosts::offered(&state, listed) {
+            return;
+        }
+        let Some(origin) = canonical_origin(&listed.url) else {
+            return;
+        };
+        if refused_on == Some(origin.as_str()) {
             return;
         }
         let engine_profile = state.engine_profile(&listed.profile_id);
@@ -298,10 +335,16 @@ impl AppCoordinator {
         }
         let ui_dark = state.app_dark(self.system_dark());
         let payload = boost_payload(boost, ui_dark);
-        let call = runtime_call(keys, "apply", &[payload]);
+        let call = runtime_call_on(keys, &origin, "apply", &[payload]);
         let reply = self.evaluate_page_within(tab, &call, CALL_DEADLINE);
+        let (me, tab, retry) = (self.weak(), tab.clone(), refused_on.is_none());
         self.spawn(async move {
-            let _ = reply.await;
+            if answered_elsewhere(reply.await.as_ref())
+                && retry
+                && let Some(me) = me.upgrade()
+            {
+                me.sync_boost(&tab, Some(&origin));
+            }
         });
     }
 
@@ -313,22 +356,34 @@ impl AppCoordinator {
         if !state::boosts::offered(&state, listed) {
             return;
         }
-        let keys = self.bridge.lock().boosts.keys();
-        let call = runtime_call(keys, "runJs", &[json!(code)]);
+        let Some(origin) = canonical_origin(&listed.url) else {
+            return;
+        };
+        let (keys, document) = {
+            let mut bridge = self.bridge.lock();
+            let document = bridge.boosts.tabs.entry(tab.clone()).or_default().document;
+            (bridge.boosts.keys(), document)
+        };
+        let call = runtime_call_on(keys, &origin, "runJs", &[json!(code)]);
         let reply = self.evaluate_page_within(tab, &call, JS_DEADLINE);
         let me = self.weak();
         let tab = tab.clone();
         telemetry::counts::count("boost_js_ran");
         self.spawn(async move {
             let status = parse_js_reply(reply.await.as_ref());
-            if let Some(me) = me.upgrade() {
-                me.bridge
-                    .lock()
-                    .boosts
-                    .tabs
-                    .entry(tab)
-                    .or_default()
-                    .js_status = Some(status);
+            let Some(me) = me.upgrade() else {
+                return;
+            };
+            let shown = me
+                .bridge
+                .lock()
+                .boosts
+                .tabs
+                .get_mut(&tab)
+                .filter(|entry| entry.document == document)
+                .map(|entry| entry.js_status = Some(status))
+                .is_some();
+            if shown {
                 me.signal.emit(HostTopics::PAGE);
             }
         });
@@ -364,7 +419,12 @@ impl AppCoordinator {
             return;
         };
         let keys = self.bridge.lock().boosts.keys();
-        let call = runtime_call(keys, "startZap", &[json!(level)]);
+        let call = runtime_call_on(
+            keys,
+            &origin,
+            "startZap",
+            &[json!(level), json!(undo_key())],
+        );
         let reply = self.evaluate_engine_tab(engine_tab, &call, None);
         let me = self.weak();
         self.spawn(async move {
@@ -432,6 +492,7 @@ impl AppCoordinator {
             .unwrap_or_default();
         let id = self.bridge.lock().boosts.next_group_id(&boost.zapped);
         if boost.push_zap(id, label, selectors) {
+            boost.enabled = true;
             telemetry::counts::count("boost_zapped");
             self.dispatch_quietly(Action::Boost(BoostEdit {
                 profile: listed.profile_id.clone(),

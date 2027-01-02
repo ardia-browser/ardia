@@ -203,6 +203,22 @@ pub fn offered(state: &BrowserState, tab: &Tab) -> bool {
         && page_engine_of(state, tab) == PageEngine::Chromium
 }
 
+pub fn toggled(state: &BrowserState, tab: &str) -> Option<BoostEdit> {
+    let tab = state.tab(tab).filter(|tab| offered(state, tab))?;
+    let origin = canonical_origin(&tab.url)?;
+    let mut boost = state
+        .boosts
+        .get(&state.engine_profile(&tab.profile_id), &origin)
+        .filter(|boost| boost.has_changes())?
+        .clone();
+    boost.enabled = !boost.enabled;
+    Some(BoostEdit {
+        profile: tab.profile_id.clone(),
+        origin,
+        boost: Some(boost),
+    })
+}
+
 pub fn is_safe_selector_bytes(bytes: &[u8]) -> bool {
     if bytes.is_empty() || bytes.len() > MAX_SELECTOR_BYTES {
         return false;
@@ -341,6 +357,9 @@ fn entry_payload_bytes(origin: &str, boost: &SiteBoost) -> usize {
     origin.len() + boost.css.len() + boost.js.len() + zapped_bytes + 512
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BoostRejected;
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BoostStore {
     profiles: IndexMap<String, IndexMap<String, SiteBoost>>,
@@ -371,25 +390,27 @@ impl BoostStore {
             .sum()
     }
 
-    pub fn upsert(&mut self, profile: &str, url_or_origin: &str, boost: SiteBoost) -> bool {
+    pub fn upsert(
+        &mut self,
+        profile: &str,
+        url_or_origin: &str,
+        boost: SiteBoost,
+    ) -> Result<bool, BoostRejected> {
         let Some(origin) = canonical_origin(url_or_origin) else {
-            return false;
+            return Ok(false);
         };
         if profile.len() > MAX_ORIGIN_BYTES
             || profile.chars().any(char::is_control)
             || (!self.profiles.contains_key(profile) && self.profiles.len() >= MAX_PROFILES)
         {
-            return false;
+            return Err(BoostRejected);
         }
         let clean = boost.sanitized();
-        let existing_bytes = self
-            .profiles
-            .get(profile)
-            .and_then(|o| o.get(&origin))
-            .map(|b| entry_payload_bytes(&origin, b));
-        if self.profiles.get(profile).and_then(|o| o.get(&origin)) == Some(&clean) {
-            return false;
+        let existing = self.profiles.get(profile).and_then(|o| o.get(&origin));
+        if existing == Some(&clean) {
+            return Ok(false);
         }
+        let existing_bytes = existing.map_or(0, |b| entry_payload_bytes(&origin, b));
         let adding_profile =
             usize::from(!self.profiles.contains_key(profile)) * (profile.len() + 16);
         let evicted = self
@@ -398,21 +419,21 @@ impl BoostStore {
             .filter(|o| !o.contains_key(&origin) && o.len() >= MAX_ORIGINS_PER_PROFILE)
             .and_then(|o| o.iter().min_by_key(|(_, b)| b.updated_at))
             .map(|(k, b)| (k.clone(), entry_payload_bytes(k, b)));
-        let removed_bytes = existing_bytes.unwrap_or(0) + evicted.as_ref().map_or(0, |(_, n)| *n);
+        let removed_bytes = existing_bytes + evicted.as_ref().map_or(0, |(_, n)| *n);
         let next_bytes = self
             .payload_bytes()
             .saturating_sub(removed_bytes)
             .saturating_add(adding_profile)
             .saturating_add(entry_payload_bytes(&origin, &clean));
         if next_bytes > MAX_STORE_BYTES {
-            return false;
+            return Err(BoostRejected);
         }
         let origins = self.profiles.entry(profile.to_owned()).or_default();
         if let Some((oldest, _)) = evicted {
             origins.shift_remove(&oldest);
         }
         origins.insert(origin, clean);
-        true
+        Ok(true)
     }
 
     pub fn remove(&mut self, profile: &str, url_or_origin: &str) -> bool {
@@ -449,7 +470,7 @@ impl BoostStore {
                 .take(MAX_ORIGINS_PER_PROFILE)
             {
                 if let Ok(boost) = serde_json::from_value::<SiteBoost>(raw_boost.clone()) {
-                    store.upsert(profile, origin, boost);
+                    let _ = store.upsert(profile, origin, boost);
                 }
             }
         }

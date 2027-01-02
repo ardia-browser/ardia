@@ -104,7 +104,7 @@ impl ThemeEditor {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(self.hex_entry(gesture, RIGHT_COLUMN)),
+                            .child(self.hex_entry(gesture, gpui::relative(1.0).into())),
                     )
                     .when(self.theme.look.stops.len() > 1, |this| {
                         let options = options.clone();

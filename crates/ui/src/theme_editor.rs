@@ -355,7 +355,7 @@ impl ThemeEditor {
             .into_any_element()
     }
 
-    fn hex_entry(&self, gesture: &Gesture, width: f32) -> AnyElement {
+    fn hex_entry(&self, gesture: &Gesture, width: gpui::Length) -> AnyElement {
         let index = self
             .selected
             .min(self.theme.look.stops.len().saturating_sub(1));
@@ -578,7 +578,7 @@ impl ThemeEditor {
             .flex()
             .flex_col()
             .gap(px(space::S))
-            .child(self.hex_entry(gesture, PAD))
+            .child(self.hex_entry(gesture, px(PAD).into()))
             .child(self.lightness(gesture))
             .when(look.stops.len() > 1, |this| {
                 this.child(

@@ -252,10 +252,14 @@ fn code_tray(
     let snippets = (0..2).filter_map(|idx| {
         let (title, _) = snippet_for(ui.code_tab, idx)?;
         Some(
-            PushButton::new(SharedString::from(format!("boost-snippet-{idx}")), title, p)
-                .kind(ButtonKind::QuietLink)
-                .caption()
-                .on_click(chrome.emit.click(Msg::Boost(BoostMsg::InsertSnippet(idx)))),
+            PushButton::new(
+                SharedString::from(format!("boost-snippet:{title}")),
+                title,
+                p,
+            )
+            .kind(ButtonKind::QuietLink)
+            .caption()
+            .on_click(chrome.emit.click(Msg::Boost(BoostMsg::InsertSnippet(idx)))),
         )
     });
 

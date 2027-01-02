@@ -21,13 +21,14 @@ use super::{BoostMsg, BoostRender, BoostTray, BoostUiState, ZAP_SCOPES, trays};
 const DOCK_HEIGHT: f32 = 48.0;
 const GHOST_STRIP_HEIGHT: f32 = 36.0;
 const ZAP_SLIDER_WIDTH: f32 = 104.0;
-const MAX_CHIPS: usize = 5;
+const CHIPS_MAX_WIDTH: f32 = 520.0;
+const STRIP_CHROME_WIDTH: f32 = 260.0;
 
 pub(super) fn render(ctx: BoostRender<'_>) -> AnyElement {
     let p = ctx.chrome.p;
     let in_zap = ctx.ui.tray == BoostTray::Zap || ctx.session.zap_active;
     let upper = if in_zap {
-        ghost_undo_strip(ctx.chrome, ctx.boost)
+        ghost_undo_strip(ctx.chrome, ctx.boost, ctx.page.w)
     } else {
         trays::render(&ctx)
     };
@@ -260,7 +261,7 @@ fn zap_dock(chrome: &Chrome, boost: &SiteBoost, session: &BoostSessionView) -> A
         .into_any_element()
 }
 
-fn ghost_undo_strip(chrome: &Chrome, boost: &SiteBoost) -> Option<AnyElement> {
+fn ghost_undo_strip(chrome: &Chrome, boost: &SiteBoost, page: f32) -> Option<AnyElement> {
     if boost.zapped.is_empty() {
         return None;
     }
@@ -269,9 +270,8 @@ fn ghost_undo_strip(chrome: &Chrome, boost: &SiteBoost) -> Option<AnyElement> {
     let chips = boost
         .zapped
         .iter()
-        .take(MAX_CHIPS)
         .map(|group| ghost_chip(chrome, group, p));
-    let more = total.saturating_sub(MAX_CHIPS);
+    let chips_width = (page - STRIP_CHROME_WIDTH).clamp(0.0, CHIPS_MAX_WIDTH);
 
     Some(
         p.control_panel("boost-ghost-strip", capsule(GHOST_STRIP_HEIGHT))
@@ -288,15 +288,16 @@ fn ghost_undo_strip(chrome: &Chrome, boost: &SiteBoost) -> Option<AnyElement> {
                     .whitespace_nowrap()
                     .child(format!("Hidden ({total})")),
             )
-            .children(chips)
-            .when(more > 0, |this| {
-                this.child(
-                    TextRole::Caption
-                        .apply(div())
-                        .text_color(p.text_secondary)
-                        .child(format!("+{more}")),
-                )
-            })
+            .child(
+                div()
+                    .id("boost-ghost-chips")
+                    .flex()
+                    .items_center()
+                    .gap(px(space::S))
+                    .max_w(px(chips_width))
+                    .overflow_x_scroll()
+                    .children(chips),
+            )
             .when(total > 1, |this| {
                 this.child(Divider::vertical(p).length(14.)).child(
                     PushButton::new("boost-restore-all", "Restore all", p)
@@ -317,8 +318,11 @@ fn ghost_chip(chrome: &Chrome, group: &ZappedGroup, p: &Palette) -> AnyElement {
     let chip_id = SharedString::from(format!("boost-ghost-chip:{}", group.id));
     let group_id = group.id.clone();
     let label = SharedString::from(group.label.clone());
+    let selector = wrap_id.clone();
     div()
         .id(wrap_id)
+        .debug_selector(move || selector.to_string())
+        .flex_none()
         .tooltip(tooltip("Hover to preview · Click to restore".into(), p))
         .on_hover(move |entered, window, cx| {
             let msg = if *entered {

@@ -56,6 +56,10 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if matches!(event, InputEvent::Cancel) {
+            self.dismiss_by_key(window, cx);
+            return;
+        }
         if !matches!(event, InputEvent::Changed { .. }) {
             return;
         }
@@ -207,15 +211,41 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let engine_profile = self.state.engine_profile(&profile);
+        let mut wanted = boost.clone().sanitized();
         self.dispatch(
             Action::Boost(BoostEdit {
                 profile,
-                origin,
+                origin: origin.clone(),
                 boost: Some(boost),
             }),
             window,
             cx,
         );
+        let saved = self.host.store().snapshot();
+        let refused = saved
+            .boosts
+            .get(&engine_profile, &origin)
+            .is_none_or(|saved| {
+                wanted.updated_at = saved.updated_at;
+                *saved != wanted
+            });
+        if refused && !self.boosts.refused {
+            self.dispatch(
+                Action::PushToast {
+                    window: self.window_id.clone(),
+                    toast: crate::popovers::toast::toast(
+                        "This Boost is too large to save",
+                        state::windows::ToastKind::Error,
+                        None,
+                        crate::sidebar::motion_clock::now_ms(),
+                    ),
+                },
+                window,
+                cx,
+            );
+        }
+        self.boosts.refused = refused;
         cx.notify();
     }
 

@@ -34,6 +34,7 @@ pub struct BoostUiState {
     pub(crate) tray: BoostTray,
     pub(crate) code_tab: BoostCodeTab,
     pub(crate) selected_stop: usize,
+    pub(crate) refused: bool,
     pub(crate) code_input: Entity<TextInput>,
     pub(crate) synced_key: Option<(ProfileId, String, BoostCodeTab)>,
 }
@@ -46,6 +47,7 @@ impl BoostUiState {
             tray: BoostTray::None,
             code_tab: BoostCodeTab::Css,
             selected_stop: 0,
+            refused: false,
             code_input,
             synced_key: None,
         }
@@ -112,8 +114,8 @@ pub(crate) fn snippet_for(tab: BoostCodeTab, index: usize) -> Option<(&'static s
         )),
         (BoostCodeTab::Js, 0) => Some(("Page title", "return document.title;")),
         (BoostCodeTab::Js, 1) => Some((
-            "Highlight links",
-            "const n = document.querySelectorAll('a[href]').length; return n + ' links';",
+            "Count links",
+            "return document.querySelectorAll('a[href]').length + ' links';",
         )),
         _ => None,
     }

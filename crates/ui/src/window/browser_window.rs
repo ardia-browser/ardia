@@ -1105,10 +1105,10 @@ impl BrowserWindowView {
         let tabs_changed = !Arc::ptr_eq(&self.state.tabs, &next.tabs);
         let swipe_outlived = self.swipe.input_stale(&self.state, &next, &self.window_id);
         self.state = next;
-        self.settle_boosts(cx);
         if swipe_outlived {
             self.abandon_swipe(cx);
         }
+        self.settle_boosts(cx);
         field_load::publish_active(self.gpui_window, &self.state, &self.window_id, cx);
         self.applied_revision = self.applied_revision.max(revision);
         self.forget_viewport_focus_if_active_changed();

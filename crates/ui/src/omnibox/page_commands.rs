@@ -34,6 +34,7 @@ pub fn runs_on(command: Command, url: &str) -> bool {
             is_web_page(url)
         }
         ToggleReader => is_web_page(url) || starts_with(url, "file:"),
+        BoostThisSite | ToggleBoost => state::boosts::canonical_origin(url).is_some(),
         HideElement => crate::site::model::hiding_host(url).is_some(),
         ToggleAdaptiveDarkModeForSite => state::adaptive_dark::site_of(url).is_some(),
         BookmarkPage | Share | CopyUrl | CopyUrlAsMarkdown | ZoomIn | ZoomOut | ZoomReset

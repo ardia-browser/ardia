@@ -272,8 +272,9 @@ fn boost_store_caps_total_document_size_below_loader_limit() {
     let mut accepted = 0usize;
     for i in 0..40 {
         let origin = format!("https://site-{i}.example");
-        if store.upsert("", &origin, big.clone()) {
-            accepted += 1;
+        match store.upsert("", &origin, big.clone()) {
+            Ok(changed) => accepted += usize::from(changed),
+            Err(BoostRejected) => break,
         }
     }
     assert!(accepted > 0 && accepted < 40);
@@ -337,7 +338,7 @@ fn boosts_are_offered_on_web_pages_outside_incognito_in_the_chromium_engine() {
 #[test]
 fn a_stored_theme_keeps_only_the_stops_the_editor_allows() {
     let mut theme = sample_theme();
-    let stop = theme.look.stops[0].clone();
+    let stop = theme.look.stops[0];
     theme.look.stops = vec![stop; 5_000];
     let clean = SiteBoost {
         theme: Some(theme),
@@ -354,4 +355,51 @@ fn selectors_keep_characters_css_does_not_count_as_space() {
         sanitize_selector("\u{a0}.promo").as_deref(),
         Some("\u{a0}.promo")
     );
+}
+
+#[test]
+fn a_rejected_edit_is_told_apart_from_one_that_changes_nothing() {
+    let mut store = BoostStore::default();
+    let boost = SiteBoost {
+        css: "a{}".into(),
+        ..SiteBoost::default()
+    };
+    assert_eq!(
+        store.upsert("", "https://a.example", boost.clone()),
+        Ok(true)
+    );
+    assert_eq!(
+        store.upsert("", "https://a.example", boost.clone()),
+        Ok(false)
+    );
+    assert_eq!(store.upsert("", "ardia://settings", boost), Ok(false));
+}
+
+#[test]
+fn toggling_names_the_given_tabs_site_and_needs_a_saved_boost() {
+    let mut state = BrowserState::default();
+    let tab = Tab::new(
+        TabId::new("t1"),
+        WindowId::new("w1"),
+        ProfileId::default_profile(),
+        "https://meridian.press/essays",
+        0,
+    );
+    let engine = state.engine_profile(&tab.profile_id);
+    state.tabs = std::sync::Arc::new(
+        [(tab.id.clone(), std::sync::Arc::new(tab))]
+            .into_iter()
+            .collect(),
+    );
+    assert_eq!(toggled(&state, "t1"), None);
+    let boost = SiteBoost {
+        css: "a{}".into(),
+        ..SiteBoost::default()
+    };
+    std::sync::Arc::make_mut(&mut state.boosts)
+        .upsert(&engine, "https://meridian.press", boost)
+        .unwrap();
+    let edit = toggled(&state, "t1").unwrap();
+    assert_eq!(edit.origin, "https://meridian.press");
+    assert!(!edit.boost.unwrap().enabled);
 }

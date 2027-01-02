@@ -12,7 +12,8 @@ void ReleaseUnusedMacRendererMemory() {
   for (auto it = content::RenderProcessHost::AllHostsIterator(); !it.IsAtEnd();
        it.Advance()) {
     auto* host = it.GetCurrentValue();
-    if (!host->IsInitializedAndNotDead() || host->VisibleClientCount() ||
+    if (!host->IsInitializedAndNotDead() || !host->IsReady() ||
+        host->VisibleClientCount() ||
         host->GetPriority() != base::Process::Priority::kBestEffort) {
       continue;
     }

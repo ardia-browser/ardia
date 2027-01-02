@@ -108,6 +108,8 @@ class ACPageObserver : public content::RenderFrameObserver,
 
   void OnDestruct() override { delete this; }
 
+  void WasShown() override { ACRenderThreadObserver::CancelPendingTrim(); }
+
   void DidCommitProvisionalLoad(ui::PageTransition transition) override {
     blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
     if (!frame || !frame->IsOutermostMainFrame()) {

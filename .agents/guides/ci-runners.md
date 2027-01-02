@@ -15,7 +15,7 @@ A nightly release uses all **5 Macs** (`2 sign + 1 ux + 2 perf-round`); a stable
 
 ## When a release needs the machines
 
-GitHub queues FIFO with no priority. Before dispatching a heavy manual run (`gh workflow run <workflow>.yml --ref <branch>`), check `gh run list --workflow release.yml -L 3` so it doesn't compete with an active release (`scripts/release/nightly.mjs`).
+GitHub queues FIFO with no priority. Start every manual run with `scripts/dev/agent/start-workflow <workflow>.yml --ref <branch>`: it waits while a release holds the machines (`scripts/dev/agent/ci-lane show`; `scripts/release/nightly.mjs` takes and frees the hold). Only a release's own workflows use `gh workflow run`.
 
 ## GitHub runners
 

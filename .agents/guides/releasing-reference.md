@@ -116,7 +116,7 @@ A DMG's hash covers the stapled app ticket inside it:
 
 ### Deltas
 
-Controlled by `APPCAST_DELTAS` (CI var `0`; unset = 1 nightly / 3 stable). Stable uses earlier stables only; nightly uses either channel. Fetch budget: `APPCAST_DELTA_FETCH_SECONDS` (30 min; 180 s during notarization), verified against `SUPublicEDKey` before `BinaryDelta` (`scripts/release/sparkle.sh delta`, `APPCAST_DELTA_JOBS`, `APPCAST_CROSS_APP_DELTAS=skip`). `generate_appcast` runs under a fresh `HOME` (stale `.delta..ignore` suppresses deltas) with `--versions <new build>`. Missing/invalid deltas warn and fall back to full zip.
+Controlled by `APPCAST_DELTAS` (CI var `0`; unset = 1 nightly / 3 stable). Stable uses earlier stables only; nightly uses either channel. Fetch budget: `APPCAST_DELTA_FETCH_SECONDS` (30 min; 180 s during notarization), verified against `SUPublicEDKey` before `BinaryDelta` (`scripts/release/sparkle-delta.sh`, `APPCAST_DELTA_JOBS`, `APPCAST_CROSS_APP_DELTAS=skip`). `generate_appcast` runs under a fresh `HOME` (stale `.delta..ignore` suppresses deltas) with `--versions <new build>`. Missing/invalid deltas warn and fall back to full zip.
 
 ### Engines
 

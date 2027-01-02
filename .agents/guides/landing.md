@@ -5,7 +5,7 @@ The **Land gate** evaluates readiness on GitHub; the PR's agent merges by hand o
 ## How a PR lands
 
 1. Open the PR (`Closes #N`). When ready (CI green, threads resolved, video/real-input proof attached, no owner decision pending), add `land`: `gh pr edit <pr> --add-label land`.
-2. Watch with `gh pr checks <pr> --watch`, then merge by hand once green:
+2. Watch with `scripts/dev/agent/land --watch <pr> --deadline 3600`, then merge by hand once green:
    `gh pr merge <pr> --squash --match-head-commit <head>`.
 3. **Land gate** (`.github/workflows/pr-gate.yml`, `.github/land/gate.cjs`) turns green only when:
    - Latest run of every other check/status on HEAD passed or skipped and none is running (` (draft)` runs don't count once ready; `scripts/ci/workflow-paths.test.mjs`).

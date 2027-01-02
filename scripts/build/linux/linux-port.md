@@ -831,6 +831,13 @@ python3 scripts/build/linux/package.py \
   Command Line plugin's copy at `${XDG_DATA_HOME:-$HOME/.local/share}/ardia-gpui/ProgramsV3/cli/current/bin/ardia`. Where this
   launcher is the system `ardia`, Ardia links `~/.local/bin/ardia` to the same launcher (`spec/cli.md`), so both
   PATH orders reach the launcher and the browser still opens bare, for URLs, files, `--incognito` and `--new-window`.
+- **Installed web apps.** Chromium writes `CHROME_WRAPPER` into each web app's menu, autostart and desktop entry, and
+  the engine itself when it's unset, which skips the launcher's switches and fails on Wayland with Ardia closed. So
+  `ardia-launch` always sets it, over another browser's value: the AppImage file, or itself. A Nix package names the
+  `ardia` on `PATH` outside the store that is its own wrapper (its store wrapper without one, as in `nix run`).
+  Ardia's Flatpak leaves it to cobalt. Each start also moves older entries: only an `Exec` line whose program is this
+  engine, a gone `lib/ardia` AppImage mount (from an AppImage) or an Ardia engine or wrapper in the Nix store (from a
+  Nix package). Before the rename the engine was `lib/ardia/chrome`, so that path counts as the engine too. Chrome and Helium use the same file names, so never match an entry by its name.
 - **`.deb`.** Installs under `/usr` (`/usr/bin/ardia` links the launcher), with `chrome-sandbox` setuid root, the
   polkit policy and the AppArmor profile; details under Debian package below.
 - **`.rpm`.** The `.deb`'s `/usr` tree with rpm's dependency generator; details under RPM package below.

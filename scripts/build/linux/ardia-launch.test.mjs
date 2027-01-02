@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 const LAUNCHER = fileURLToPath(new URL("./ardia-launch", import.meta.url));
 const AS_ROOT = process.geteuid() === 0;
 const HANDS_OVER = { skip: AS_ROOT && "root never hands over" };
+const REPAIRS = { skip: AS_ROOT && "root never repairs entries" };
 
 function executable(path, body) {
   mkdirSync(join(path, ".."), { recursive: true });
@@ -17,12 +18,12 @@ function executable(path, body) {
   chmodSync(path, 0o755);
 }
 
-function launch(t, args, { command = "data", env = {}, folder = null, installed = "script", status = 0, flatpak = false, namespaces = true, appLibrary = false, sharedWayland = false, setup = null, says = null } = {}) {
+function launch(t, args, { command = "data", env = {}, folder = null, installed = "script", status = 0, flatpak = false, namespaces = true, appLibrary = false, sharedWayland = false, setup = null, says = null, inspect = null } = {}) {
   const root = mkdtempSync(join(tmpdir(), "ardia-launch-test-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const runtime = join(root, "lib/ardia");
   mkdirSync(runtime, { recursive: true });
-  writeFileSync(join(runtime, "ardia-launch"), readFileSync(LAUNCHER, "utf8").replaceAll("/proc/sys/", `${root}/proc/sys/`).replaceAll("/.flatpak-info", `${root}/.flatpak-info`).replaceAll("/proc/self/", `${root}/proc/self/`));
+  writeFileSync(join(runtime, "ardia-launch"), readFileSync(LAUNCHER, "utf8").replaceAll("/proc/sys/", `${root}/proc/sys/`).replaceAll("/.flatpak-info", `${root}/.flatpak-info`).replaceAll("/proc/self/", `${root}/proc/self/`).replaceAll("/nix/store/", `${root}/nix/store/`));
   if (!namespaces) {
     mkdirSync(join(root, "proc/sys/user"), { recursive: true });
     writeFileSync(join(root, "proc/sys/user/max_user_namespaces"), "0\n");
@@ -49,6 +50,7 @@ function launch(t, args, { command = "data", env = {}, folder = null, installed 
   const result = spawnSync(join(runtime, "ardia-launch"), args.map((arg) => arg.replaceAll("ROOT", root)), { cwd: root, env: variables, encoding: "utf8" });
   assert.equal(result.status, status, result.stderr);
   if (says) assert.match(result.stderr, says);
+  if (inspect) inspect(root);
   return result.stdout.trimEnd().replaceAll(root, "ROOT").split("\n");
 }
 
@@ -563,6 +565,255 @@ test("the last --ardia-shell wins, as Chromium reads switches", (t) => {
   assert.ok(adopted(launch(t, ["--ardia-shell=webui", "--ardia-shell"], { appLibrary: true, setup: installed })));
   assert.ok(adopted(launch(t, ["--ardia-shell=webui", " -ardia-shell "], { appLibrary: true, setup: installed })));
   assert.ok(!adopted(launch(t, ["--ardia-shell", "--ardia-shell=webui"], { appLibrary: true, setup: installed })));
+});
+
+const named = (root) => executable(join(root, "lib/ardia/ardia"), 'printf "%s\\n" "${CHROME_WRAPPER-unset}"');
+const CHROMES = "/opt/google/chrome/google-chrome";
+
+function nixPackage(root) {
+  named(root);
+  writeFileSync(join(root, "lib/ardia/package-manager"), "nix\n");
+  executable(join(root, "bin/ardia"), 'exec "${0%/bin/ardia}/lib/ardia/ardia-launch" "$@"');
+}
+
+test("Chromium is told to name the launcher in an installed web app's menu entry, over another browser's value", (t) => {
+  const env = { CHROME_WRAPPER: CHROMES };
+  for (const args of [[], ["--app-id=abc"], ["--no-sandbox"]]) {
+    assert.equal(launch(t, args, { env, setup: named })[0], "ROOT/lib/ardia/ardia-launch", args.join(" "));
+  }
+});
+
+test("from an AppImage the menu entry names the AppImage file, not its passing mount", (t) => {
+  const image = { APPIMAGE: "ROOT/Ardia.AppImage", APPDIR: "ROOT" };
+  assert.equal(launch(t, [], { env: image, setup: named })[0], "ROOT/Ardia.AppImage");
+  assert.equal(launch(t, [], { env: { ...image, APPDIR: "ROOT/another" }, setup: named })[0], "ROOT/lib/ardia/ardia-launch");
+});
+
+test("a Nix package names a command that keeps its wrapper and survives an upgrade", (t) => {
+  const profile = (root) => {
+    nixPackage(root);
+    mkdirSync(join(root, "profile/bin"), { recursive: true });
+    symlinkSync(join(root, "bin/ardia"), join(root, "profile/bin/ardia"));
+    executable(join(root, "other/ardia"), "exit 1");
+  };
+  const path = (...folders) => ({ PATH: [...folders, "/usr/bin", "/bin"].join(":") });
+  assert.equal(launch(t, [], { env: path("ROOT/other", "ROOT/profile/bin"), setup: profile })[0], "ROOT/profile/bin/ardia");
+  assert.equal(launch(t, [], { env: path("ROOT/other"), setup: profile })[0], "ROOT/bin/ardia");
+});
+
+test("Ardia's Flatpak leaves the wrapper to cobalt", (t) => {
+  const cobalt = (root) => executable(join(root, "bin/cobalt"), 'printf "%s\\n" "${CHROME_WRAPPER-unset}"');
+  assert.equal(launch(t, [], { flatpak: true, env: { FLATPAK_ID: "dev.ardia.Ardia" }, setup: cobalt })[0], "unset");
+});
+
+const webApp = (program) =>
+  `[Desktop Entry]\nVersion=1.0\nType=Application\nName=Mail\nExec=${program} --profile-directory=Default --app-id=abc\nIcon=chrome-abc-Default\nStartupWMClass=crx_abc\nActions=New;\n\n[Desktop Action New]\nName=New\nExec=${program} --app-id=abc "--app-launch-url-for-shortcuts-menu-item=https://example.com/?a=1&b=%%20"\n`;
+
+const ENTRY_FOLDERS = ["data/applications", "home/.config/autostart", "home/Desktop"];
+
+function entries(root, files) {
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(join(root, path, ".."), { recursive: true });
+    writeFileSync(join(root, path), text.replaceAll("ROOT", root));
+  }
+}
+
+function repaired(t, files, { args = [], env = {}, setup = null, ...options } = {}) {
+  const after = {};
+  launch(t, args, {
+    ...options,
+    env,
+    setup: (root) => {
+      if (setup) setup(root);
+      entries(root, files);
+    },
+    inspect: (root) => {
+      for (const path of Object.keys(files)) after[path] = readFileSync(join(root, path), "utf8").replaceAll(root, "ROOT");
+    },
+  });
+  return after;
+}
+
+test("a web app entry that runs this engine is moved to the launcher wherever Chromium put it", REPAIRS, (t) => {
+  const files = Object.fromEntries(ENTRY_FOLDERS.map((folder) => [`${folder}/chrome-abc-Default.desktop`, webApp("ROOT/lib/ardia/ardia")]));
+  const after = repaired(t, files);
+  for (const path of Object.keys(files)) assert.equal(after[path], webApp("ROOT/lib/ardia/ardia-launch"), path);
+});
+
+test("a web app entry from before the engine was renamed from chrome is moved to the launcher too", REPAIRS, (t) => {
+  const files = Object.fromEntries(ENTRY_FOLDERS.map((folder) => [`${folder}/chrome-abc-Default.desktop`, webApp("ROOT/lib/ardia/chrome")]));
+  const after = repaired(t, files);
+  for (const path of Object.keys(files)) assert.equal(after[path], webApp("ROOT/lib/ardia/ardia-launch"), path);
+});
+
+test("the desktop folder is the one the desktop's settings name", REPAIRS, (t) => {
+  const files = { "home/Bureau/chrome-abc-Default.desktop": webApp("ROOT/lib/ardia/ardia") };
+  const setup = (root) => entries(root, { "home/.config/user-dirs.dirs": '# comment\nXDG_DESKTOP_DIR="$HOME/Bureau"\n' });
+  assert.equal(repaired(t, files, { setup })["home/Bureau/chrome-abc-Default.desktop"], webApp("ROOT/lib/ardia/ardia-launch"));
+});
+
+test("a desktop folder name the settings escape is read as the desktop reads it", REPAIRS, (t) => {
+  const path = String.raw`home/Cash$Desk "a"\b/chrome-abc-Default.desktop`;
+  const setup = (root) => entries(root, { "home/.config/user-dirs.dirs": String.raw`XDG_DESKTOP_DIR="$HOME/Cash\$Desk \"a\"\\b"` + "\n" });
+  assert.equal(repaired(t, { [path]: webApp("ROOT/lib/ardia/ardia") }, { setup })[path], webApp("ROOT/lib/ardia/ardia-launch"));
+});
+
+test("Chrome's, Helium's and another Ardia install's entries of the same name are left alone", (t) => {
+  const files = {
+    "data/applications/chrome-abc-Default.desktop": webApp(CHROMES),
+    "data/applications/chrome-def-Default.desktop": webApp("/opt/helium/helium"),
+    "data/applications/chrome-ghi-Default.desktop": webApp("/tmp/.mount_heliumAbC123/opt/helium/helium"),
+    "data/applications/chrome-jkl-Default.desktop": webApp("ROOT/other/lib/ardia/ardia"),
+    "data/applications/chrome-mno-Default.desktop": webApp("ROOT/lib/ardia/ardia-nightly"),
+    "data/applications/chrome-pqr-Default.desktop": webApp("ROOT/other/lib/ardia/chrome"),
+    "data/applications/chrome-stu-Default.desktop": webApp("ROOT/lib/ardia/chrome-sandbox"),
+    "data/applications/ardia-mine.desktop": webApp("ROOT/lib/ardia/ardia"),
+  };
+  const after = repaired(t, files);
+  for (const [path, text] of Object.entries(files)) assert.equal(after[path].replaceAll("ROOT", ""), text.replaceAll("ROOT", ""), path);
+});
+
+test("an entry left naming a gone AppImage mount is moved to the AppImage, by an AppImage only", REPAIRS, (t) => {
+  const path = "data/applications/chrome-abc-Default.desktop";
+  const env = { APPIMAGE: "ROOT/My Apps/Ardia 100%.AppImage", APPDIR: "ROOT" };
+  for (const engine of ["ardia", "chrome"]) {
+    const gone = `/tmp/.mount_Ardia-gOnE42/lib/ardia/${engine}`;
+    assert.equal(repaired(t, { [path]: webApp(gone) }, { env })[path], webApp('"ROOT/My Apps/Ardia 100%%.AppImage"'), engine);
+    assert.equal(repaired(t, { [path]: webApp(`"/tmp/.mount_Ardia gOnE42/lib/ardia/${engine}"`) }, { env })[path], webApp('"ROOT/My Apps/Ardia 100%%.AppImage"'), engine);
+    assert.equal(repaired(t, { [path]: webApp(gone) })[path], webApp(gone), engine);
+  }
+});
+
+test("an AppImage path is written into an entry the way Chromium writes it", REPAIRS, (t) => {
+  const path = "data/applications/chrome-abc-Default.desktop";
+  const written = (name) => repaired(t, { [path]: webApp("/tmp/.mount_Ardia-gOnE42/lib/ardia/ardia") }, { env: { APPIMAGE: `ROOT/${name}`, APPDIR: "ROOT" } })[path];
+  assert.equal(written('Cash$Desk "a" `b` c\\d.AppImage'), webApp(String.raw`"ROOT/Cash\\$Desk \\"a\\" \\` + "`" + String.raw`b\\` + "`" + String.raw` c\\\\d.AppImage"`));
+  assert.equal(written("My\nApps\r.AppImage\n"), webApp(String.raw`"ROOT/My\nApps\r.AppImage\n"`));
+});
+
+test("desktop settings preserve backslashes before ordinary characters", REPAIRS, (t) => {
+  const path = String.raw`home/a\q/chrome-abc-Default.desktop`;
+  const other = "home/aq/chrome-abc-Default.desktop";
+  const setup = (root) => entries(root, { "home/.config/user-dirs.dirs": String.raw`XDG_DESKTOP_DIR="$HOME/a\q"` });
+  const original = webApp("ROOT/lib/ardia/ardia");
+  const after = repaired(t, { [path]: original, [other]: original }, { setup });
+  assert.equal(after[path], webApp("ROOT/lib/ardia/ardia-launch"));
+  assert.equal(after[other], original);
+});
+
+test("only missing AppImage engines are repaired after decoding the desktop executable", REPAIRS, (t) => {
+  const path = "data/applications/chrome-abc-Default.desktop";
+  const env = { APPIMAGE: "ROOT/Ardia.AppImage", APPDIR: "ROOT" };
+  for (const engine of ["ardia", "chrome"]) {
+    for (const [folder, token] of [["a%b", "a%%b"], ["cash$desk", String.raw`cash\\$desk`], ['a" b', String.raw`a\\" b`], ["a\\n", String.raw`a\\\\n`]]) {
+      const suffix = `.mount_Ardia123/lib/ardia/${engine}`;
+      const program = `ROOT/${token}/${suffix}`;
+      const original = webApp(token.includes("%%") ? program : `"${program}"`);
+      const setup = (root) => entries(root, { [`${folder}/${suffix}`]: "live" });
+      assert.equal(repaired(t, { [path]: original }, { env, setup })[path], original, folder);
+      assert.equal(repaired(t, { [path]: original }, { env })[path], webApp(env.APPIMAGE), folder);
+    }
+  }
+});
+
+test("repair uses a private directory and yields to concurrent desktop entry changes", REPAIRS, (t) => {
+  const path = "home/Desktop/chrome-abc-Default.desktop";
+  for (const change of ["edited", "removed", "linked", "read-only", "unchanged"]) {
+    launch(t, [], {
+      setup: (root) => {
+        entries(root, { [path]: webApp("ROOT/lib/ardia/ardia"), other: "other\n" });
+        executable(join(root, "bin/mktemp"), `draft=$(/usr/bin/mktemp "$@") || exit 1
+[[ -d "$draft" && "$(stat -c %a "$draft")" == 700 ]] && touch "${root}/private"
+printf '%s\\n' "$draft"`);
+        for (const command of ["cp", "chmod"]) {
+          executable(join(root, "bin", command), `/usr/bin/${command} "$@" || exit 1
+entry="${root}/${path}"
+case "${change}" in
+  edited) printf 'new\\n' > "$entry" ;;
+  removed) rm "$entry" ;;
+  linked) ln -sf "${root}/other" "$entry" ;;
+  read-only) /usr/bin/chmod 400 "$entry" ;;
+esac`);
+        }
+      },
+      inspect: (root) => {
+        const entry = join(root, path);
+        if (change === "removed") assert.deepEqual(readdirSync(join(root, "home/Desktop")), []);
+        else {
+          assert.deepEqual(readdirSync(join(root, "home/Desktop")), ["chrome-abc-Default.desktop"]);
+          if (change === "linked") assert.ok(lstatSync(entry).isSymbolicLink());
+          else if (change === "edited") assert.equal(readFileSync(entry, "utf8"), "new\n");
+          else assert.equal(readFileSync(entry, "utf8"), webApp(join(root, "lib/ardia", change === "unchanged" ? "ardia-launch" : "ardia")));
+        }
+        assert.ok(statSync(join(root, "private")).isFile());
+      },
+    });
+  }
+});
+
+test("a folder swapped for a link just before the rename never redirects the repaired entry", REPAIRS, (t) => {
+  const path = "home/Desktop/chrome-abc-Default.desktop";
+  const setup = (root) => {
+    entries(root, { [path]: webApp("ROOT/lib/ardia/ardia") });
+    mkdirSync(join(root, "private"));
+    executable(join(root, "bin/mv"), `/usr/bin/mv "${root}/home/Desktop" "${root}/home/moved" && ln -s "${root}/private" "${root}/home/Desktop" || exit 1
+exec /usr/bin/mv "$@"`);
+  };
+  launch(t, [], {
+    setup,
+    inspect: (root) => {
+      assert.deepEqual(readdirSync(join(root, "private")), []);
+      assert.equal(readFileSync(join(root, "home/moved/chrome-abc-Default.desktop"), "utf8"), webApp(join(root, "lib/ardia/ardia-launch")));
+    },
+  });
+});
+
+test("a link planted under a guessable draft name is never written through", REPAIRS, (t) => {
+  const path = "home/Desktop/chrome-abc-Default.desktop";
+  const setup = (root) => {
+    entries(root, { [path]: webApp("ROOT/lib/ardia/ardia"), victim: "kept\n" });
+    const launcher = join(root, "lib/ardia/ardia-launch");
+    renameSync(launcher, `${launcher}.real`);
+    executable(launcher, `ln -s "${root}/victim" "${root}/home/Desktop/.chrome-abc-Default.desktop.$$"\nexec "${launcher}.real" "$@"`);
+  };
+  launch(t, [], {
+    setup,
+    inspect: (root) => {
+      assert.equal(readFileSync(join(root, "victim"), "utf8"), "kept\n");
+      assert.ok(lstatSync(join(root, path)).isFile());
+      assert.equal(readFileSync(join(root, path), "utf8"), webApp(join(root, "lib/ardia/ardia-launch")).replaceAll("ROOT", root));
+    },
+  });
+});
+
+test("a Nix package moves entries naming any Ardia engine in the store, and only a Nix package does", REPAIRS, (t) => {
+  const old = "ROOT/nix/store/0abc-ardia-0.2.52/lib/ardia/ardia";
+  const path = "data/applications/chrome-abc-Default.desktop";
+  const env = { PATH: "/usr/bin:/bin" };
+  assert.equal(repaired(t, { [path]: webApp(old) }, { env, setup: nixPackage })[path], webApp("ROOT/bin/ardia"));
+  assert.equal(repaired(t, { [path]: webApp(old) })[path], webApp(old));
+  const wrapper = "ROOT/nix/store/0abc-ardia-0.2.52/bin/ardia";
+  assert.equal(repaired(t, { [path]: webApp(wrapper) }, { env, setup: nixPackage })[path], webApp("ROOT/bin/ardia"));
+  assert.equal(repaired(t, { [path]: webApp(wrapper) })[path], webApp(wrapper));
+});
+
+test("repairing an entry keeps its permissions, leaves links alone and no draft behind", REPAIRS, (t) => {
+  const path = "home/Desktop/chrome-abc-Default.desktop";
+  const setup = (root) => {
+    entries(root, { [path]: webApp("ROOT/lib/ardia/ardia"), "dotfiles/linked.desktop": webApp("ROOT/lib/ardia/ardia") });
+    chmodSync(join(root, path), 0o750);
+    symlinkSync(join(root, "dotfiles/linked.desktop"), join(root, "home/Desktop/chrome-def-Default.desktop"));
+  };
+  launch(t, [], {
+    setup,
+    inspect: (root) => {
+      assert.equal(readFileSync(join(root, path), "utf8"), webApp(join(root, "lib/ardia/ardia-launch")));
+      assert.equal(statSync(join(root, path)).mode & 0o777, 0o750);
+      assert.ok(lstatSync(join(root, "home/Desktop/chrome-def-Default.desktop")).isSymbolicLink());
+      assert.equal(readFileSync(join(root, "dotfiles/linked.desktop"), "utf8"), webApp(join(root, "lib/ardia/ardia")));
+      assert.deepEqual(readdirSync(join(root, "home/Desktop")).sort(), ["chrome-abc-Default.desktop", "chrome-def-Default.desktop"]);
+    },
+  });
 });
 
 test("an inherited WAYLAND_SOCKET fd is a Wayland session even without WAYLAND_DISPLAY", (t) => {

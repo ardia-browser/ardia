@@ -331,6 +331,155 @@ if [[ -f "$here/libardia_app.so" ]]; then
   fi
   [[ "$platform_chosen" == wayland && -f "$here/libwayland-client.so.0" ]] && set -- --ardia-shared-wayland-display "$@"
 fi
+nix_package=""
+[[ -f "$here/package-manager" && "$(< "$here/package-manager")" == nix ]] && nix_package=${here%/lib/ardia}
+
+export_web_app_command() {
+  local folder folders
+  if [[ "${APPIMAGE:-}" == /* ]]; then
+    export CHROME_WRAPPER="$APPIMAGE"
+  elif [[ -z "$nix_package" ]]; then
+    export CHROME_WRAPPER="$here/ardia-launch"
+  else
+    IFS=: read -r -a folders <<< "${PATH:-}"
+    for folder in "${folders[@]}"; do
+      if [[ "$folder" == /* && "$folder" != /nix/store/* && "$folder/ardia" -ef "$nix_package/bin/ardia" ]]; then
+        export CHROME_WRAPPER="$folder/ardia"
+        return
+      fi
+    done
+    export CHROME_WRAPPER="$nix_package/bin/ardia"
+  fi
+}
+
+desktop_argument() {
+  local value=${1//\%/%%} reserved=$' \t\n"\'\\><~|&;$*?#()`' quoted='"' plain=1 index character
+  for (( index = 0; index < ${#value}; index++ )); do
+    character=${value:index:1}
+    [[ "$reserved" == *"$character"* ]] && plain=""
+    [[ '"`$\' == *"$character"* ]] && quoted+='\'
+    quoted+=$character
+  done
+  [[ -n "$plain" ]] || value=$quoted'"'
+  value=${value//\\/\\\\}
+  value=${value//$'\n'/\\n}
+  printf '%s' "${value//$'\r'/\\r}"
+}
+
+decode_path() {
+  local -n result=$1
+  local value=$result index character next
+  if [[ "$2" == Exec ]]; then
+    value=${value//%%/%}
+    value=${value//\\\\/\\}
+  fi
+  if [[ "$value" != *'\'* ]]; then
+    result=$value
+    return
+  fi
+  result=""
+  for (( index = 0; index < ${#value}; index++ )); do
+    character=${value:index:1}
+    if [[ "$character" == '\' ]]; then
+      next=${value:index+1:1}
+      case "$2:$next" in
+        *:'\' | *:'"' | *:'$' | *:'`') character=$next ;;
+        Exec:n) character=$'\n' ;;
+        Exec:r) character=$'\r' ;;
+        Exec:t) character=$'\t' ;;
+        Exec:s) character=" " ;;
+        *) result+=$character; continue ;;
+      esac
+      (( index++ ))
+    fi
+    result+=$character
+  done
+}
+
+repairable_entry() {
+  [[ -f "$1" && ! -L "$1" && -O "$1" && -r "$1" && -w "$1" ]]
+}
+
+replace_web_app_entry() (
+  local entry=$1 draft=$2 original=$3 current folder pinned
+  shift 3
+  exec {folder}< "${entry%/*}" || return 1
+  pinned=/proc/$BASHPID/fd/$folder/${entry##*/}
+  cd -P -- "$draft" || return 1
+  [[ -O . && "$(stat -c %a .)" == 700 && ! -e entry && ! -L entry ]] || return 1
+  set -C
+  umask 077
+  printf '%s' "$@" > entry &&
+    chmod --reference="$pinned" entry &&
+    repairable_entry "$pinned" &&
+    ! IFS= read -r -d '' current < "$pinned" &&
+    [[ "$current" == "$original" ]] &&
+    mv -fT -- entry "$pinned" || rm -f -- entry
+)
+
+repair_web_app_entries() {
+  local config_home=${XDG_CONFIG_HOME:-} data_home=${XDG_DATA_HOME:-} desktop="${HOME:-}/Desktop"
+  local engine shim command entry line lines index value token program changed draft original
+  local quoted='^"(([^"]|\\\\")*)"([[:space:]]|$)'
+  [[ "$config_home" == /* ]] || config_home="${HOME:-}/.config"
+  [[ "$data_home" == /* ]] || data_home="${HOME:-}/.local/share"
+  if [[ -r "$config_home/user-dirs.dirs" ]]; then
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      [[ "$line" == 'XDG_DESKTOP_DIR="'*'"' ]] || continue
+      line=${line#*\"}
+      line=${line%\"}
+      [[ "$line" == /* || "$line" == '$HOME' || "$line" == '$HOME/'* ]] || continue
+      desktop=${line#\$HOME}
+      decode_path desktop config
+      [[ "$line" != '$HOME'* ]] || desktop="${HOME:-}$desktop"
+    done < "$config_home/user-dirs.dirs"
+  fi
+  engine=$(desktop_argument "$browser")
+  shim=$(desktop_argument "$here/chrome")
+  command=$(desktop_argument "$CHROME_WRAPPER")
+  for entry in "$data_home"/applications/chrome-*.desktop "$config_home"/autostart/chrome-*.desktop "$desktop"/chrome-*.desktop; do
+    repairable_entry "$entry" || continue
+    mapfile lines < "$entry" || continue
+    printf -v original '%s' "${lines[@]}"
+    changed=""
+    for index in "${!lines[@]}"; do
+      [[ "${lines[index]}" == Exec=* ]] || continue
+      value=${lines[index]#Exec=}
+      if [[ "$value" == "$engine"[$' \n']* ]]; then
+        token=$engine
+      elif [[ "$value" == "$shim"[$' \n']* ]]; then
+        token=$shim
+      else
+        [[ "${APPIMAGE:-}" == /* || -n "$nix_package" ]] || continue
+        if [[ "$value" =~ $quoted ]]; then
+          program=${BASH_REMATCH[1]}
+          token=\"$program\"
+        else
+          program=${value%%[[:space:]]*}
+          token=$program
+        fi
+        decode_path program Exec
+        [[ "${APPIMAGE:-}" == /* && ( "$program" == /*/.mount_*/lib/ardia/ardia || "$program" == /*/.mount_*/lib/ardia/chrome ) && ! -e "$program" ]] ||
+          [[ -n "$nix_package" && "$token" != "$command" &&
+            ( "$program" == /nix/store/*-ardia-*/lib/ardia/ardia || "$program" == /nix/store/*-ardia-*/bin/ardia ) ]] || continue
+      fi
+      lines[index]="Exec=$command${value:${#token}}"
+      changed=1
+    done
+    [[ -n "$changed" ]] || continue
+    draft=$(mktemp -d "${entry%/*}/.ardia-XXXXXXXXXX") || continue
+    replace_web_app_entry "$entry" "$draft" "$original" "${lines[@]}"
+    rmdir -- "$draft"
+  done
+}
+
+ardia_flatpak=""
+[[ -f /.flatpak-info && "${FLATPAK_ID:-}" == dev.ardia.Ardia ]] && ardia_flatpak=1
+if [[ -z "$ardia_flatpak" ]]; then
+  export_web_app_command
+  [[ $EUID -eq 0 ]] || repair_web_app_entries
+fi
+
 for argument in "$@"; do
   [[ "$argument" == -- ]] && break
   if [[ "$argument" == --no-sandbox ]]; then
@@ -338,7 +487,7 @@ for argument in "$@"; do
   fi
 done
 
-if [[ -f /.flatpak-info && "${FLATPAK_ID:-}" == dev.ardia.Ardia ]]; then
+if [[ -n "$ardia_flatpak" ]]; then
   [[ -n "${ZYPAK_EXPOSE_WIDEVINE_PATH:-}" ]] || export ZYPAK_EXPOSE_WIDEVINE_PATH="$(chromium_folder "$@")/WidevineCdm"
   exec cobalt "$@"
 fi

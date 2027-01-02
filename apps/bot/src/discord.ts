@@ -79,7 +79,8 @@ async function buildConversationHistory(
       let current: Message | undefined = message;
       for (let depth = 0; depth < maxMessages && current?.reference?.messageId; depth++) {
         if (current.reference.channelId !== message.channelId) break;
-        const prev = await current.fetchReference();
+        const prev: Message | undefined = await current.fetchReference().catch(() => undefined);
+        if (!prev) break;
         chain.push(prev);
         current = prev;
       }

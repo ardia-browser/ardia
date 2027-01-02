@@ -1100,7 +1100,7 @@ void Host::CreateTab(base::DictValue args, HWND parent, Reply reply) {
         }
       }
     }
-    SizeHiddenPage(BrowserOf(existing));
+    SizeHiddenPage(BrowserOf(existing), ardia::desktop::OnlyPage(key));
     base::DictValue result;
     result.Set("tab", TabState::TabIdOf(existing));
     std::move(reply).Run(std::move(result));
@@ -1185,7 +1185,7 @@ void Host::CreateTabInProfile(std::string key,
   }
   TabEvents::Attach(contents);
   extension_windows_.KeyBound(key);
-  SizeHiddenPage(browser);
+  SizeHiddenPage(browser, ardia::desktop::OnlyPage(key));
   base::DictValue result;
   result.Set("tab", TabState::TabIdOf(contents));
   std::move(reply).Run(std::move(result));
@@ -1585,8 +1585,9 @@ ardia::desktop::DesktopWindowOpHooks Host::WindowOpHooks() {
       },
       base::Unretained(this));
   hooks.size_hidden_pages = base::BindRepeating(
-      [](Host* host, uint64_t window_handle) {
-        host->SizeHiddenPages(ParentOfId(window_handle));
+      [](Host* host, uint64_t window_handle,
+         const ardia::desktop::DesktopPageKeys& only) {
+        host->SizeHiddenPages(ParentOfId(window_handle), only);
       },
       base::Unretained(this));
   hooks.is_shutting_down = base::BindRepeating(&IsQuitting);
@@ -1919,7 +1920,8 @@ Browser* Host::NewPage(HWND parent, Profile* profile) {
   return browser;
 }
 
-void Host::SizeHiddenPage(Browser* browser) {
+void Host::SizeHiddenPage(Browser* browser,
+                          const ardia::desktop::DesktopPageKeys& only) {
   auto found = hosted_.find(browser);
   if (found == hosted_.end() || !found->second.parent) {
     return;
@@ -1927,7 +1929,7 @@ void Host::SizeHiddenPage(Browser* browser) {
   const uint64_t parent = ParentId(found->second.parent);
   const ardia::desktop::DesktopPageArea* area = core_.page_areas().ForHiddenPage(
       parent,
-      core_.KeyOf(browser->GetTabStripModel()->GetActiveWebContents()));
+      core_.KeyOf(browser->GetTabStripModel()->GetActiveWebContents()), only);
   HWND window = WindowOf(browser);
   RECT now;
   if (area && window && found->second.shown.empty() &&
@@ -1940,13 +1942,15 @@ void Host::SizeHiddenPage(Browser* browser) {
                        SWP_NOOWNERZORDER);
   }
   core_.SizeInactiveTabs(browser, parent,
-                         ardia::desktop::DesktopHostCore::PageUnit::kPixels);
+                         ardia::desktop::DesktopHostCore::PageUnit::kPixels,
+                         only);
 }
 
-void Host::SizeHiddenPages(HWND parent) {
+void Host::SizeHiddenPages(HWND parent,
+                           const ardia::desktop::DesktopPageKeys& only) {
   for (const auto& [browser, hosted] : hosted_) {
     if (hosted.parent == parent) {
-      SizeHiddenPage(browser);
+      SizeHiddenPage(browser, only);
     }
   }
 }
@@ -1995,7 +1999,7 @@ bool Host::PlaceTab(content::WebContents* contents, HWND parent) {
   if (!source_profile_name.empty() && hosted_[target].profile_name.empty()) {
     hosted_[target].profile_name = source_profile_name;
   }
-  SizeHiddenPage(target);
+  SizeHiddenPage(target, ardia::desktop::OnlyPage(core_.KeyOf(contents)));
   return true;
 }
 

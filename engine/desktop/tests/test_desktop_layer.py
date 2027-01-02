@@ -2296,6 +2296,9 @@ struct Rect {
   Rect(int w, int h) : extent(w, h) {}
   Size size() const { return extent; }
 };
+Rect ScaleToEnclosingRectIgnoringError(const Rect& from, float by) {
+  return Rect(std::ceil(from.extent.w * by - 0.001), std::ceil(from.extent.h * by - 0.001));
+}
 struct Transform {
   double scale;
   Rect MapRect(const Rect& px) const {
@@ -2353,11 +2356,14 @@ struct Browser {
   BaseWindow* GetWindow() { return &window; }
 };
 using ardia::desktop::DesktopPageArea;
+using ardia::desktop::DesktopPageKeys;
+const DesktopPageKeys kAll;
 struct DesktopHostCore {
   enum class PageUnit { kPixels, kDips };
   ardia::desktop::DesktopPageAreas page_areas_;
   static std::string KeyOf(content::WebContents* contents) { return contents->key; }
-  void SizeInactiveTabs(Browser* browser, uint64_t window, PageUnit unit);
+  void SizeInactiveTabs(Browser* browser, uint64_t window, PageUnit unit, const DesktopPageKeys& only,
+                        float text_scale = 1.f);
 };
 METHOD
 int main() {
@@ -2368,33 +2374,39 @@ int main() {
   content::WebContents shown{"shown"}, hidden{"hidden"}, pane{"pane"}, tools{"tools", true};
   Browser browser{{{&shown, &hidden, &pane, &tools}}, {&native}};
   DesktopHostCore core;
-  core.SizeInactiveTabs(&browser, 7, Unit::kPixels);
+  core.SizeInactiveTabs(&browser, 7, Unit::kPixels, kAll);
   assert(hidden.resized == 0);
   core.page_areas_.Set(7, *ardia::desktop::MakeDesktopPageArea(1233, 867, 986, 694, {"pane"}));
-  core.SizeInactiveTabs(&browser, 7, Unit::kPixels);
-  core.SizeInactiveTabs(&browser, 7, Unit::kPixels);
+  core.SizeInactiveTabs(&browser, 7, Unit::kPixels, kAll);
+  core.SizeInactiveTabs(&browser, 7, Unit::kPixels, kAll);
   assert((hidden.size == gfx::Size{987, 694}) && hidden.resized == 1);
   assert(shown.resized == 0 && pane.resized == 0 && tools.resized == 0);
   host.pixels = gfx::Rect(1233, 867);
   native.root = gfx::Rect(988, 695);
-  core.SizeInactiveTabs(&browser, 7, Unit::kPixels);
+  core.SizeInactiveTabs(&browser, 7, Unit::kPixels, kAll);
   assert((hidden.size == gfx::Size{988, 695}));
   for (const gfx::Rect& stale : {gfx::Rect(480, 694), gfx::Rect(987, 480), gfx::Rect(989, 694), gfx::Rect(987, 692)}) {
     native.root = stale;
-    core.SizeInactiveTabs(&browser, 7, Unit::kPixels);
+    core.SizeInactiveTabs(&browser, 7, Unit::kPixels, kAll);
     assert((hidden.size == gfx::Size{987, 694}));
   }
   host.pixels = gfx::Rect(600, 867);
   native.root = gfx::Rect(988, 694);
-  core.SizeInactiveTabs(&browser, 7, Unit::kPixels);
+  core.SizeInactiveTabs(&browser, 7, Unit::kPixels, kAll);
   assert((hidden.size == gfx::Size{987, 694}));
-  core.SizeInactiveTabs(&browser, 7, Unit::kDips);
+  core.SizeInactiveTabs(&browser, 7, Unit::kDips, kAll);
+  assert((hidden.size == gfx::Size{986, 694}));
+  core.SizeInactiveTabs(&browser, 7, Unit::kDips, kAll, 1.25f);
+  assert((hidden.size == gfx::Size{789, 556}));
+  core.SizeInactiveTabs(&browser, 7, Unit::kDips, ardia::desktop::OnlyPage("another"));
+  assert((hidden.size == gfx::Size{789, 556}));
+  core.SizeInactiveTabs(&browser, 7, Unit::kDips, ardia::desktop::OnlyPage("hidden"));
   assert((hidden.size == gfx::Size{986, 694}));
   host.scale = 1;
-  core.SizeInactiveTabs(&browser, 7, Unit::kPixels);
+  core.SizeInactiveTabs(&browser, 7, Unit::kPixels, kAll);
   assert((hidden.size == gfx::Size{1233, 867}));
   browser.window.native = nullptr;
-  core.SizeInactiveTabs(&browser, 7, Unit::kPixels);
+  core.SizeInactiveTabs(&browser, 7, Unit::kPixels, kAll);
   assert((hidden.size == gfx::Size{986, 694}));
 }
 '''
@@ -2429,8 +2441,15 @@ class PageAreaTests(unittest.TestCase):
             self.assertEqual(ran.returncode, 0, ran.stderr)
         linux = (ROOT.parent / 'linux/src/ardia/linux/ac_linux_app_host.cc').read_text()
         self.assertIn('IsRunningOnWayland() ? PageUnit::kDips : PageUnit::kPixels', linux)
-        self.assertIn('core_.SizeInactiveTabs(browser, parent,\n                         ardia::desktop::DesktopHostCore::PageUnit::kPixels);',
-                      (WIN / 'host.cc').read_text())
+        self.assertRegex(linux, r'PageUnit::kPixels, only,\s*IsRunningOnWayland\(\)\s*\? linux_app::WaylandUiScale\(')
+        self.assertIn('SizeHiddenPage(BrowserOf(offered), ardia::desktop::OnlyPage(key));', linux)
+        win = (WIN / 'host.cc').read_text()
+        self.assertRegex(win, r'core_\.SizeInactiveTabs\(browser, parent,\s*ardia::desktop::DesktopHostCore::PageUnit::kPixels,\s*only\);')
+        calls = re.findall(r'^ +SizeHiddenPage\((.*)\);$', win, re.M)
+        self.assertEqual(calls, ['BrowserOf(existing), ardia::desktop::OnlyPage(key)',
+                                 'browser, ardia::desktop::OnlyPage(key)', 'browser', 'browser, only',
+                                 'target, ardia::desktop::OnlyPage(core_.KeyOf(contents))'],
+                         'only a new page window and a new area may size the tab a hidden window already holds')
 
 
 class CommittedQuitStallTests(unittest.TestCase):

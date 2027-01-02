@@ -6,6 +6,7 @@
 #include <string>
 #include <string_view>
 
+#include "ardia/desktop/ac_desktop_page_area.h"
 #include "ardia/desktop/ac_desktop_profile_ops.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
@@ -41,7 +42,8 @@ struct DesktopWindowOpHooks {
       tab_attached;
   base::RepeatingCallback<void(Profile*, const std::string&)> note_profile_name;
   base::RepeatingCallback<bool(const std::string&)> tab_key_in_use;
-  base::RepeatingCallback<void(uint64_t)> size_hidden_pages;
+  base::RepeatingCallback<void(uint64_t, const DesktopPageKeys&)>
+      size_hidden_pages;
   base::RepeatingCallback<bool()> is_shutting_down;
   ProfileDirectoryFn profile_directory;
 };

@@ -2554,9 +2554,11 @@ void TestWindowOps() {
 
   {
     std::vector<uint64_t> sized;
-    hooks.size_hidden_pages = base::BindRepeating([&](uint64_t window) {
+    DesktopPageKeys sized_only = OnlyPage("not asked yet");
+    hooks.size_hidden_pages = base::BindRepeating([&](uint64_t window, const DesktopPageKeys& only) {
       assert(core.page_areas().Of(window));
       sized.push_back(window);
+      sized_only = only;
     });
     base::ListValue keep;
     keep.Append("pane");
@@ -2578,11 +2580,16 @@ void TestWindowOps() {
     assert(core.page_areas().ForHiddenPage(10, "a")->width_dip == 1121);
     assert(core.page_areas().ForHiddenPage(10, "a")->height_dip == 753);
     assert(!core.page_areas().ForHiddenPage(10, "pane"));
-    assert(sized == std::vector<uint64_t>{10});
+    assert(sized == std::vector<uint64_t>{10} && !sized_only);
+    DispatchDesktopWindowOp("setPageArea", args, 10, hooks);
+    assert(sized.size() == 1);
+    args.Set("keep", base::ListValue());
+    DispatchDesktopWindowOp("setPageArea", args, 10, hooks);
+    assert(sized.size() == 2 && sized_only == OnlyPage("pane"));
     args.Set("width", 0.0);
     auto empty = DispatchDesktopWindowOp("setPageArea", args, 10, hooks);
     assert(empty && empty->GetDict().FindString("error"));
-    assert(core.page_areas().Of(10)->width_px == 1401 && sized.size() == 1);
+    assert(core.page_areas().Of(10)->width_px == 1401 && sized.size() == 2);
   }
 
   {

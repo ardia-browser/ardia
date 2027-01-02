@@ -7,6 +7,7 @@
 using ardia::desktop::DesktopPageAreas;
 using ardia::desktop::kLongestPageSidePx;
 using ardia::desktop::MakeDesktopPageArea;
+using ardia::desktop::OnlyPage;
 
 namespace {
 
@@ -46,10 +47,33 @@ void TestEachWindowKeepsItsOwnAreaAndItsKeptTabs() {
   EXPECT(areas.ForHiddenPage(8, "pane")->width_px == 500);
   areas.Set(7, *MakeDesktopPageArea(901, 700, 901, 700, {}));
   EXPECT(areas.ForHiddenPage(7, "pane")->width_px == 901);
+  EXPECT(areas.ForHiddenPage(7, "pane", OnlyPage("pane")));
+  EXPECT(!areas.ForHiddenPage(7, "a", OnlyPage("pane")));
   areas.Forget(7);
   EXPECT(!areas.Of(7) && areas.Of(8));
   areas.Set(0, *MakeDesktopPageArea(900, 700, 900, 700, {}));
   EXPECT(!areas.Of(0));
+}
+
+void TestOnlyANewSizeConcernsEveryPage() {
+  DesktopPageAreas areas;
+  const auto set = [&](int w, int h, int wd, int hd,
+                       std::set<std::string> keep) {
+    return areas.Set(7, *MakeDesktopPageArea(w, h, wd, hd, std::move(keep)));
+  };
+  EXPECT(!set(900, 700, 720, 560, {"a", "b"}));
+  EXPECT(set(900, 700, 720, 560, {"a", "b"})->empty());
+  EXPECT(set(900, 700, 720, 560, {"b", "c"}) == OnlyPage("a"));
+  EXPECT(set(900, 700, 720, 560, {"b", "c", "d"})->empty());
+  EXPECT((*set(900, 700, 720, 560, {}) ==
+          std::set<std::string>{"b", "c", "d"}));
+  EXPECT(!set(901, 700, 720, 560, {}));
+  EXPECT(!set(901, 701, 720, 560, {}));
+  EXPECT(!set(901, 701, 721, 560, {}));
+  EXPECT(!set(901, 701, 721, 561, {}));
+  EXPECT(set(901, 701, 721, 561, {})->empty());
+  areas.Forget(7);
+  EXPECT(!set(901, 701, 721, 561, {}));
 }
 
 }
@@ -57,6 +81,7 @@ void TestEachWindowKeepsItsOwnAreaAndItsKeptTabs() {
 int main() {
   TestOnlyADrawableAreaIsTaken();
   TestEachWindowKeepsItsOwnAreaAndItsKeptTabs();
+  TestOnlyANewSizeConcernsEveryPage();
   std::cout << checks << " checks, " << failures << " failures\n";
   return failures == 0 ? 0 : 1;
 }

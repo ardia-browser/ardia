@@ -127,7 +127,11 @@ class DesktopHostCore {
                                TabStripModelObserver* observer,
                                uint64_t window);
   enum class PageUnit { kPixels, kDips };
-  void SizeInactiveTabs(Browser* browser, uint64_t window, PageUnit unit);
+  void SizeInactiveTabs(Browser* browser,
+                        uint64_t window,
+                        PageUnit unit,
+                        const DesktopPageKeys& only,
+                        float text_scale = 1.f);
   void ClearBrowsers();
   bool IsForeignBrowser(Browser* browser) const;
   Browser* ForeignOwnerOf(const TabStripModel* model) const;

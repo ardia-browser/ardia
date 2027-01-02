@@ -64,9 +64,14 @@ struct TabStripModel {
   content::WebContents* active = nullptr;
   content::WebContents* GetActiveWebContents() { return active; }
 };
+struct BaseWindow {
+  int GetNativeWindow() { return 0; }
+};
 struct Browser {
   TabStripModel strip;
+  BaseWindow base;
   TabStripModel* GetTabStripModel() { return &strip; }
+  BaseWindow* GetWindow() { return &base; }
   gfx::Size px{1280, 800};
   gfx::Size dip{1280, 800};
   int inactive_sized = 0;
@@ -75,6 +80,9 @@ bool wayland = false;
 bool IsRunningOnWayland() { return wayland; }
 void SizeHiddenWaylandPage(Browser* browser, gfx::Size size) { browser->dip = size; }
 void SizeHiddenX11Page(Browser* browser, gfx::Size size) { browser->px = size; }
+namespace linux_app {
+float WaylandUiScale(int) { return 1.25f; }
+}
 namespace ardia::desktop {
 struct DesktopHostCore {
   enum class PageUnit { kPixels, kDips };
@@ -84,8 +92,10 @@ struct Core {
   ardia::desktop::DesktopPageAreas areas;
   ardia::desktop::DesktopPageAreas& page_areas() { return areas; }
   static std::string KeyOf(content::WebContents* contents) { return contents ? contents->key : ""; }
-  void SizeInactiveTabs(Browser* browser, uint64_t, ardia::desktop::DesktopHostCore::PageUnit unit) {
+  void SizeInactiveTabs(Browser* browser, uint64_t, ardia::desktop::DesktopHostCore::PageUnit unit,
+                        const ardia::desktop::DesktopPageKeys&, float text_scale) {
     ++browser->inactive_sized;
+    assert(text_scale == (wayland ? 1.25f : 1.f));
     assert((unit == ardia::desktop::DesktopHostCore::PageUnit::kDips) == wayland);
   }
 };
@@ -111,10 +121,10 @@ int main() {
   host.hosted_[&shown] = {7, "shown", "shown"};
   host.hosted_[&pane] = {7, "pane", ""};
   host.hosted_[&other] = {8, "other", ""};
-  host.SizeHiddenPages(7);
+  host.SizeHiddenPages(7, {});
   assert((hidden.px == gfx::Size{1280, 800}));
   host.core_.areas.Set(7, *ardia::desktop::MakeDesktopPageArea(1400, 900, 700, 450, {"pane"}));
-  host.SizeHiddenPages(7);
+  host.SizeHiddenPages(7, {});
   host.SizeHiddenPage(&unhosted);
   assert((hidden.px == gfx::Size{1400, 900} && hidden.dip == gfx::Size{1280, 800}));
   for (Browser* kept : {&shown, &pane, &other, &unhosted, &adopted, &unbound}) {
@@ -122,11 +132,17 @@ int main() {
   }
   assert(shown.inactive_sized == 2 && other.inactive_sized == 0);
   wayland = true;
-  host.SizeHiddenPages(7);
+  host.SizeHiddenPages(7, {});
   assert((hidden.dip == gfx::Size{700, 450}));
   for (Browser* kept : {&shown, &pane, &other, &unhosted, &adopted, &unbound}) {
     assert((kept->dip == gfx::Size{1280, 800}));
   }
+  hidden.dip = {500, 450};
+  host.SizeHiddenPages(7, host.core_.areas.Set(7, *ardia::desktop::MakeDesktopPageArea(1400, 900, 700, 450, {})));
+  assert((pane.dip == gfx::Size{700, 450} && adopted.dip == gfx::Size{700, 450}));
+  assert((hidden.dip == gfx::Size{500, 450}));
+  host.SizeHiddenPage(&hidden);
+  assert((hidden.dip == gfx::Size{700, 450}));
 }
 '''
 
@@ -675,7 +691,7 @@ Log("stop_fn_(now)", 'x', 1'000);
         self.assertLess(moved.index('current->second.parent = parent;'), moved.index('SizeHiddenPage(from);'))
         self.assertIn('core_.page_areas().Forget(window_handle);', method(host, '  void DetachWindow('))
         adopted = method(host, '  void CreateTab(')
-        self.assertLess(adopted.index('AttachTab(offered, key)'), adopted.index('SizeHiddenPage(BrowserOf(offered));'))
+        self.assertLess(adopted.index('AttachTab(offered, key)'), adopted.index('SizeHiddenPage(BrowserOf(offered), ardia::desktop::OnlyPage(key));'))
         x11 = (LINUX / 'ac_linux_x11_host.cc').read_text()
         size = x11[x11.index('void SizeHiddenX11Page('):x11.index('void HideX11PageWindow(')]
         self.assertNotRegex(size, r'MapWindow|Show|Activate|Focus')

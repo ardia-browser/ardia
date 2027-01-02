@@ -240,7 +240,9 @@ Browser* DesktopHostCore::CreateHostedBrowser(Profile* profile,
 
 void DesktopHostCore::SizeInactiveTabs(Browser* browser,
                                        uint64_t window,
-                                       PageUnit unit) {
+                                       PageUnit unit,
+                                       const DesktopPageKeys& only,
+                                       float text_scale) {
   gfx::NativeWindow native =
       unit == PageUnit::kPixels ? browser->GetWindow()->GetNativeWindow()
                                 : gfx::NativeWindow();
@@ -251,12 +253,15 @@ void DesktopHostCore::SizeInactiveTabs(Browser* browser,
     const DesktopPageArea* area =
         index == model->active_index()
             ? nullptr
-            : page_areas_.ForHiddenPage(window, KeyOf(contents));
+            : page_areas_.ForHiddenPage(window, KeyOf(contents), only);
     if (!area || DevToolsWindow::GetInTabWebContents(contents, nullptr)) {
       continue;
     }
     const gfx::Size area_px(area->width_px, area->height_px);
-    gfx::Size size(area->width_dip, area->height_dip);
+    gfx::Size size =
+        gfx::ScaleToEnclosingRectIgnoringError(
+            gfx::Rect(area->width_dip, area->height_dip), 1.f / text_scale)
+            .size();
     if (host) {
       size = host->GetInverseRootTransform().MapRect(gfx::Rect(area_px)).size();
       const gfx::Size root = host->window()->bounds().size();

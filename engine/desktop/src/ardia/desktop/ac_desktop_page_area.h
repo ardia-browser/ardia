@@ -42,10 +42,29 @@ inline std::optional<DesktopPageArea> MakeDesktopPageArea(
   return area;
 }
 
+using DesktopPageKeys = std::optional<std::set<std::string>>;
+
+inline DesktopPageKeys OnlyPage(const std::string& key) {
+  return std::set<std::string>{key};
+}
+
 class DesktopPageAreas {
  public:
-  void Set(uint64_t window, DesktopPageArea area) {
+  DesktopPageKeys Set(uint64_t window, DesktopPageArea area) {
+    const DesktopPageArea* old = Of(window);
+    DesktopPageKeys released;
+    if (old && old->width_px == area.width_px &&
+        old->height_px == area.height_px && old->width_dip == area.width_dip &&
+        old->height_dip == area.height_dip) {
+      released.emplace();
+      for (const std::string& key : old->keep) {
+        if (!area.keep.contains(key)) {
+          released->insert(key);
+        }
+      }
+    }
     areas_[window] = std::move(area);
+    return released;
   }
 
   void Forget(uint64_t window) { areas_.erase(window); }
@@ -55,10 +74,14 @@ class DesktopPageAreas {
     return window == 0 || found == areas_.end() ? nullptr : &found->second;
   }
 
-  const DesktopPageArea* ForHiddenPage(uint64_t window,
-                                       const std::string& key) const {
+  const DesktopPageArea* ForHiddenPage(
+      uint64_t window,
+      const std::string& key,
+      const DesktopPageKeys& only = std::nullopt) const {
     const DesktopPageArea* area = Of(window);
-    return area && !area->keep.contains(key) ? area : nullptr;
+    return area && !area->keep.contains(key) && (!only || only->contains(key))
+               ? area
+               : nullptr;
   }
 
  private:

@@ -323,9 +323,10 @@ base::Value HandleSetPageArea(const base::DictValue& args,
   if (!area) {
     return base::Value(ErrorDict("bad arguments"));
   }
-  hooks.core->page_areas().Set(window_handle, std::move(*area));
-  if (hooks.size_hidden_pages) {
-    hooks.size_hidden_pages.Run(window_handle);
+  const DesktopPageKeys only =
+      hooks.core->page_areas().Set(window_handle, std::move(*area));
+  if (hooks.size_hidden_pages && (!only || !only->empty())) {
+    hooks.size_hidden_pages.Run(window_handle, only);
   }
   return base::Value(OkDict());
 }

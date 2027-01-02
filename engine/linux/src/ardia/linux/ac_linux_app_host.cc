@@ -2208,7 +2208,9 @@ class LinuxAppHost : public BrowserCollectionObserver,
     return browser;
   }
 
-  void SizeHiddenPage(Browser* browser) {
+  void SizeHiddenPage(
+      Browser* browser,
+      const ardia::desktop::DesktopPageKeys& only = std::nullopt) {
     auto found = hosted_.find(browser);
     if (found == hosted_.end()) {
       return;
@@ -2218,7 +2220,8 @@ class LinuxAppHost : public BrowserCollectionObserver,
         core_.KeyOf(browser->GetTabStripModel()->GetActiveWebContents());
     const ardia::desktop::DesktopPageArea* area =
         core_.page_areas().ForHiddenPage(hosted.parent,
-                                         key.empty() ? hosted.owner_key : key);
+                                         key.empty() ? hosted.owner_key : key,
+                                         only);
     if (area && hosted.shown.empty()) {
       if (IsRunningOnWayland()) {
         SizeHiddenWaylandPage(browser,
@@ -2230,13 +2233,17 @@ class LinuxAppHost : public BrowserCollectionObserver,
     using PageUnit = ardia::desktop::DesktopHostCore::PageUnit;
     core_.SizeInactiveTabs(
         browser, hosted.parent,
-        IsRunningOnWayland() ? PageUnit::kDips : PageUnit::kPixels);
+        IsRunningOnWayland() ? PageUnit::kDips : PageUnit::kPixels, only,
+        IsRunningOnWayland()
+            ? linux_app::WaylandUiScale(browser->GetWindow()->GetNativeWindow())
+            : 1.f);
   }
 
-  void SizeHiddenPages(uint64_t parent) {
+  void SizeHiddenPages(uint64_t parent,
+                       const ardia::desktop::DesktopPageKeys& only) {
     for (const auto& [browser, hosted] : hosted_) {
       if (hosted.parent == parent) {
-        SizeHiddenPage(browser);
+        SizeHiddenPage(browser, only);
       }
     }
   }
@@ -2601,7 +2608,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
       core_.SetTab(key, offered);
       extension_windows_.KeyBound(key);
       AppTabObserver* observer = AttachTab(offered, key);
-      SizeHiddenPage(BrowserOf(offered));
+      SizeHiddenPage(BrowserOf(offered), ardia::desktop::OnlyPage(key));
       if (!offered_profile.empty()) {
         observer->set_profile_name(offered_profile);
       }

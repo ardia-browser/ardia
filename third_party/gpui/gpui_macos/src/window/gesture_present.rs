@@ -222,6 +222,7 @@ fn draw(window_state: &Rc<Mutex<MacWindowState>>, metal_frames: &MetalFrames) {
         !state.closed.load(Ordering::Acquire)
             && !state.keeps_drawables_parked()
             && state.deferred_presents.len() < 2
+            && state.has_chrome_frame_room()
     }) else {
         return;
     };

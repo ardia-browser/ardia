@@ -1064,6 +1064,15 @@ impl MacWindowState {
         }
     }
 
+    fn is_out_of_chrome_frames(&self) -> bool {
+        self.renderer.uses_chrome_surfaces() && !self.has_chrome_frame_room()
+    }
+
+    pub(in crate::window) fn has_chrome_frame_room(&self) -> bool {
+        self.deferred_presents
+            .has_room(self.renderer.chrome_frames_held())
+    }
+
     fn draws_a_frame(&self) -> bool {
         self.in_frame_callback || self.in_commit_frame || self.in_link_step
     }
@@ -2516,6 +2525,13 @@ impl MacWindow {
                 || native_view_layout.changes_composited_groups(&this)
                 || (link_callback && !supports_gesture_present));
         this.renderer.set_chrome_transaction(chrome_transaction);
+        if this.is_out_of_chrome_frames() {
+            this.renderer.set_chrome_transaction(false);
+            this.renderer.set_frame_drawable(None);
+            this.frame_drawable_discarded |= this.in_frame_callback;
+            this.unpresented_frames = this.unpresented_frames.saturating_add(1);
+            return false;
+        }
         if this.in_commit_frame
             && !material_changes
             && presentation == first_frame::Presentation::Normal
@@ -2681,8 +2697,13 @@ impl MacWindow {
                     )
                 });
             let scale_factor = f64::from(this.scale_factor());
-            this.composited_groups
-                .layers_for(groups, &main, scale_factor, window)
+            let MacWindowState {
+                renderer,
+                composited_groups,
+                ..
+            } = &mut *this;
+            let chrome = renderer.uses_chrome_surfaces().then_some(&*renderer);
+            composited_groups.layers_for(groups, &main, scale_factor, window, chrome)
         };
         composited_groups::prepare(groups, acquire)
     }
@@ -5128,12 +5149,19 @@ pub(crate) fn stall_gpu_queue(window: &dyn PlatformWindow) -> Result<renderer::G
 
 #[cfg(feature = "test-support")]
 pub(crate) fn wait_for_last_frame(window: &dyn PlatformWindow) -> Result<()> {
+    take_last_frame(window)?()
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn take_last_frame(
+    window: &dyn PlatformWindow,
+) -> Result<impl FnOnce() -> Result<()> + use<>> {
     let frame = test_window_state(window)?
         .lock()
         .renderer
         .take_last_command_buffer()
         .ok_or_else(|| anyhow::anyhow!("the window did not submit a Metal frame"))?;
-    renderer::wait_until_rendered(&frame)
+    Ok(move || renderer::wait_until_rendered(&frame))
 }
 
 #[inline]

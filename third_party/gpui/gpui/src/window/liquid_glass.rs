@@ -138,7 +138,8 @@ impl Window {
         paint: impl FnOnce(&mut Self) -> R,
     ) -> R {
         self.invalidator.debug_assert_paint();
-        let alpha = surface.alpha.map_or(1., native_glass_alpha);
+        let inherited = self.element_opacity();
+        let alpha = surface.alpha.map_or(1., native_glass_alpha) * inherited.min(1.);
         let corner_radius = surface
             .corner_radius
             .max(Pixels::ZERO)
@@ -149,16 +150,14 @@ impl Window {
             .scene
             .paint_transform()
             .is_some_and(|transform| transform.map_axis_aligned(bounds).is_none());
-        let above = self.composites_liquid_glass()
-            && self.platform_window.composites_opacity_groups()
-            && self.element_opacity() >= 1.
+        let above = self.composites_glass_surfaces()
             && alpha > 0.
             && !rotates
             && !bounds.intersect(&content_mask).is_empty()
             && !self.next_frame.scene.is_capturing()
             && self.next_frame.scene.allows_glass_surface();
         if !above {
-            return self.with_opacity(surface.alpha, true, |window| {
+            let paint = |window: &mut Self| {
                 window.paint_liquid_glass(PaintLiquidGlass {
                     id: surface.id,
                     bounds: surface.bounds,
@@ -170,7 +169,12 @@ impl Window {
                     triangle: None,
                 });
                 paint(window)
-            });
+            };
+            return if self.composites_glass_surfaces() {
+                self.with_undimmed_content(|window| window.with_opacity(Some(alpha), true, paint))
+            } else {
+                self.with_opacity(surface.alpha, true, paint)
+            };
         }
         let id = match surface.id {
             Some(id) => id & !IMPLICIT_ID,
@@ -191,8 +195,19 @@ impl Window {
             },
             alpha,
         );
-        let result = paint(self);
+        let result = self.with_undimmed_content(paint);
         self.next_frame.scene.pop_group();
+        result
+    }
+
+    pub(crate) fn composites_glass_surfaces(&self) -> bool {
+        self.composites_liquid_glass() && self.platform_window.composites_opacity_groups()
+    }
+
+    pub(crate) fn with_undimmed_content<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let inherited = std::mem::replace(&mut self.element_opacity, 1.);
+        let result = f(self);
+        self.element_opacity = inherited;
         result
     }
 

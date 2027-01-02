@@ -983,6 +983,264 @@ mod tests {
         }
     }
 
+    #[crate::test]
+    fn a_glass_surface_in_a_fading_parent_stays_above_its_glass(cx: &mut TestAppContext) {
+        type Seen = std::rc::Rc<std::cell::RefCell<Vec<f32>>>;
+        struct Faded(f32, Seen);
+        impl Render for Faded {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().opacity(self.0).child(
+                    div()
+                        .id("tile")
+                        .size(px(100.))
+                        .glass_surface(crate::GlassSurfaceStyle {
+                            tint: None,
+                            style: LiquidGlassStyle::Clear,
+                        })
+                        .bg(crate::red())
+                        .child({
+                            let (laid_out, painted) = (self.1.clone(), self.1.clone());
+                            crate::canvas(
+                                move |_, window, _| {
+                                    laid_out.borrow_mut().push(window.element_opacity())
+                                },
+                                move |_, _, window, _| {
+                                    painted.borrow_mut().push(window.element_opacity())
+                                },
+                            )
+                        }),
+                )
+            }
+        }
+        let seen = Seen::default();
+        let window = cx.add_window(|_, _| Faded(1., seen.clone()));
+        let platform_window = cx.test_window(window.into());
+        platform_window.set_composites_liquid_glass(true);
+        platform_window.set_composites_visual_effects(true);
+        let mut keys = Vec::new();
+        for opacity in [1., 0.99, 0.5, 1.] {
+            window
+                .update(cx, |view, window, cx| {
+                    view.1.borrow_mut().clear();
+                    view.0 = opacity;
+                    window.set_background_appearance(WindowBackgroundAppearance::LiquidGlass);
+                    cx.notify();
+                })
+                .unwrap();
+            cx.run_until_parked();
+            window
+                .update(cx, |_, window, _| {
+                    let scene = &window.rendered_frame.scene;
+                    let groups = scene.composited_groups();
+                    assert_eq!(groups.len(), 1, "at {opacity}");
+                    assert!(groups[0].glass.is_some(), "at {opacity}");
+                    assert_eq!(groups[0].alpha, opacity);
+                    assert!(scene.liquid_glass_regions.is_empty(), "at {opacity}");
+                    let content = scene.groups[groups[0].index].content.borrow();
+                    assert_eq!(content.quads.len(), 1);
+                    assert_eq!(
+                        content.quads[0].background,
+                        crate::red().into(),
+                        "the group fades its content once at {opacity}"
+                    );
+                    let seen = seen.borrow();
+                    assert!(seen.len() >= 2, "at {opacity}");
+                    assert!(
+                        seen.iter().all(|seen| *seen == 1.),
+                        "the content is laid out and painted undimmed at {opacity}: {seen:?}"
+                    );
+                    keys.push(groups[0].key);
+                })
+                .unwrap();
+        }
+        keys.dedup();
+        assert_eq!(keys.len(), 1, "the same native glass stays in place");
+    }
+
+    #[crate::test]
+    fn retained_content_of_glass_shows_its_parents_fade_from_the_first_frame(
+        cx: &mut TestAppContext,
+    ) {
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Place {
+            Plain,
+            Rotated,
+            Clipped,
+            ScrollBlurred,
+        }
+        struct Inner(std::rc::Rc<std::cell::Cell<usize>>);
+        impl Render for Inner {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                self.0.set(self.0.get() + 1);
+                div().size(px(20.)).bg(crate::red())
+            }
+        }
+        struct Blurred(crate::AnyElement);
+        impl Element for Blurred {
+            type RequestLayoutState = ();
+            type PrepaintState = ();
+            fn id(&self) -> Option<ElementId> {
+                None
+            }
+            fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+                None
+            }
+            fn request_layout(
+                &mut self,
+                _: Option<&GlobalElementId>,
+                _: Option<&InspectorElementId>,
+                window: &mut Window,
+                cx: &mut App,
+            ) -> (LayoutId, ()) {
+                (self.0.request_layout(window, cx), ())
+            }
+            fn prepaint(
+                &mut self,
+                _: Option<&GlobalElementId>,
+                _: Option<&InspectorElementId>,
+                _: Bounds<Pixels>,
+                _: &mut (),
+                window: &mut Window,
+                cx: &mut App,
+            ) {
+                self.0.prepaint(window, cx);
+            }
+            fn paint(
+                &mut self,
+                _: Option<&GlobalElementId>,
+                _: Option<&InspectorElementId>,
+                bounds: Bounds<Pixels>,
+                _: &mut (),
+                _: &mut (),
+                window: &mut Window,
+                cx: &mut App,
+            ) {
+                window.with_scroll_blur(bounds, px(16.), px(0.), px(4.), |window| {
+                    self.0.paint(window, cx)
+                });
+            }
+        }
+        struct Outer {
+            inner: crate::Entity<Inner>,
+            fade: f32,
+            own: Option<f32>,
+            place: Place,
+        }
+        impl Render for Outer {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let place = self.place;
+                let tile = div()
+                    .id("tile")
+                    .size(px(60.))
+                    .when_some(self.own, |tile, own| tile.opacity(own))
+                    .when(place == Place::Rotated, |tile| {
+                        tile.rotate(crate::radians(0.3))
+                    })
+                    .glass_surface(crate::GlassSurfaceStyle {
+                        tint: None,
+                        style: LiquidGlassStyle::Clear,
+                    })
+                    .child(
+                        div()
+                            .when(place == Place::Clipped, |child| child.ml(px(80.)))
+                            .child(self.inner.clone()),
+                    );
+                let tile = div()
+                    .size_full()
+                    .when(place == Place::Clipped, |clip| clip.overflow_hidden())
+                    .child(
+                        div()
+                            .when(place == Place::Clipped, |shift| shift.ml(px(-70.)))
+                            .child(tile),
+                    );
+                div().size_full().p(px(80.)).opacity(self.fade).child(
+                    if place == Place::ScrollBlurred {
+                        Blurred(tile.into_any_element()).into_any_element()
+                    } else {
+                        tile.into_any_element()
+                    },
+                )
+            }
+        }
+        fn shown(scene: &crate::Scene, alpha: f32, found: &mut Vec<f32>) {
+            let is_red =
+                |color: crate::Hsla| color.opacity(0.) == crate::red().opacity(0.) && color.a > 0.;
+            let quads = scene.quads.iter().map(|quad| quad.background);
+            let paths = scene.paths.iter().map(|path| path.paint.color);
+            found.extend(
+                quads
+                    .chain(paths)
+                    .filter_map(|background| background.as_solid())
+                    .filter(|color| is_red(*color))
+                    .map(|color| color.a * alpha),
+            );
+            for group in &scene.groups {
+                shown(&group.content.borrow(), alpha * group.alpha, found);
+            }
+        }
+        let mut wrong = Vec::new();
+        for place in [
+            Place::Plain,
+            Place::Rotated,
+            Place::Clipped,
+            Place::ScrollBlurred,
+        ] {
+            for own in [None, Some(0.5)] {
+                let renders = std::rc::Rc::new(std::cell::Cell::new(0));
+                let window = cx.add_window(|_, cx| Outer {
+                    inner: cx.new(|_| Inner(renders.clone())),
+                    fade: 1.,
+                    own,
+                    place,
+                });
+                let platform = cx.test_window(window.into());
+                platform.set_composites_liquid_glass(true);
+                platform.set_composites_visual_effects(true);
+                window
+                    .update(cx, |_, window, cx| {
+                        window.set_background_appearance(WindowBackgroundAppearance::LiquidGlass);
+                        cx.notify();
+                    })
+                    .unwrap();
+                cx.run_until_parked();
+                window.update(cx, |_, _, cx| cx.notify()).unwrap();
+                cx.run_until_parked();
+                let settled = renders.get();
+                for fade in [1., 0., 0., 0.5, 0.5, 0., 1.] {
+                    let found = window
+                        .update(cx, |view, _, cx| {
+                            view.fade = fade;
+                            cx.notify();
+                        })
+                        .and_then(|_| {
+                            window.update(cx, |_, window, _| {
+                                let mut found = Vec::new();
+                                shown(&window.rendered_frame.scene, 1., &mut found);
+                                found
+                            })
+                        })
+                        .unwrap();
+                    let expected = fade * own.unwrap_or(1.);
+                    if found.iter().any(|alpha| (alpha - expected).abs() > 0.001)
+                        || (expected > 0. && found.is_empty())
+                    {
+                        wrong.push(format!(
+                            "{place:?} own {own:?} at {fade}: shown {found:?}, not {expected}"
+                        ));
+                    }
+                    cx.run_until_parked();
+                }
+                if renders.get() != settled {
+                    wrong.push(format!(
+                        "{place:?} own {own:?}: rebuilt {} times",
+                        renders.get() - settled
+                    ));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
     struct ImplicitPanes {
         opacity: f32,
     }

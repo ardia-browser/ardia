@@ -1337,7 +1337,9 @@ impl AppCoordinator {
     fn playing_tabs(bridge: &crate::coordinator::Bridge, state: &BrowserState) -> HashSet<TabId> {
         let sessions = bridge.media.book.sessions.iter();
         let mut playing: HashSet<TabId> = sessions
-            .filter(|(tab, session)| session.now.is_playing() && state.tabs.contains_key(*tab))
+            .filter(|(tab, session)| {
+                session.now.any_frame_playing() && state.tabs.contains_key(*tab)
+            })
             .map(|(tab, _)| tab.clone())
             .collect();
         let mut live = bridge.lifecycle.live_audible.lock();
@@ -1998,6 +2000,7 @@ pub(crate) mod tests {
     use state::model::TabPage;
     use state::{ProfileId, WindowId};
 
+    mod frame_playback;
     mod pip;
     mod unused_clock;
     mod woken_tabs;

@@ -375,6 +375,18 @@
     lastNowPlaying = { key, position: state ? state.position : 0, at: now, playing: !!state && state.playbackState === "playing", rate: (state && state.playbackRate) || 1 };
     send("nowPlaying", state && { ...state, timestamp: now });
   }, 100);
+  if (!isTop) {
+    window.addEventListener(
+      "pagehide",
+      guard((e) => {
+        if (!e.isTrusted || !lastNowPlaying) return;
+        lastNowPlaying = null;
+        send("nowPlaying", null);
+      }),
+      true,
+    );
+    window.addEventListener("pageshow", guard((e) => e.isTrusted && e.persisted && reportNowPlaying()), true);
+  }
   let blockAutoplay = false;
   let usedHere = false;
   const noteUse = (e) => {

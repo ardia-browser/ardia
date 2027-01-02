@@ -14,7 +14,7 @@ impl Bridge {
             *uses.entry(tab.clone()).or_default() |= TabUse::PICTURE_IN_PICTURE;
         }
         for (tab, session) in &self.media.book.sessions {
-            if session.now.is_playing() {
+            if session.now.any_frame_playing() {
                 *uses.entry(tab.clone()).or_default() |= TabUse::PLAYING;
             }
         }

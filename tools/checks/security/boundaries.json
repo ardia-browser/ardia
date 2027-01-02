@@ -539,7 +539,7 @@
       "id": "page-script-message-count:crates/engine/src/page_script.js",
       "source": "page",
       "guard": "The script the Mac app injects. Every send or post call, including those with a kind computed at run time; each literal kind has its own row. The count changes when a send is added, so a new one gets reviewed",
-      "count": 41,
+      "count": 42,
       "checks": [
         "crates/engine/src/page_script.js"
       ]
@@ -951,7 +951,7 @@
       "id": "page-script-listener-count:crates/engine/src/page_script.js",
       "source": "page",
       "guard": "The script the Mac app injects. Listener calls excluding aliases supplied through object arguments. Each event type has its own row",
-      "count": 82,
+      "count": 84,
       "checks": [
         "crates/engine/src/page_script.js"
       ]

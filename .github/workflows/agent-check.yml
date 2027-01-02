@@ -79,7 +79,9 @@ jobs:
             [[ "$AGENT_DOWNLOAD_LIST" =~ ^$one(\ $one)*$ ]] || { echo "::error::downloads must be RUN_ID/NAME separated by single spaces"; exit 1; }
           fi
       - name: Download artifacts of other runs
+        id: downloads
         if: inputs.downloads != ''
+        background: true
         timeout-minutes: 20
         env:
           GH_TOKEN: ${{ github.token }}
@@ -185,6 +187,16 @@ jobs:
             echo "CARGO_PROFILE_DEV_OPT_LEVEL=0"
           } >> "$GITHUB_ENV"
           echo "$sticky/cargo/bin" >> "$GITHUB_PATH"
+      - name: Linux dev packages
+        id: linux-dev-packages
+        if: runner.os == 'Linux'
+        background: true
+        timeout-minutes: 6
+        run: |
+          if [ -n "${AGENT_APT_CACHE:-}" ]; then
+            .agent-check-tools/scripts/ci/linux-dev-packages.sh "$AGENT_APT_CACHE"
+          fi
+          .agent-check-tools/scripts/ci/linux-dev-packages.sh --runtime "$RUNNER_TEMP/desktop-apt"
       - id: linux-cargo-cache
         if: inputs.runner == 'ubuntu' && steps.layout.outputs.legacy != 'true'
         timeout-minutes: 5
@@ -275,14 +287,7 @@ jobs:
           } catch {
             Write-Host "Defender exclusions unavailable: $($_.Exception.Message)"
           }
-      - name: Linux dev packages
-        if: runner.os == 'Linux'
-        timeout-minutes: 6
-        run: |
-          if [ -n "${AGENT_APT_CACHE:-}" ]; then
-            .agent-check-tools/scripts/ci/linux-dev-packages.sh "$AGENT_APT_CACHE"
-          fi
-          .agent-check-tools/scripts/ci/linux-dev-packages.sh --runtime "$RUNNER_TEMP/desktop-apt"
+      - wait: linux-dev-packages
       - name: Toolchain
         timeout-minutes: 15
         run: |
@@ -331,6 +336,7 @@ jobs:
         timeout-minutes: 5
         with:
           python-version: '3.12'
+      - wait: downloads
       - name: Unpack artifacts of other agent checks
         if: inputs.downloads != ''
         timeout-minutes: 10

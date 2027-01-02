@@ -211,6 +211,16 @@ function isGatedBase64Decode(stmt) {
   return false;
 }
 
+function countDecodeCalls(node) {
+  let count = 0;
+  const visit = (cur) => {
+    if (isCall(cur, "decodeBase64")) count += 1;
+    ts.forEachChild(cur, visit);
+  };
+  visit(node);
+  return count;
+}
+
 function reassignsScript(node) {
   let found = false;
   const visit = (cur) => {
@@ -334,13 +344,30 @@ function checkCmdEval(sf, fn, found) {
     return;
   }
   const srcIf = topStmts[srcIndex];
+  const beforeDecodes = topStmts.slice(0, srcIndex).reduce((sum, stmt) => sum + countDecodeCalls(stmt), 0);
+  const thenDecodes = countDecodeCalls(srcIf.thenStatement);
+  const elseDecodes = countDecodeCalls(srcIf.elseStatement);
   const afterStmts = topStmts.slice(srcIndex + 1);
+  const afterDecodes = afterStmts.reduce((sum, stmt) => sum + countDecodeCalls(stmt), 0);
   const postAt = afterStmts.findIndex((stmt) => isGatedBase64Decode(stmt));
-  const postOk = postAt >= 0 && !afterStmts.slice(postAt + 1).some((stmt) => reassignsScript(stmt));
+  const postOk =
+    beforeDecodes === 0 &&
+    thenDecodes === 0 &&
+    elseDecodes === 0 &&
+    afterDecodes === 1 &&
+    postAt >= 0 &&
+    !afterStmts.slice(postAt + 1).some((stmt) => reassignsScript(stmt));
   const bothBranchesOk =
+    beforeDecodes === 0 &&
+    thenDecodes === 1 &&
+    elseDecodes === 1 &&
+    afterDecodes === 0 &&
     blockContainsGatedDecodeLast(srcIf.thenStatement) &&
     blockContainsGatedDecodeLast(srcIf.elseStatement) &&
     !afterStmts.some((stmt) => reassignsScript(stmt));
+  if (beforeDecodes > 0 || ((thenDecodes > 0 || elseDecodes > 0) && afterDecodes > 0) || thenDecodes > 1 || elseDecodes > 1 || afterDecodes > 1) {
+    found.push("cmdEval must not decode base64 more than once on any path");
+  }
   if (!postOk && !bothBranchesOk) {
     found.push("cmdEval must decode base64 for both stdin and positional scripts before page access");
   }
@@ -599,15 +626,11 @@ test("the pagejs AST invariant accepts the fixture and equivalent valid forms", 
     checkPageJs(FIXTURE.replace('if (options["base64"]) script = decodeBase64(script);', 'script = options["base64"] ? decodeBase64(script) : script;')),
     [],
   );
-  assert.deepEqual(
-    checkPageJs(
-      FIXTURE
-        .replace('script = ctx.stdin || "";', '{ script = ctx.stdin || ""; if (options["base64"]) script = decodeBase64(script); }')
-        .replace('script = args.join(" ");', 'script = args.join(" ");\n    if (options["base64"]) script = decodeBase64(script);')
-        .replace('  if (options["base64"]) script = decodeBase64(script);\n', ""),
-    ),
-    [],
-  );
+  const splitFixture = FIXTURE
+    .replace('  if (options["base64"]) script = decodeBase64(script);\n', "")
+    .replace('script = ctx.stdin || "";', '{ script = ctx.stdin || ""; if (options["base64"]) script = decodeBase64(script); }')
+    .replace('script = args.join(" ");', 'script = args.join(" ");\n    if (options["base64"]) script = decodeBase64(script);');
+  assert.deepEqual(checkPageJs(splitFixture), []);
   assert.deepEqual(
     checkPageJs(FIXTURE.replace('if (args.length !== 1) throw new Usage("usage");', 'need(args, 1, "usage");\n  if (args.length > 1) throw new Usage("usage");')),
     [],
@@ -641,6 +664,21 @@ test("the pagejs AST invariant rejects regressions across eval, base64 decoding,
       "decodeBase64 dead false gate",
       'if (options["base64"]) script = decodeBase64(script);',
       'if (false && options["base64"]) script = decodeBase64(script);',
+    ],
+    [
+      "double-decode stdin (then branch plus shared decode)",
+      '  if (options["stdin"] || (args.length === 0 && ctx.stdin)) script = ctx.stdin || "";',
+      '  if (options["stdin"] || (args.length === 0 && ctx.stdin)) { script = ctx.stdin || ""; if (options["base64"]) script = decodeBase64(script); }',
+    ],
+    [
+      "double-decode positional (else branch plus shared decode)",
+      '    script = args.join(" ");',
+      '    script = args.join(" ");\n    if (options["base64"]) script = decodeBase64(script);',
+    ],
+    [
+      "double-decode shared twice",
+      '  if (options["base64"]) script = decodeBase64(script);',
+      '  if (options["base64"]) script = decodeBase64(script);\n  if (options["base64"]) script = decodeBase64(script);',
     ],
     [
       "cmdEval missing stdin/positional conflict guard",

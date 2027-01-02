@@ -378,8 +378,12 @@ Each area is its own file in `control_ops`: `pins.rs`, `favicons.rs`, `shared_fo
 - **Shared folders** (`shared_folders.rs`). `sharedFolders.list` reads the sidebar's folders backed by a folder on
   disk, with each one's path, file URL (null when the path has none), groups, link count and sync state; nothing over
   the socket writes to a shared folder yet (see Next). A group bound to a shared folder syncs to disk whenever its links
-  change, so the socket leaves those groups alone. Each method that could change one asks first (`FolderGuard`) and
-  answers `refused` ("shared folder groups change only from the sidebar", or a message that says what to do instead):
+  change, so the socket leaves those groups alone. Every action a request dispatches is first tried on a copy of the
+  state (`guarding` and `refuse_shared_change`). If it would change a shared folder's links, names, order or members, it
+  isn't dispatched and the request answers `refused` ("shared folder groups change only from the sidebar"). This covers
+  `run`, `eval_command`, `apply` and every method that answers at once. Opening links (`open_url`, `open_urls`,
+  `open_window`) is left out, because an Air Traffic rule the user made may send a link into a shared folder. These also
+  refuse by the tab or group they name, even when the links would stay the same:
   - `apply`: every op that touches the group's tree, and a move, pin, close or regroup that would empty it (`run_op`,
     `refuse_kept_open` and `guard_emptied` in `control_apply.rs`);
   - `pins.createFolder` and `pins.addToFolder` for a member (`into_folder_checks` in `control_ops/pins.rs`);
@@ -387,6 +391,7 @@ Each area is its own file in `control_ops`: `pins.rs`, `favicons.rs`, `shared_fo
     (`shared_link_refusal` in `control_tabs.rs`);
   - `run` `closeTab`, `closeTabGroup` and `replacePinnedUrl` when the tab or its group is in a shared folder's tree
     (`shared_run_refusal`, counted in `cli_run_shared_folder_refusals`);
+  - `close_tab`, `splits.create` and `offscreen` for a member (`check_tab` in `control_ops/shared_folders.rs`);
   - `profiles.delete` of a profile that has a shared folder (`control_ops/profiles.rs`);
   - `airTraffic.addRule`, `updateRule` and `setFallback` for a group in a shared folder's tree
     (`control_ops/air_traffic.rs`).
@@ -397,8 +402,8 @@ Each area is its own file in `control_ops`: `pins.rs`, `favicons.rs`, `shared_fo
   and Air Traffic also check the pinned groups saved for a profile with no open window. If a profile gains a shared
   folder while its deletion question is open, confirming answers `refused` and cancelling answers `{"deleted": false}`.
 
-  There is no check after the fact: a new method that can change a group's links needs its own refusal here. Deleting
-  the group itself, from anywhere, still asks the person first (`guard_shared_removal` in `shared_folders/actions.rs`).
+  A method that changes state after it has returned (a task it spawned, or a command the window runs later) is outside
+  that check, so it needs its own: `check_tab`, or its action in `run_by_window`. Deleting the group itself, from anywhere, still asks the person first (`guard_shared_removal` in `shared_folders/actions.rs`).
 - **Live folders** (`control_ops/live.rs`, `live/`). `create` refuses a source that isn't connected (connecting asks for tokens and a
   browser sign-in, so it stays in Settings › Automations); `remove` is Delete Live Folder and closes its tabs, as the
   menu does. Account tokens are never read. `create` checks the name and sources before saving anything, and with no

@@ -24,3 +24,34 @@ test("sync and its shared folders appear under one lock, so no reader sees sync 
   const writes = rust(`${app}/sync_engine`).flatMap((path) => production(read(path)).match(/\bbridge(?:\.lock\(\))?\.(?:sync_engine|shared_folders) = /g) ?? []);
   assert.deepEqual(writes, [], "set sync_engine and shared_folders together in install");
 });
+
+const DISPATCH = `${app}/coordinator/dispatch.rs`;
+const LATE_WRITERS = ["downloads", "focus", "handoff", "history", "offscreen", "profiles", "windows"];
+const gated = (body, write) => {
+  const at = body.indexOf("self.refuse_shared_change(&action)");
+  return at >= 0 && at < body.search(write);
+};
+const directWrites = (text) => production(text).match(/\bstore(?:\(\))?\s*\.(?:dispatch\w*|edit|replace\w*)\(|\bdispatch_(?:to_store|quietly_if)\(|\bcommit_action\(/g) ?? [];
+
+test("every action the ardia command dispatches is checked against shared folders first (#21287)", () => {
+  const dispatch = production(read(DISPATCH));
+  for (const name of ["dispatch_action", "dispatch_quietly"]) assert.ok(gated(functionBody(dispatch, name), /self\.(?:note_close_request|show_held_windows_focused_by|dispatch_to_store)\(/), `${name} checks before it does anything`);
+  assert.ok(!gated("self.dispatch_to_store(action); self.refuse_shared_change(&action)?;", /self\.dispatch_to_store\(/));
+  const ipc = production(read(`${app}/ipc.rs`));
+  const answer = functionBody(ipc, "answer_control_with_activation");
+  assert.match(answer, /if crate::launch_open::opens_launch_links\(method\) \{\s*return answer\(\);\s*\}\s*crate::control_ops::shared_folders::guarding\(answer\)\s*\}?\s*$/);
+  assert.equal(rust(app).flatMap((path) => production(read(path)).match(/\.answer_admitted\(/g) ?? []).length, 1, "answer_admitted runs only inside guarding");
+  const batch = production(read(`${app}/control_apply/batch.rs`));
+  assert.equal(batch.match(/\.run_op\(/g)?.length, batch.match(/guarding\(\|\| runner\.run_op\(/g)?.length, "each apply operation runs inside guarding");
+  assert.match(functionBody(production(read(`${app}/menu_bridge.rs`)), "for_ui"), /self\.refuse_shared_change_by_window\(command, &window\)\?;[\s\S]*Action::SetPopover/);
+});
+
+test("no command handler writes the store past the shared folder check (#21287)", () => {
+  assert.equal(directWrites("fn f() { c.store().dispatch(a); c.store.edit(f); store.replace(s); c.dispatch_to_store(a); }").length, 4);
+  assert.deepEqual(directWrites("fn f() { c.dispatch_action(a)?; c.dispatch_quietly(a); }"), []);
+  const handlers = rust(app).filter(handler);
+  assert.deepEqual(handlers.filter((path) => directWrites(read(path)).length), [], "use dispatch_action or dispatch_quietly");
+  const late = handlers.filter((path) => /\/control_ops\/\w+\.rs$/.test(path) && /\bLater\(\w+\)/.test(production(read(path))) && /\bdispatch_(?:action|quietly)\(/.test(production(read(path))));
+  assert.deepEqual(late.map((path) => path.match(/(\w+)\.rs$/)[1]).sort(), LATE_WRITERS, "a handler that answers later writes outside guarding: call FolderGuard first if it can change a folder, then list it here");
+  assert.match(functionBody(production(read(`${app}/control_ops/offscreen.rs`)), "take_off_screen"), /\.check_tab\([\s\S]*Action::ForgetTabs/);
+});

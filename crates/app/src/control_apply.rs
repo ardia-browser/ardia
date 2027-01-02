@@ -70,6 +70,13 @@ fn quoted(text: &str) -> String {
 }
 
 type Done<T> = Result<T, OpError>;
+
+impl From<crate::ipc::ControlError> for OpError {
+    fn from(error: crate::ipc::ControlError) -> Self {
+        err(error.code, error.message)
+    }
+}
+
 type ScopeFn<'s, R> = dyn Fn(&R) -> Done<NameScope> + 's;
 
 #[derive(Clone, Debug, Default, PartialEq)]

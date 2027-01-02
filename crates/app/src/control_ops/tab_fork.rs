@@ -101,9 +101,12 @@ fn close_quietly(c: &AppCoordinator, tabs: Vec<TabId>) -> Result<(), String> {
                 .map(|page| (page, LeaveState::Confirmed)),
         );
     }
-    crate::close_warnings::without_warnings(|| c.dispatch_action(Action::ForgetTabs { tabs }))
-        .map(drop)
-        .map_err(|problem| format!("closing it failed: {problem}"))
+    super::shared_folders::guarding(|| {
+        crate::close_warnings::without_warnings(|| c.dispatch_action(Action::ForgetTabs { tabs }))
+            .map(drop)
+            .map_err(|problem| failed(problem.to_string()))
+    })
+    .map_err(|problem| format!("closing it failed: {}", problem.message))
 }
 
 fn clone_tab(c: &AppCoordinator, connection: u64, params: &Value) -> Result<Value, ControlError> {

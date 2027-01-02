@@ -270,6 +270,7 @@ impl AppCoordinator {
     ) -> Result<CommandOutcome, String> {
         let window = window.ok_or("there's no window to show it in")?;
         self.finish_switch_before_command(&window, command);
+        self.refuse_shared_change_by_window(command, &window)?;
         let name = match arg {
             Some(arg) => format!("command:{command}:{arg}"),
             None => format!("command:{command}"),

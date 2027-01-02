@@ -6,9 +6,7 @@ use state::model::{TabPin, TileFolder};
 use state::tabs::Tab;
 use state::{BrowserState, TabId, WindowId};
 
-use super::kit::{
-    NORMAL, act, bad, didnt, expect, no_window, now, refused, tab_of, window_or_focused,
-};
+use super::kit::{NORMAL, act, bad, didnt, expect, no_window, now, tab_of, window_or_focused};
 use super::schema;
 use super::shared_folders::FolderGuard;
 use super::table::{SocketMethod, method};
@@ -183,13 +181,8 @@ fn into_folder_checks(c: &AppCoordinator, tabs: &[TabId]) -> Result<(), ControlE
         )));
     }
     let folders = FolderGuard::new(c);
-    if let Some(root) = tabs.iter().find_map(|t| folders.tab_root(&s, t.as_str())) {
-        return Err(refused(folders.message(format!(
-            "Group {root} is a shared folder; {}.",
-            crate::control_apply::SHARED_GROUPS_SIDEBAR_ONLY
-        ))));
-    }
-    Ok(())
+    tabs.iter()
+        .try_for_each(|t| folders.check_tab(&s, t.as_str()))
 }
 
 fn create_folder(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {

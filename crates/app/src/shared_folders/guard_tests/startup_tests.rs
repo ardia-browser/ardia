@@ -1,6 +1,6 @@
 use super::*;
 
-fn refusal(error: crate::ipc::ControlError, loading: bool, method: &str) {
+pub(super) fn refusal(error: crate::ipc::ControlError, loading: bool, method: &str) {
     assert_eq!(error.code, "refused", "{method}: {error:?}");
     assert!(
         error.message.contains("shared folder"),

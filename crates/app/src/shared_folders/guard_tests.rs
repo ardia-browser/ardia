@@ -317,4 +317,5 @@ fn the_ardia_command_refuses_to_replace_the_link_of_a_shared_tab() {
     mac.app.begin_shutdown();
 }
 
+mod command_tests;
 mod startup_tests;

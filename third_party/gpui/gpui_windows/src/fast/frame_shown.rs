@@ -80,7 +80,7 @@ mod tests {
     use crate::fast::layers::tests::create_device;
 
     #[test]
-    fn a_window_retries_its_first_frame_without_input_and_parks_after_repeated_failures() {
+    fn a_window_awaits_up_to_three_retries_and_resets_after_a_present() {
         crate::fast::title_bar_pointer_tests::with_window(|window, hwnd| {
             let native = crate::window::window_from_hwnd(hwnd).unwrap();
             let scene = gpui::Scene::default();

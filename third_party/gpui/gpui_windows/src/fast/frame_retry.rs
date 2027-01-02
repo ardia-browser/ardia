@@ -25,7 +25,7 @@ mod tests {
     use super::FrameRetry;
 
     #[test]
-    fn only_the_last_three_consecutive_refusals_can_keep_a_window_awake() {
+    fn only_the_first_three_consecutive_refusals_can_keep_a_window_awake() {
         for outcomes in 0..1u16 << 10 {
             let retry = FrameRetry::default();
             let mut last_success = 0;

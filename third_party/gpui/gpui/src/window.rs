@@ -13865,7 +13865,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn test_a_skipped_frame_the_platform_awaits_is_presented_on_the_next_request(
+    fn test_a_skipped_frame_retries_until_presented_or_the_platform_stops_waiting(
         cx: &mut TestAppContext,
     ) {
         cx.app.borrow_mut().mode = crate::app::GpuiMode::Production;
@@ -13890,18 +13890,33 @@ mod tests {
         window
             .update(cx, |_, window, _| window.refresh())
             .expect("window");
-        platform_window.simulate_frame_request(presenting);
+        assert!(platform_window.simulate_scheduled_frame());
         assert!(frames.borrow().is_empty());
 
         platform_window.set_skips_draws(false);
-        platform_window.simulate_frame_request(RequestFrameOptions::default());
+        assert!(platform_window.simulate_scheduled_frame());
         assert_eq!(
             frames.borrow().len(),
             1,
             "a frame the platform awaits is presented without new demand"
         );
-        platform_window.simulate_frame_request(RequestFrameOptions::default());
+        platform_window.simulate_scheduled_frame();
         assert_eq!(frames.borrow().len(), 1, "and only until it is presented");
+        assert!(!platform_window.simulate_scheduled_frame());
+
+        platform_window.set_skips_draws(true);
+        window
+            .update(cx, |_, window, _| window.refresh())
+            .expect("window");
+        for _ in 0..3 {
+            assert!(platform_window.simulate_scheduled_frame());
+        }
+        platform_window.set_awaits_skipped_frames(false);
+        assert!(platform_window.simulate_scheduled_frame());
+        platform_window.set_skips_draws(false);
+        platform_window.simulate_scheduled_frame();
+        assert!(!platform_window.simulate_scheduled_frame());
+        assert_eq!(frames.borrow().len(), 1);
     }
 
     #[gpui::test]

@@ -295,6 +295,13 @@ function listed(marker: string): Listed {
 }
 
 const MAX_PS_BYTES = 256 * 1024 * 1024;
+const PROC_READ_CONCURRENCY = 16;
+const IGNORED_PROC_ERRORS = new Set(["ENOENT", "ESRCH", "EACCES", "EPERM", "ENOTDIR"]);
+
+function isIgnoredProcError(error: unknown): boolean {
+  const code = errorCode(error);
+  return code !== undefined && IGNORED_PROC_ERRORS.has(code);
+}
 
 async function listedAllAsync(): Promise<{ rows: ProcessRow[]; failure: string | undefined }> {
   if (process.platform === "darwin") {
@@ -333,22 +340,44 @@ async function listedAllAsync(): Promise<{ rows: ProcessRow[]; failure: string |
     });
   }
   try {
-    const names = await readdir("/proc");
+    const names = (await readdir("/proc")).filter((name) => /^\d+$/.test(name) && Number(name) !== process.pid);
     const rows: ProcessRow[] = [];
-    await Promise.all(names.map(async (name) => {
-      if (!/^\d+$/.test(name)) return;
-      const pid = Number(name);
-      if (pid === process.pid) return;
-      const [exe, cmdline, environ] = await Promise.all([
-        readlink(`/proc/${name}/exe`).catch(() => ""),
-        readFile(`/proc/${name}/cmdline`).catch(() => null),
-        readFile(`/proc/${name}/environ`).catch(() => null),
-      ]);
-      if (cmdline === null || environ === null) return;
-      const words = Buffer.concat([cmdline, Buffer.from(" "), environ]).toString("utf8").split("\0").join(" ");
-      rows.push({ pid, text: `${exe} ${words}` });
-    }));
-    return { rows, failure: undefined };
+    let next = 0;
+    let failure: string | undefined;
+    const worker = async () => {
+      while (failure === undefined) {
+        const index = next;
+        if (index >= names.length) return;
+        next += 1;
+        const name = names[index]!;
+        let exe = "";
+        try {
+          exe = await readlink(`/proc/${name}/exe`);
+        } catch (error) {
+          if (!isIgnoredProcError(error)) {
+            failure ??= error instanceof Error ? error.message : String(error);
+            return;
+          }
+        }
+        let cmdline: Buffer;
+        let environ: Buffer;
+        try {
+          cmdline = await readFile(`/proc/${name}/cmdline`);
+          environ = await readFile(`/proc/${name}/environ`);
+        } catch (error) {
+          if (!isIgnoredProcError(error)) {
+            failure ??= error instanceof Error ? error.message : String(error);
+            return;
+          }
+          continue;
+        }
+        const words = Buffer.concat([cmdline, Buffer.from(" "), environ]).toString("utf8").split("\0").join(" ");
+        rows.push({ pid: Number(name), text: `${exe} ${words}` });
+      }
+    };
+    const width = Math.min(PROC_READ_CONCURRENCY, Math.max(1, names.length));
+    await Promise.all(Array.from({ length: width }, worker));
+    return { rows, failure };
   } catch (error) {
     return { rows: [], failure: error instanceof Error ? error.message : String(error) };
   }
@@ -1018,7 +1047,12 @@ export async function runSide(install: Install, kase: Case, box: string, spawner
     throw new UnsafeCase(`case ${kase.id}: ardia feedback with a release build would post to ardia.dev; run the runner on a checkout build`);
   }
   const build = PARITY_BUILD;
-  const sharedStubs = kase.helpers.size === 0 && !kase.env.has("ARDIA_PARITY_BOX") && !kase.files.some(([rel]) => rel === "stubs" || rel.startsWith("stubs/"));
+  const sharedStubs =
+    kase.helpers.size === 0 &&
+    !kase.env.has("ARDIA_PARITY_BOX") &&
+    !kase.env.has("EDITOR") &&
+    !kase.env.has("VISUAL") &&
+    !kase.files.some(([rel]) => rel === "stubs" || rel.startsWith("stubs/"));
   const places = materialize(box, kase, build, sharedStubs);
   const control = kase.control;
   let fake: FakeArdia | undefined;

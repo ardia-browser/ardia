@@ -31,7 +31,7 @@ fn settled(cx: &mut TestAppContext) -> Browser {
     browser
 }
 
-fn settle(browser: &Browser, cx: &mut TestAppContext) {
+pub(super) fn settle(browser: &Browser, cx: &mut TestAppContext) {
     for _ in 0..SETTLE_FRAMES {
         step(browser, cx, FRAME);
     }
@@ -85,6 +85,52 @@ fn a_pane_redrawn_on_its_own_leaves_the_browser_window_spliced(cx: &mut TestAppC
             0,
             "a pane redrawn on its own splices the browser window around it"
         );
+    }
+}
+
+#[gpui::test]
+fn open_toolbar_panels_follow_their_buttons_when_the_window_widens(cx: &mut TestAppContext) {
+    use state::settings::SettingsPatch;
+
+    let _clock = SteppedClock::start();
+    for (button, panel) in [
+        ("url-site-controls", "site-controls"),
+        ("url-zoom", "site-zoom-panel"),
+        ("url-popups", "site-blocked-popups"),
+    ] {
+        let browser = Browser::open(cx);
+        let tab = browser.new_tab(cx, "https://example.com/");
+        browser.patch(
+            cx,
+            SettingsPatch::new()
+                .set("addressBar", "toolbar")
+                .set("addressBarButtons", "always"),
+        );
+        browser.act(
+            cx,
+            state::Action::SetZoom {
+                tab: tab.clone(),
+                zoom: 1.25,
+            },
+        );
+        super::split_pane_handle::block_popup(&browser, &tab);
+        let resize = |cx: &mut TestAppContext, width| {
+            cx.simulate_window_resize(browser.handle.into(), gpui::size(px(width), px(800.)));
+        };
+        resize(cx, 1000.);
+        browser.click(cx, button);
+        super::support::hover(&mut browser.visual(cx), gpui::point(px(500.), px(500.)));
+        settle(&browser, cx);
+        let button_x = browser.drawn(cx, button).left();
+        let panel_x = browser.drawn(cx, panel).left();
+
+        resize(cx, 1280.);
+        step(&browser, cx, FRAME);
+        step(&browser, cx, FRAME);
+        let moved = browser.drawn(cx, button).left() - button_x;
+        assert_eq!(moved, px(280.), "{button}");
+        assert_eq!(browser.drawn(cx, panel).left() - panel_x, moved, "{panel}");
+        browser.remove_window(cx);
     }
 }
 

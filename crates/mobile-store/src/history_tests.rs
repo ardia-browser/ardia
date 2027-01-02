@@ -305,3 +305,51 @@ fn mobile_history_strips_bidi_overrides_on_write_and_legacy_read() {
         "Invoice 1234"
     );
 }
+
+#[test]
+fn small_and_large_summaries_skip_pure_bidi_legacy_titles() {
+    let url = "https://invoice.example/";
+    let only_bidi_url = "https://only-bidi.example/";
+    let mut conn = Connection::open_in_memory().unwrap();
+    crate::schema::migrate(&mut conn).unwrap();
+    conn.execute(
+        "INSERT INTO visits (id, url, title, visited_ms, space_id, transition) VALUES (?1, ?2, ?3, ?4, NULL, 'link')",
+        params![1, url, "Invoice", 10],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO visits (id, url, title, visited_ms, space_id, transition) VALUES (?1, ?2, ?3, ?4, NULL, 'link')",
+        params![2, url, "\u{202e}\u{2066}", 20],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO visits (id, url, title, visited_ms, space_id, transition) VALUES (?1, ?2, ?3, ?4, NULL, 'link')",
+        params![3, only_bidi_url, "\u{202e}\u{2066}", 15],
+    )
+    .unwrap();
+
+    let invoice_row = HistoryRow {
+        url: url.to_owned(),
+        title: "Invoice".to_owned(),
+        visits: 2,
+        last_visit_ms: 20,
+    };
+    let only_bidi_row = HistoryRow {
+        url: only_bidi_url.to_owned(),
+        title: String::new(),
+        visits: 1,
+        last_visit_ms: 15,
+    };
+    let wanted = vec![invoice_row.clone(), only_bidi_row.clone()];
+
+    assert_eq!(summary(&conn, 10).unwrap(), wanted);
+    assert_eq!(summary(&conn, MOST_SEEKED_SUMMARY + 1).unwrap(), wanted);
+    for rows in every_summary(&conn, 10) {
+        assert_eq!(rows, wanted);
+    }
+    assert_eq!(summary_of(&conn, url).unwrap(), Some(invoice_row));
+    assert_eq!(
+        summary_of(&conn, only_bidi_url).unwrap(),
+        Some(only_bidi_row)
+    );
+}

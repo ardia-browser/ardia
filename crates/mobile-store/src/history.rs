@@ -146,13 +146,19 @@ fn newest_first(a: &HistoryRow, b: &HistoryRow) -> std::cmp::Ordering {
 const NEWEST_TITLE: &str = "coalesce((SELECT t.title FROM visits t WHERE t.url = g.url AND t.title <> '' \
      ORDER BY t.visited_ms DESC, t.id DESC LIMIT 1), '')";
 
-fn history_row(row: &Row<'_>) -> rusqlite::Result<HistoryRow> {
-    Ok(HistoryRow {
-        url: row.get(0)?,
-        visits: u32::try_from(row.get::<_, i64>(1)?).unwrap_or(u32::MAX),
-        last_visit_ms: row.get(2)?,
-        title: stored_title(&row.get::<_, String>(3)?),
-    })
+fn newest_clean_title(conn: &Connection, url: &str) -> StoreResult<String> {
+    let mut statement = conn.prepare_cached(
+        "SELECT title FROM visits WHERE url = ?1 AND title <> '' \
+         ORDER BY visited_ms DESC, id DESC",
+    )?;
+    let mut rows = statement.query(params![url])?;
+    while let Some(row) = rows.next()? {
+        let title = stored_title(text_at(row, 0)?);
+        if !title.is_empty() {
+            return Ok(title);
+        }
+    }
+    Ok(String::new())
 }
 
 pub fn summary(conn: &Connection, limit: u32) -> StoreResult<Vec<HistoryRow>> {
@@ -171,8 +177,25 @@ fn summary_by_seek(conn: &Connection, limit: u32) -> StoreResult<Vec<HistoryRow>
           GROUP BY url ORDER BY last_ms DESC, url ASC LIMIT ?1) g \
          ORDER BY g.last_ms DESC, g.url ASC"
     ))?;
-    let rows = statement.query_map(params![limit], history_row)?;
-    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    let mut rows = statement.query(params![limit])?;
+    let mut summary = Vec::new();
+    while let Some(row) = rows.next()? {
+        let url: String = row.get(0)?;
+        let raw_title = text_at(row, 3)?;
+        let title = stored_title(raw_title);
+        let title = if title.is_empty() && !raw_title.is_empty() {
+            newest_clean_title(conn, &url)?
+        } else {
+            title
+        };
+        summary.push(HistoryRow {
+            url,
+            visits: u32::try_from(row.get::<_, i64>(1)?).unwrap_or(u32::MAX),
+            last_visit_ms: row.get(2)?,
+            title,
+        });
+    }
+    Ok(summary)
 }
 
 fn summary_by_scan(conn: &Connection, limit: u32) -> StoreResult<Vec<HistoryRow>> {

@@ -334,8 +334,9 @@ UI
   The shade fades to zero at both ends. Below Standard, `Glass.regular` gets a frost veil. Above Standard,
   `Glass.clear` gets a veil that thins to nothing at Clear. Use `clarityGlass` or `materializedGlass` in
   `ArdiaDesign` for app glass. Reduce Transparency disables the slider and drops both shade and veil.
-- Match Bar to Page picks light or dark bar icons from the page's background, and from `theme-color` only without one. A shop
-  can declare a black `theme-color` over a white page, and white icons disappear on Clear glass there.
+- Match Bar to Page picks light or dark bar icons from `theme-color`, then the page's background. When the two disagree,
+  `PageSurfaceScript` reads what the page paints, and that wins: a shop can declare a black `theme-color` over a white page, where
+  white icons disappear on Clear glass. A page that paints nothing itself keeps its `theme-color` (#21335).
 - Search never offers what is on the clipboard and never reads it, so no paste banner appears from search.
 - Settings search finds single settings as well as pages. `SettingsItem` (`ArdiaSettings/Model`) declares each one
   once: its page, title, tile, search keywords and when it is shown. Pages draw them with `SettingToggle`,

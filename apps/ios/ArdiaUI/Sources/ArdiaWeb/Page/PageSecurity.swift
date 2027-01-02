@@ -30,6 +30,10 @@ nonisolated public enum PageTone: Hashable, Sendable {
     luminance(red: red, green: green, blue: blue) < darkBelow ? .dark : .light
   }
 
+  public static func of(_ color: RGB) -> PageTone {
+    of(red: color.red, green: color.green, blue: color.blue)
+  }
+
   public static func luminance(red: Double, green: Double, blue: Double) -> Double {
     func linear(_ channel: Double) -> Double {
       let value = min(max(channel.isFinite ? channel : 0, 0), 1)

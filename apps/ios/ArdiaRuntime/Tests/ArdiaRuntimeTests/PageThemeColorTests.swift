@@ -16,16 +16,24 @@ import UIKit
     }
   }
 
-  @Test func `the bar follows the page's background, not the brand color it declares`() {
+  @Test("The bar follows what the page paints, and its theme color when it paints nothing", .loadsPages, .timeLimit(.minutes(2)), arguments: [
+    ("#111111", "body { background: #ffffff }", "", PageTone.light),
+    ("#ffffff", "body { background: #111111 }", "", .dark),
+    ("#111111", "#app { background: #111111; height: 2000px }", "<div id='app'></div>", .dark),
+    ("#111111", "body { background: #ffffff } #menu { background: #111111; position: fixed; inset: 0; visibility: hidden }", "<div id='menu'></div>", .light),
+    ("#111111", "", "", .dark),
+  ])
+  func barTone(theme: String, style: String, content: String, tone: PageTone) async throws {
     let session = WebSession(snapshots: TabSnapshotStore(directory: nil), downloads: DownloadCenter(directory: nil), sessions: SessionStateStore(directory: nil))
-    let tab = WebTab(id: "shop", isPrivate: false, url: nil, title: "", session: session)
-    defer { tab.discard() }
-    for (theme, background, tone) in [(UIColor.black, RGB.white, PageTone.light), (.white, .black, .dark)] {
-      tab.themeChanged(theme)
-      tab.state.backgroundColor = background
-      #expect(tab.state.barTone == tone)
-      tab.state.backgroundColor = nil
-      #expect(tab.state.barTone != tone)
-    }
+    let tab = WebTab(id: "shop", isPrivate: true, url: nil, title: "", session: session)
+    tab.makeLive()
+    defer { withExtendedLifetime(session) { tab.discard() } }
+    let view = try #require(tab.webView)
+    view.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+    let html = "<title>Ready</title><meta name='theme-color' content='\(theme)'><style>body { margin: 0 } \(style)</style>\(content)"
+    try PageTitleCommitTests.show("https://shop.example/", html, in: view)
+    try await waitForPage("the \(tone) bar") { tab.state.title == "Ready" && !view.isLoading && tab.state.themeColor != nil && tab.state.barTone == tone }
+    _ = try await view.callAsyncJavaScript(PageSurfaceScript.source, arguments: [:], in: nil, contentWorld: .defaultClient)
+    #expect(tab.state.barTone == tone)
   }
 }

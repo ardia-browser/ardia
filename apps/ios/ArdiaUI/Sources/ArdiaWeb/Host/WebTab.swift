@@ -849,7 +849,9 @@ public final class WebTab: NSObject {
       guard view.url != nil || tab.state.backgroundColor == nil else { return }
       view.backgroundColor = view.underPageBackgroundColor
       let rgb = Self.rgb(view.underPageBackgroundColor.resolvedColor(with: view.traitCollection))
-      if tab.state.backgroundColor != rgb { tab.state.backgroundColor = rgb }
+      guard tab.state.backgroundColor != rgb else { return }
+      tab.state.backgroundColor = rgb
+      tab.measureSurface()
     }
     watch(\.fullscreenState) { tab, view in
       let fullscreen = view.fullscreenState != .notInFullscreen
@@ -1021,6 +1023,20 @@ public final class WebTab: NSObject {
 
   func themeChanged(_ color: UIColor?) {
     state.themeColor = color.flatMap(Self.rgb)
+    measureSurface()
+  }
+
+  private func measureSurface() {
+    guard navigationCounter > 0, let webView = loadedView, let theme = state.themeColor, let background = state.backgroundColor,
+      PageTone.of(theme) != PageTone.of(background) else {
+      state.surfaceColor = nil
+      return
+    }
+    let navigation = navigationCounter
+    webView.callAsyncJavaScript(PageSurfaceScript.source, arguments: [:], in: nil, in: .defaultClient) { [weak self, weak webView] result in
+      guard let self, let webView, self.webView === webView, self.navigationCounter == navigation else { return }
+      self.state.surfaceColor = PageSurfaceScript.color(try? result.get())
+    }
   }
 
   private func receiveMedia(_ message: WKScriptMessage) {
@@ -1285,6 +1301,7 @@ extension WebTab: WKNavigationDelegate {
     movedStep.left()
     navigationCounter &+= 1
     lastCommittedURL = webView.committedURL
+    state.surfaceColor = nil
     if stoppedLoad.committed() { followWebView(webView) }
     finishHistoryStep(navigation, in: webView)
     state.title = Self.title(of: webView)
@@ -1317,6 +1334,7 @@ extension WebTab: WKNavigationDelegate {
     saveState()
     findPageApp()
     reapplyHiddenElements()
+    measureSurface()
     scheduleSnapshot()
   }
 

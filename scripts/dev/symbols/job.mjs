@@ -72,7 +72,11 @@ export function resolve(todo, maps, now, known = []) {
 }
 
 export function summarize(rows) {
-  const by = (key) => rows.reduce((acc, r) => ((acc[r[key]] = (acc[r[key]] ?? 0) + 1), acc), {});
+  const by = (key) =>
+    rows.reduce(
+      (acc, r) => Object.defineProperty(acc, r[key], { value: (Object.hasOwn(acc, r[key]) ? acc[r[key]] : 0) + 1, enumerable: true, writable: true, configurable: true }),
+      {},
+    );
   const builds = new Set(rows.filter((r) => r.source === "none").map((r) => `${r.image} ${r.uuid}`));
   return { frames: rows.length, bySource: by("source"), byImage: by("image"), buildsWithoutSymbols: [...builds].sort() };
 }

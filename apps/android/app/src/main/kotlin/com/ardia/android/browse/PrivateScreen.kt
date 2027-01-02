@@ -2,12 +2,12 @@ package com.ardia.android.browse
 
 import android.app.Activity
 import android.os.Build
+import android.os.Looper
+import android.os.MessageQueue
 import android.view.View
 import android.view.WindowManager
 import android.view.inspector.WindowInspector
 import androidx.annotation.RequiresApi
-import java.util.Collections
-import java.util.WeakHashMap
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -39,17 +39,22 @@ internal object PrivateScreen {
         activity.window.decorView.scrollCaptureHint =
             if (hidden) View.SCROLL_CAPTURE_HINT_EXCLUDE or View.SCROLL_CAPTURE_HINT_EXCLUDE_DESCENDANTS else View.SCROLL_CAPTURE_HINT_AUTO
         matchOpenWindows(activity)
+        val queue = Looper.myQueue()
+        whenIdle?.let(queue::removeIdleHandler)
+        whenIdle = null
+        if (!hidden) return
+        whenIdle = MessageQueue.IdleHandler {
+            if (activity.isDestroyed) whenIdle = null else matchOpenWindows(activity)
+            whenIdle != null
+        }.also(queue::addIdleHandler)
     }
 
-    private val watchedWindows = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
+    private var whenIdle: MessageQueue.IdleHandler? = null
 
     @RequiresApi(Build.VERSION_CODES.S)
     private fun matchOpenWindows(activity: Activity) {
-        val window = activity.window.decorView
-        (WindowInspector.getGlobalWindowViews() + window).forEach { open ->
-            open.scrollCaptureHint = window.scrollCaptureHint
-            if (watchedWindows.add(open)) open.viewTreeObserver.addOnWindowFocusChangeListener { focused -> if (!focused) matchOpenWindows(activity) }
-        }
+        val hint = activity.window.decorView.scrollCaptureHint
+        WindowInspector.getGlobalWindowViews().forEach { it.scrollCaptureHint = hint }
     }
 
     fun hideFromRecents(activity: Activity, hidden: Boolean) {

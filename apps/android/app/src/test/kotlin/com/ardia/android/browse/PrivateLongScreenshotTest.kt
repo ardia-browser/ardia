@@ -67,24 +67,26 @@ class PrivateLongScreenshotTest {
     }
 
     @Test
-    fun aListThePageOpensInItsOwnWindowIsLeftOutTooWhicheverCameFirst() {
-        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
-        fun open() = android.app.AlertDialog.Builder(activity).setItems(Array(60) { "Option $it" }, null).show().window!!.decorView
+    fun aListThatOpensWhileSomethingElseHasTheFocusIsLeftOutWithoutATimer() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        val looper = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        fun open() = android.app.AlertDialog.Builder(activity).setItems(Array(60) { "Option $it" }, null).show().window!!.decorView.also { looper.idleFor(Duration.ofSeconds(1)) }
         val excluded = View.SCROLL_CAPTURE_HINT_EXCLUDE or View.SCROLL_CAPTURE_HINT_EXCLUDE_DESCENDANTS
         val earlier = open()
+        assertEquals(View.SCROLL_CAPTURE_HINT_AUTO, earlier.scrollCaptureHint)
+        PrivateScreen.leaveOutOfLongScreenshots(activity, true)
         PrivateScreen.leaveOutOfLongScreenshots(activity, true)
         assertEquals(excluded, earlier.scrollCaptureHint)
-        fun losesFocus(window: View) {
-            android.view.ViewTreeObserver::class.java.getDeclaredMethod("dispatchOnWindowFocusChange", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(window.viewTreeObserver, false)
-        }
-        val later = open()
-        losesFocus(activity.window.decorView)
-        assertEquals(excluded, later.scrollCaptureHint)
-        val onTop = open()
-        losesFocus(later)
-        assertEquals("a window opened over another one", excluded, onTop.scrollCaptureHint)
+        controller.windowFocusChanged(false)
+        looper.idleFor(Duration.ofMinutes(1))
+        assertEquals("nothing is scheduled while the phone sits there", Duration.ZERO, looper.nextScheduledTaskTime)
+        val behind = open()
+        assertEquals(excluded, behind.scrollCaptureHint)
+        assertEquals("a window over another one", excluded, open().scrollCaptureHint)
         PrivateScreen.leaveOutOfLongScreenshots(activity, false)
-        assertEquals(View.SCROLL_CAPTURE_HINT_AUTO, later.scrollCaptureHint)
+        assertEquals(View.SCROLL_CAPTURE_HINT_AUTO, behind.scrollCaptureHint)
+        assertEquals(View.SCROLL_CAPTURE_HINT_AUTO, open().scrollCaptureHint)
     }
 
     @OptIn(ExperimentalMaterial3Api::class)

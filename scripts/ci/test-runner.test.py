@@ -1220,6 +1220,9 @@ class DiscoveryTest(unittest.TestCase):
             ui_selectors, "ui", "primitives::web_image::platform::tests::a_null_from_image_io_is_never_released",
         ))
         self.assertTrue(gpui.is_selected(
+            ui_selectors, "ui", "primitives::web_image::platform::tests::translucent_icons_shrink_like_every_other_platform",
+        ))
+        self.assertTrue(gpui.is_selected(
             ui_selectors, "ui", "tests::a11y_coverage::old_labels_in_peek",
         ))
         self.assertFalse(gpui.is_selected(

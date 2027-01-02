@@ -4,6 +4,7 @@ import { app, functionBody, production, read, rust, ui } from "../../../scripts/
 
 const FAVICONS = `${app}/favicons.rs`;
 const WEB_IMAGE = `${ui}/primitives/web_image.rs`;
+const WEB_IMAGE_MACOS = `${ui}/primitives/web_image/macos.rs`;
 
 function checkFaviconDecodePath(source) {
   const favicons = production(source(FAVICONS));
@@ -62,6 +63,24 @@ function checkFaviconDecodePath(source) {
     "web_image::decode_bounded must downscale alpha images through premultiplied downscale_rgba",
   );
 
+  const macThumbnail = functionBody(production(source(WEB_IMAGE_MACOS)), "thumbnail");
+  assert.ok(macThumbnail, "the macOS thumbnail exists");
+  assert.match(
+    macThumbnail,
+    /if\s+!\s*has_alpha\s*\|\|\s*width\.max\(height\)\s*<=\s*max_side\s*\{\s*scaled_by_image_io\(&source,\s*max_side\)/,
+    "ImageIO darkens soft edges when it shrinks an image with alpha, so only opaque or already small images may be scaled by it",
+  );
+  assert.equal(
+    macThumbnail.match(/scaled_by_image_io\(&source,\s*max_side\)/g)?.length,
+    1,
+    "no other branch may let ImageIO shrink an image to max_side",
+  );
+  assert.match(
+    macThumbnail,
+    /CGContextSetInterpolationQuality\(context\.0,\s*INTERPOLATION_MEDIUM\)/,
+    "the macOS downscale must average premultiplied pixels like downscale_rgba",
+  );
+
   const floatLanczos = rust("crates").filter((path) => {
     const code = production(source(path));
     return /\bRgba32FImage\b/.test(code) && /\bFilterType::Lanczos3\b/.test(code);
@@ -100,6 +119,21 @@ test("favicon decode stays bounded to target size and avoids Rgba32FImage + Lanc
       WEB_IMAGE,
       "Some(downscale_rgba(&rgba, target_w, target_h))",
       "Some(decoded.thumbnail(max_side, max_side).to_rgba8())",
+    ],
+    [
+      WEB_IMAGE_MACOS,
+      "if !has_alpha || width.max(height) <= max_side {",
+      "if true {",
+    ],
+    [
+      WEB_IMAGE_MACOS,
+      "scaled_by_image_io(&source, width.max(height))?",
+      "scaled_by_image_io(&source, max_side)?",
+    ],
+    [
+      WEB_IMAGE_MACOS,
+      "CGContextSetInterpolationQuality(context.0, INTERPOLATION_MEDIUM);",
+      "",
     ],
   ]) {
     assert.ok(read(path).includes(now), `${path}: ${now}`);

@@ -45,6 +45,7 @@ Hard-won rules and pitfalls for the Rust/GPUI desktop app in `crates/` and `thir
 
 ## Rendering, Color, Shadows, and Glass
 
+- **ImageIO darkens soft edges when it shrinks an image with alpha.** `web_image/macos.rs` therefore draws such images into a premultiplied bitmap itself and uses `CGImageSourceCreateThumbnailAtIndex` only for opaque ones (#21050).
 - **macOS window zoom**. AppKit can run the entire zoom or restore before the main run loop reaches its next before-waiting observer. Reserve a Metal drawable large enough for both sizes before zooming. Keep GPUI layout at the actual window size and present each non-nested resize with its Core Animation transaction. Return to the final drawable size after zoom. The offscreen `--layout-cycle` test checks frame ordering, reuse and parking. Check both directions in a single-window recording because endpoint screenshots miss the snap.
 
 - **macOS resize between frames**. Dragging a tiled window can resize it before GPUI presents again. Keep the last Metal drawable, attached pages and visual effects anchored at the top left. AppKit measures backdrop holes from the bottom, so move them by the host height delta and refit the existing blur views during resize. Leave view creation to the next scene. The offscreen `--layout-cycle` test checks coverage before drawing again.

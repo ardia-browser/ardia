@@ -497,7 +497,7 @@ macOS lists the compiled test binaries directly. Linux shards list the archived 
 All three run exact-name libtest chunks. macOS groups up to 24 tests per process, Linux and Windows up to four.
 On macOS, keep tests that change process-wide state in `MACOS_ISOLATED_TESTS`. These and
 `race_lab::` tests each get a fresh process. The `secret_service` and `bundle_script::` tests share
-one serial lane across build batches. CI runs macOS with `--focused-only`, so its report lists only the tests selected for the Mac.
+one serial lane across build batches. CI runs macOS with `--focused-only`, so its report lists only the tests selected for the Mac. It selects tests in macOS-gated modules, so a pixel test in a shared file never runs on a Mac there. Put the macOS case in the adapter (`web_image/macos.rs`) and assert that it is selected in `scripts/ci/test-runner.test.py`.
 The shard scheduler assigns heavier chunks first to the least loaded shard, accounting for serial tests. A sweep that runs for a minute holds one core while every other test finishes
 around it. Split such a sweep into one test per case or part, with a test that proves the parts still cover every case (`config_matrix`,
 `nested_fold` and `command_routes` show the pattern). Windows runs `race_lab::` chunks first and two at a time.

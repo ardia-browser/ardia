@@ -4,7 +4,7 @@ Hard-won rules and platform traps for the Rust/GPUI desktop app (`crates/`, `thi
 
 ## Fast Checks, Builds & Platform Parity
 
-- **Preview & checks**: `scripts/dev/ui-preview.mjs --watch layout fresh` ([CONTRIBUTING.md](../../CONTRIBUTING.md#preview-a-rust-desktop-view)); `scripts/check/run.sh --touched fmt lint clippy` (fast) / `+ test` (pre-push).
+- **Preview & checks**: `scripts/dev/ui-preview.mjs --watch layout fresh` ([CONTRIBUTING.md](../../CONTRIBUTING.md#preview-a-rust-desktop-view)); `scripts/check/check.sh --touched fmt lint clippy` (fast) / `+ test` (pre-push).
 - **Non-macOS `cfg` paths**: macOS never compiles `cfg(not(target_os = "macos"))` — verify on Linux/Windows CI or `--crates <crate> clippy test`. Never add silent no-op stubs (`silent-platform-answer`).
 - **Cross-platform dialogs**: `UiHost::confirm_attached`, `AppCoordinator::ask_in_window*`, and `AppCoordinator::choose_path` (`crates/app/src/library_actions/dialogs/`, shared state in `crates/app/src/path_picker.rs`).
 - **Ubuntu `app` tests need unlocked Secret Service**: `XDG_DATA_HOME=$(mktemp -d) dbus-run-session -- bash -c 'printf ardia-ci | gnome-keyring-daemon --unlock --components=secrets >/dev/null && exec <test cmd>'`.

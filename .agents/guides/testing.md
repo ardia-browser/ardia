@@ -4,7 +4,7 @@
 
 | Area | Command | Covers |
 | --- | --- | --- |
-| `crates/` (GPUI) | `scripts/check/run.sh --touched fmt lint clippy test` | Format, lint, Clippy, Rust tests (`.agents/guides/desktop-checks.md`) |
+| `crates/` (GPUI) | `scripts/check/check.sh --touched fmt lint clippy test` | Format, lint, Clippy, Rust tests (`.agents/guides/desktop-checks.md`) |
 | Conventions & invariants | `node tools/checks/conventions/conventions.test.mjs` & `node --test tools/checks/invariants.test.mjs` | Conventions, dead doc paths, expiring skips, static invariants (add in `tools/checks/invariants/`; helpers in `scripts/lib/gpui-source.mjs`) |
 | Verus proofs | `pdd-kit tool verus trust --crate crates/sync-merge` | Verus contracts, SPOTs, trust account (`.agents/guides/formal-verification.md`) |
 | Portable / sync / engine / raycast | `pnpm run test:portable:packages`, `cargo test -p sync-core -p sync-vectors`, `node --test "engine/tests/*.test.mjs"`, `node --test integrations/raycast/src/scripts.test.ts` | Shared data, sync fixtures, engine/uBO wiring, AppleScript |
@@ -67,7 +67,7 @@ Launch hidden: `open -g -n --env ARDIA_BACKGROUND=1 --env ARDIA_DATA_DIR=<dir> <
 
 ## GPUI CI
 
-CI tests the whole workspace (`scripts/ci/plan.mjs` selects lanes; Clippy skips `gpui*`). Locally run `scripts/check/run.sh --touched fmt lint clippy test` (`--crates all` for full suite).
+CI tests the whole workspace (`scripts/ci/plan.mjs` selects lanes; Clippy skips `gpui*`). Locally run `scripts/check/check.sh --touched fmt lint clippy test` (`--crates all` for full suite).
 
 - **Jobs (`ci.yml`)**: `rust-build`, `rust-tests` (12 shards), `rust-verify`, `rust-lint`, `windows / check`, `windows / clippy`, `macos / build (arm64)`, `macos / clippy`.
 - **Lane selection**: ready PRs touching shared `crates/` (except `mobile`, `mobile-ux`, `uniffi-bindgen`, `import-ffi`) trigger all three desktop lanes. Single-OS paths: `macos` (`packaging/macos/`, `engine/prebuilt/macos-*`, `_os-macos.yml`, `scripts/dev/`, `scripts/perf/`, `scripts/check/page-scripts/native-popover.test.mjs`, `tools/checks/invariants*`, `tools/checks/ux-invariants*`), `linux` (`packaging/linux/`, `packaging/nix/`, `engine/linux/`, `engine/prebuilt/linux-*`, `_os-linux.yml`), `windows` (`packaging/windows/`, `engine/windows/`, `engine/prebuilt/windows-*`, `_os-windows.yml`).

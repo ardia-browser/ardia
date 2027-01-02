@@ -3,9 +3,9 @@
 Static checks, Clippy, scale gate, and native dialog harnesses for `crates/`.
 
 ```sh
-scripts/check/run.sh --touched fmt lint clippy   # fmt, ast-grep, render-reach, clippy on touched crates
-scripts/check/run.sh lint                        # pattern rules + render reach (~seconds; CI gate)
-scripts/check/run.sh fmt                         # rustfmt crates/ and third_party/
+scripts/check/check.sh --touched fmt lint clippy   # fmt, ast-grep, render-reach, clippy on touched crates
+scripts/check/check.sh lint                        # pattern rules + render reach (~seconds; CI gate)
+scripts/check/check.sh fmt                         # rustfmt crates/ and third_party/
 tools/checks/lint-patterns.sh                    # ast-grep rules + snippet tests
 ast-grep test -c .config/sgconfig.yml --skip-snapshot-tests
 node tools/checks/lint-render-reach.mjs          # main-thread blocking reachability (~5 s)
@@ -19,7 +19,7 @@ Setup: `brew install ast-grep` (or `cargo install ast-grep --locked`), Node, and
 - **Rendering / design**: `squared-alpha`, `list-outside-virtual-list`, `flex-text-without-min-width`, `ambient-loop-frame-request`, `sidebar-place-shared-between-pages`, `square-fill-in-rounded-clip`, `no-raw-color-literal`/`const`, `no-raw-box-shadow`, `no-raw-rounded-literal`, `no-raw-text-size`, `no-local-control`, `no-restyle-primitive`, `no-raw-glass-outside-primitives`.
 - **Main-thread blocking**: `blocking-in-render`, `sleep-on-main-thread`, `os-secret-on-main-thread`, `blocking-in-foreground-task`.
 - **Input / a11y / perf**: `full-cover-listener`, `full-cover-any-drag-listener` (gate on `active_drag_value::<T>()`), `outside-drop-without-an-answer` (`on_dropped_{links,files,items}`), `selected-button` (use `.a11y_tab`), `amount-control-takes-a-value`, `owned-sections-copy` (`shared_sections_for`), `rescan-per-item`, `removal-dispatched-per-item`, `chromium-group-on-open-folder`.
-- **Safety & GPUI lifecycle**: `wide-pointer-to-data-bytes` (`NSData` promises no alignment: read numbers from a `&[u8]`, #15944), `no-comments`, `debug-print`, `http-client-without-redirect-rule`, `no-raw-libc-dup`, `readdir-without-errno-check`, `no-proc-read-to-string`, `no-pointer-address-map-key`, `unsafe-clamp-bound`, `lock-held-across-self-call`, `silent-platform-answer`, `nested-entity-update`, `dropped-task`, `dropped-subscription`, `weak-upgrade-unwrap`, `unwrap-entity-in-async`, `smol-timer`, `plain-test-with-gpui-context`, plus warnings (`missing-notify`, `consecutive-entity-updates`, `mutate-in-render`, `rc-refcell-view-state`, `string-churn-in-render`, `clone-in-render`, `collect-then-iterate`, `unwrap-on-io`).
+- **Safety & GPUI lifecycle**: `byte-copy-from-field-reference` (copy from the whole struct plus `offset_of!`, never from a pointer to one field, #15943), `wide-pointer-to-data-bytes` (`NSData` promises no alignment: read numbers from a `&[u8]`, #15944), `no-comments`, `debug-print`, `http-client-without-redirect-rule`, `no-raw-libc-dup`, `readdir-without-errno-check`, `no-proc-read-to-string`, `no-pointer-address-map-key`, `unsafe-clamp-bound`, `lock-held-across-self-call`, `silent-platform-answer`, `nested-entity-update`, `dropped-task`, `dropped-subscription`, `weak-upgrade-unwrap`, `unwrap-entity-in-async`, `smol-timer`, `plain-test-with-gpui-context`, plus warnings (`missing-notify`, `consecutive-entity-updates`, `mutate-in-render`, `rc-refcell-view-state`, `string-churn-in-render`, `clone-in-render`, `collect-then-iterate`, `unwrap-on-io`).
 - **`process-wide-view-state`**: bans mutable `static` in `ui` (shared across windows and parallel tests); keep state on the owning view/entity/task or `thread_local!`.
 
 **Shrinking baselines** (stale entries fail CI — remove them when fixed):
@@ -38,7 +38,7 @@ Traces calls from main-thread entries (`render*`, `open_*window*`, `&mut App/Win
 ## 2. Clippy & Strict Mode
 
 - `Cargo.toml` `[workspace.lints]` denies Clippy `perf` + `redundant_clone`, `needless_collect`, `large_enum_variant`, `inefficient_to_string`, `unnecessary_to_owned`, `manual_memcpy`, `large_stack_arrays`, `let_underscore_future` (`[lints] workspace = true` in `crates/`; use `#[expect(lint, reason = "..")]`).
-- `scripts/check/run.sh clippy` runs `-D warnings` (`ardia-update-verify` needs its own host); without Xcode's `metal`, `scripts/lib/runtime-shaders.sh` adds `--features <dep>/runtime_shaders` ([desktop.md](desktop.md)).
+- `scripts/check/check.sh clippy` runs `-D warnings` (`ardia-update-verify` needs its own host); without Xcode's `metal`, `scripts/lib/runtime-shaders.sh` adds `--features <dep>/runtime_shaders` ([desktop.md](desktop.md)).
 - **Strict mode (debug builds)**: see [Strict mode](../../scripts/perf/README.md#gpui-strict-mode-debug-builds).
 
 ## 3. Scale Gate
@@ -50,7 +50,7 @@ cargo test -p ui --release --test scale
 ARDIA_SCALE_SESSION_DIR=<copy of data dir> cargo test -p ui --release --test scale
 ```
 
-## 4. Native Quit Dialogs (`scripts/check/run.sh dialogs`)
+## 4. Native Quit Dialogs (`scripts/check/check.sh dialogs`)
 
 - **macOS**: runs `cargo test --locked -p app -p test-features --test macos_harnesses -- quit_question_attached` against real AppKit quit alerts (prohibits activation without background guard, 5 s watchdog). Run **without** `ARDIA_BACKGROUND`.
 - **Linux / Windows**: runs the GPUI refusal-dialog harness (compiled out on macOS).

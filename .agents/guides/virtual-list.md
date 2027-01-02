@@ -41,4 +41,4 @@ Free functions (keyed by list key):
 - Always `keep` (or `render_all`) rows whose geometry another element reads (selection pills, drop targets).
 - Precompute O(N) work (sorting, grouping, lookups) per state change, never per frame.
 - Benchmark: `cargo test -p ui --lib ten_thousand -- --ignored --nocapture`.
-- Lint: `scripts/check/run.sh --touched fmt lint clippy` ([GPUI fast checks](desktop-checks.md)).
+- Lint: `scripts/check/check.sh --touched fmt lint clippy` ([GPUI fast checks](desktop-checks.md)).

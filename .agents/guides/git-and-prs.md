@@ -12,7 +12,7 @@
 ## Push-First Parallel Pipeline
 
 1. Worktree (`git worktree add <dir> -b <branch> origin/main`).
-2. Targeted checks (`scripts/check/run.sh --touched fmt lint clippy test`, `node tools/checks/conventions/conventions.test.mjs`), fail-on-revert check, and bug-class guard (ast-grep, invariant/contract test, Kani).
+2. Targeted checks (`scripts/check/check.sh --touched fmt lint clippy test`, `node tools/checks/conventions/conventions.test.mjs`), fail-on-revert check, and bug-class guard (ast-grep, invariant/contract test, Kani).
 3. Push and open the PR (`Closes #N`) so CI and CodeRabbit start now.
 4. In parallel, build before/after (`scripts/platform/macos.sh --release`), record 60 fps (`scripts/dev/agent/film-flow`), and attach via `gh pr edit --attach`.
 5. Resolve CI/review findings, then land. Never serialize filming before pushing.

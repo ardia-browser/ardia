@@ -23,6 +23,7 @@ pub mod scope;
 pub mod store;
 #[cfg(feature = "test-hooks")]
 pub mod test_client;
+mod windows_home;
 pub mod wire;
 
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};

@@ -130,8 +130,6 @@ pattern!(
     exception_codes,
     r"^0x([0-9a-f]{1,16})(?:, 0x([0-9a-f]{1,16})(?:, 0x[0-9a-f]{1,16}){0,2})?$"
 );
-pattern!(path_like, r"\S*/\S*");
-pattern!(quoted, r#""[^"]*""#);
 pattern!(version, r"^\d+\.\d+\.\d+(?:-[a-z]+\.\d+)?$");
 pattern!(build, r"^[A-Za-z0-9_.-]{1,32}$");
 pattern!(engine_version, r"^[0-9]+(?:\.[0-9]+){1,3}$");
@@ -254,8 +252,7 @@ fn real_symbol(frame: &NativeFrame, in_app: bool) -> Option<String> {
             return None;
         }
     }
-    let cleaned = path_like().replace_all(symbol, "<path>");
-    let cleaned = quoted().replace_all(&cleaned, "<text>");
+    let cleaned = crate::sanitize::scrub_symbol(symbol);
     Some(cleaned.chars().take(200).collect())
 }
 
@@ -1641,7 +1638,7 @@ mod tests {
         assert_eq!(props["crashed_version"], "0.3.0");
         let text = serde_json::to_string(&raw).unwrap_or_default();
         assert!(!text.contains("secret"));
-        assert!(text.contains("<path>"));
+        assert!(text.contains("<text>"));
         assert_eq!(raw["crash_images"].as_array().map(Vec::len), Some(1));
     }
 
@@ -1792,5 +1789,51 @@ mod tests {
         assert_eq!(frames[0]["function"], "Ardia + 0xff");
         assert_eq!(frames[0]["resolved"], false);
         assert_eq!(frames[0]["in_app"], true);
+    }
+
+    #[test]
+    fn symbols_scrub_windows_backslash_and_multiword_home_paths() {
+        let frames = native_frames(&[NativeFrame {
+            image: "Ardia".into(),
+            symbol: Some(r"app::shell::open C:\Users\Mary Jane Watson\secret.txt".into()),
+            symbol_offset: Some(16),
+            offset: Some(64),
+            third_party: false,
+        }]);
+        let func = frames[0]["function"].as_str().unwrap_or("");
+        assert!(!func.contains("Mary"), "{func}");
+        assert!(!func.contains("Jane"), "{func}");
+        assert!(!func.contains("Watson"), "{func}");
+        assert!(!func.contains("secret"), "{func}");
+        assert!(func.contains("<path>"), "{func}");
+        let quoted = native_frames(&[NativeFrame {
+            image: "Ardia".into(),
+            symbol: Some(r#"app::open "C:\Projects\Private document""#.into()),
+            symbol_offset: Some(8),
+            offset: Some(32),
+            third_party: false,
+        }]);
+        assert_eq!(quoted[0]["function"], "app::open <text>");
+        let abbr = native_frames(&[NativeFrame {
+            image: "Ardia".into(),
+            symbol: Some(r"app::open C:\Users\Dr. Jane Doe\Logs".into()),
+            symbol_offset: Some(4),
+            offset: Some(16),
+            third_party: false,
+        }]);
+        assert_eq!(abbr[0]["function"], "app::open <path>");
+        for sym in [
+            r"app::open C:\Users\'t Alice Hooft\Logs",
+            r"app::open C:\Users\Jane van der de la Cruz Silva\Logs",
+        ] {
+            let frames = native_frames(&[NativeFrame {
+                image: "Ardia".into(),
+                symbol: Some(sym.into()),
+                symbol_offset: Some(4),
+                offset: Some(16),
+                third_party: false,
+            }]);
+            assert_eq!(frames[0]["function"], "app::open <path>", "{sym}");
+        }
     }
 }

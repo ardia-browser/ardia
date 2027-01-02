@@ -33,6 +33,9 @@ impl Ratio {
     fn parse(text: &str) -> Option<Self> {
         let (mantissa, exponent) = text.split_once(['e', 'E']).unwrap_or((text, "0"));
         let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+        if !fraction.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
         let digits: i128 = format!("{whole}{fraction}").parse().ok()?;
         let places = i32::try_from(fraction.len()).ok()?;
         let shift = exponent.parse::<i32>().ok()?.checked_sub(places)?;
@@ -278,3 +281,18 @@ macro_rules! operators {
 }
 
 operators!(Add::add Sub::sub Mul::mul Div::div Rem::rem);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ratio_parse_rejects_non_digit_fractional_parts() {
+        assert_eq!(Ratio::parse(".-2"), None);
+        assert_eq!(Ratio::parse(".+5"), None);
+        assert_eq!(Ratio::parse("1.-2"), None);
+        assert_eq!(Ratio::parse("1.+2"), None);
+        assert_eq!(Ratio::parse(".25"), Ratio::new(1, 4));
+        assert_eq!(Ratio::parse("-0.25"), Ratio::new(-1, 4));
+    }
+}

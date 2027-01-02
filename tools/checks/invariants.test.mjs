@@ -17,7 +17,7 @@ import {
   read, readCache, readCode, root, rust, rustFnQualifiers, rustFns, state, sync, telemetry, testModule, trackedFiles, ui, wallClock, webkit,
   withoutComments,
 } from "../../scripts/lib/gpui-source.mjs";
-import { checkRustStructure, closingBrace, outOfLineTestRoots, overOnMain, structBodyStart, topLevelArgs } from "../../scripts/lib/rust-structure.mjs";
+import { checkRustStructure, closingBrace, expressionAt, outOfLineTestRoots, overOnMain, structBodyStart, topLevelArgs } from "../../scripts/lib/rust-structure.mjs";
 
 const checks = new URL("./invariants/", import.meta.url);
 for (const name of readdirSync(checks).filter((file) => file.endsWith(".mjs")).sort()) await import(new URL(name, checks));
@@ -1550,16 +1550,6 @@ test("lint rules that read a cfg see one wrapped over several lines", () => {
   }));
   assert.deepEqual(found, [], "match cfg tokens or use (?s) because `.` stops at the line break rustfmt puts in a long cfg");
 });
-
-function expressionAt(source, start) {
-  let depth = 0;
-  for (let at = start; at < source.length; at++) {
-    const c = source[at];
-    if (c === "(") depth++;
-    if (c === ")" && --depth === 0) return source.slice(start, at + 1);
-  }
-  return "";
-}
 
 function splitUseBranches(text) {
   const out = [];

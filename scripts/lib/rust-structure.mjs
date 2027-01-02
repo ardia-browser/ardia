@@ -9,6 +9,16 @@ const BOOL_LIMIT = 3;
 
 const productionLineCount = (text) => production(text).split("\n").filter((line) => line.trim()).length;
 
+export function expressionAt(source, start) {
+  let depth = 0;
+  for (let at = start; at < source.length; at++) {
+    const c = source[at];
+    if (c === "(") depth++;
+    if (c === ")" && --depth === 0) return source.slice(start, at + 1);
+  }
+  return "";
+}
+
 export function topLevelArgs(call, raw = call) {
   const args = [];
   let depth = 0;

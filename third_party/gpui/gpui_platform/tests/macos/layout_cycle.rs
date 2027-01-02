@@ -669,7 +669,8 @@ fn check_host_resize() {
         let _: () = msg_send![&*sibling, layoutIfNeeded];
     }
     assert_eq!(during.get(), Some(0));
-    assert!(run_main_queue_until(|| moves.get() == 1));
+    assert!(run_main_queue_until(|| moves.get() >= 1));
+    assert_eq!(moves.get(), 1);
     let _: () = unsafe { msg_send![&*sibling, close] };
     window.set_traffic_light_position(point(px(30.), px(20.)));
     let placed = close_button_frame(&host);
@@ -797,7 +798,16 @@ fn check_layout(mut params: WindowParams) {
     unsafe {
         let _: () = msg_send![view, viewDidChangeEffectiveAppearance];
     }
-    assert!(run_main_queue_until(|| appearances.get() == 1));
+    let settled = || {
+        let state = window.debug_state();
+        state["frame_source"]["gesture_mode"] != true
+            && state["renderer"]["commit_request_pending"] == false
+            && state["renderer"]["presentation_required"] == false
+    };
+    assert!(run_main_queue_until(|| appearances.get() >= 1 && settled()));
+    assert_eq!(appearances.get(), 1);
+    gpui_macos::wait_for_drawable(&*window).unwrap();
+    required.set(0);
     let before = frames.get();
     let start = close_button_frame(unsafe { &*ns });
     let during = Rc::new(Cell::new(None));
@@ -837,18 +847,22 @@ fn check_layout(mut params: WindowParams) {
         let _: () = msg_send![view, viewDidChangeEffectiveAppearance];
     }
     assert!(
-        run_main_queue_until(|| required.get() == 1 && appearances.get() == 2),
+        run_main_queue_until(|| required.get() >= 1 && appearances.get() >= 2 && settled()),
         "required frames {}, appearance callbacks {}, frames {}: {}",
         required.get(),
         appearances.get(),
         frames.get(),
         window.debug_state()
     );
+    assert_eq!(
+        (required.get(), appearances.get()),
+        (1, 2),
+        "one required frame from layout and two appearance callbacks in all"
+    );
     let placed = close_button_frame(unsafe { &*ns });
     assert_eq!((placed.x, placed.y), (30., 20.));
     println!("After layout: required frames=1, Aqua/DarkAqua callbacks=2, button x=30");
     if window.debug_state()["frame_source"]["gesture_present"] == true {
-        assert!(run_main_queue_until(|| !in_gesture_mode(&*window)));
         let key = ns_string(c"GPUITransactionProbe");
         let marker: Retained<AnyObject> = unsafe { msg_send![class!(NSObject), new] };
         let before = frames.get();

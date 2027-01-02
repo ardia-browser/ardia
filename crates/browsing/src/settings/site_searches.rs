@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use omnibox::site_search::{CustomSiteSearch, custom_site_searches_from, readable_site_searches};
 use serde_json::value::{RawValue, to_raw_value};
 
@@ -36,12 +38,20 @@ impl StoredSiteSearches {
         if custom_site_searches_from(sites) != sites {
             return Err(SettingError::InvalidValue);
         }
+        let handled_ids: HashSet<String> = self
+            .visible
+            .iter()
+            .map(|(_, site)| site.id.clone())
+            .chain(sites.iter().map(|site| site.id.clone()))
+            .collect();
         let mut wanted: Vec<_> = sites.iter().enumerate().collect();
         let mut visible = self.visible.into_iter().peekable();
         let mut kept = Vec::with_capacity(self.entries.len() + sites.len());
         for (index, stored) in self.entries.into_iter().enumerate() {
             let Some((_, before)) = visible.next_if(|(at, _)| *at == index) else {
-                kept.push((usize::MAX, stored));
+                if !readable_id(&stored).is_some_and(|id| handled_ids.contains(&id)) {
+                    kept.push((usize::MAX, stored));
+                }
                 continue;
             };
             let Some(at) = wanted.iter().position(|(_, site)| site.id == before.id) else {
@@ -71,6 +81,13 @@ impl StoredSiteSearches {
         }
         Ok(reordered)
     }
+}
+
+fn readable_id(stored: &RawValue) -> Option<String> {
+    let candidate = serde_json::from_str::<CustomSiteSearch>(stored.get()).ok()?;
+    readable_site_searches([Some(candidate)])
+        .next()
+        .map(|(_, site)| site.id)
 }
 
 fn written(site: &CustomSiteSearch) -> Result<Box<RawValue>, SettingError> {

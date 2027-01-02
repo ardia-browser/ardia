@@ -252,6 +252,73 @@ fn site_searches_over_the_visible_limit_survive_a_removal() {
 }
 
 #[test]
+fn duplicate_site_search_copies_with_the_same_id_are_dropped_on_save() {
+    use omnibox::site_search::{CustomSiteSearch, MAX_CUSTOM_SITE_SEARCHES};
+
+    let docs = r#"{"id":"s1","name":"Docs","keyword":"docs","url":"https://docs.example/?q=%s"}"#;
+    let docs_padded =
+        r#"{"id":" s1 ","name":"Docs","keyword":"docs","url":"https://docs.example/?q=%s"}"#;
+    let wiki = r#"{"id":"s2","name":"Wiki","keyword":"wiki","url":"https://wiki.example/?q=%s"}"#;
+    let alt_docs =
+        r#"{"id":"s3","name":"AltDocs","keyword":"docs","url":"https://alt.example/?q=%s"}"#;
+    let unreadable_same_id = r#"{"id":"s1","name":"Future","keyword":"docs","url":"future:%s"}"#;
+
+    let raw = format!("[{docs},{wiki},{docs_padded}]");
+    let stored = super::StoredSiteSearches::read(&raw).unwrap();
+    let sites = stored.sites();
+    assert_eq!(sites.len(), 2);
+    let saved = stored.saving(&sites[1..]).unwrap();
+    assert_eq!(saved, format!("[{wiki}]"));
+    let reloaded = super::StoredSiteSearches::read(&saved).unwrap().sites();
+    assert_eq!(reloaded, sites[1..]);
+
+    let stored = super::StoredSiteSearches::read(&raw).unwrap();
+    let mut edited = stored.sites();
+    edited[0].name = "Manual".into();
+    let saved = stored.saving(&edited).unwrap();
+    let reloaded = super::StoredSiteSearches::read(&saved).unwrap().sites();
+    assert_eq!(reloaded, edited);
+    let saved_entries: Vec<serde_json::Value> = serde_json::from_str(&saved).unwrap();
+    assert_eq!(saved_entries.len(), 2);
+
+    let raw_same_shortcut = format!("[{docs},{wiki},{alt_docs}]");
+    let stored = super::StoredSiteSearches::read(&raw_same_shortcut).unwrap();
+    let sites = stored.sites();
+    let saved = stored.saving(&sites[1..]).unwrap();
+    assert_eq!(saved, format!("[{wiki},{alt_docs}]"));
+
+    let raw_unreadable = format!("[{docs},{wiki},{unreadable_same_id}]");
+    let stored = super::StoredSiteSearches::read(&raw_unreadable).unwrap();
+    let sites = stored.sites();
+    let saved = stored.saving(&sites[1..]).unwrap();
+    assert_eq!(saved, format!("[{wiki},{unreadable_same_id}]"));
+
+    let entries: Vec<_> = (0..=MAX_CUSTOM_SITE_SEARCHES)
+        .map(|i| {
+            format!(
+                r#"{{"id":"s{i}","name":"Docs","keyword":"docs{i}","url":"https://docs.example/?q=%s"}}"#
+            )
+        })
+        .collect();
+    let raw_overflow = format!("[{}]", entries.join(","));
+    let stored = super::StoredSiteSearches::read(&raw_overflow).unwrap();
+    let mut next_sites = stored.sites()[1..].to_vec();
+    let added = CustomSiteSearch {
+        id: format!("s{MAX_CUSTOM_SITE_SEARCHES}"),
+        name: "Fresh".into(),
+        keyword: "fresh".into(),
+        url: "https://fresh.example/?q=%s".into(),
+        brand_color: None,
+    };
+    next_sites.push(added.clone());
+    let saved = stored.saving(&next_sites).unwrap();
+    let saved_entries: Vec<serde_json::Value> = serde_json::from_str(&saved).unwrap();
+    assert_eq!(saved_entries.len(), MAX_CUSTOM_SITE_SEARCHES);
+    let reloaded = super::StoredSiteSearches::read(&saved).unwrap().sites();
+    assert_eq!(reloaded.last(), Some(&added));
+}
+
+#[test]
 fn every_setting_that_holds_a_list_reads_it_entry_by_entry() {
     let whole: Vec<_> = SettingKey::ALL
         .iter()

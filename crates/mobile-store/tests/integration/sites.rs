@@ -327,7 +327,7 @@ fn reordering_site_searches_preserves_raw_entries_and_hidden_order() {
 
 #[test]
 fn a_kept_site_search_never_takes_the_place_of_one_just_saved() {
-    let hidden = DOCS.replace("s1", "s2");
+    let hidden = DOCS.replace("s1", "s9");
     let dir = tempfile::tempdir().unwrap();
     let store = store_holding_site_searches(dir.path(), &format!("[{DOCS},{hidden},{WIKI}]"));
     let wanted = [
@@ -335,17 +335,63 @@ fn a_kept_site_search_never_takes_the_place_of_one_just_saved() {
             keyword: "manual".into(),
             ..site_search(DOCS)
         },
-        site_search(WIKI),
+        CustomSiteSearch {
+            keyword: "docs".into(),
+            ..site_search(WIKI)
+        },
     ];
     assert_eq!(
         store.custom_site_searches(),
         [site_search(DOCS), site_search(WIKI)]
     );
     store
-        .update_custom_site_searches(|sites| sites[0].keyword = "manual".into())
+        .update_custom_site_searches(|sites| {
+            sites[0].keyword = "manual".into();
+            sites[1].keyword = "docs".into();
+        })
         .unwrap();
     assert_eq!(store.custom_site_searches(), wanted);
     assert!(stored_site_searches(&store, dir.path()).ends_with(&format!(",{hidden}]")));
+}
+
+#[test]
+fn deleting_a_duplicated_site_search_drops_hidden_copies_with_the_same_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store_holding_site_searches(dir.path(), &format!("[{DOCS},{WIKI},{DOCS}]"));
+    assert_eq!(
+        store.custom_site_searches(),
+        [site_search(DOCS), site_search(WIKI)]
+    );
+    store
+        .update_custom_site_searches(|sites| sites.retain(|site| site.id != "s1"))
+        .unwrap();
+    assert_eq!(store.custom_site_searches(), [site_search(WIKI)]);
+    assert_eq!(
+        stored_site_searches(&store, dir.path()),
+        format!("[{WIKI}]")
+    );
+    drop(store);
+    assert_eq!(
+        watched_store(dir.path()).0.custom_site_searches(),
+        [site_search(WIKI)]
+    );
+
+    let alt_docs = DOCS.replace("s1", "s9").replace("Docs", "AltDocs");
+    let dir_other = tempfile::tempdir().unwrap();
+    let store =
+        store_holding_site_searches(dir_other.path(), &format!("[{DOCS},{WIKI},{alt_docs}]"));
+    store
+        .update_custom_site_searches(|sites| sites.retain(|site| site.id != "s1"))
+        .unwrap();
+    assert_eq!(
+        stored_site_searches(&store, dir_other.path()),
+        format!("[{WIKI},{alt_docs}]")
+    );
+    drop(store);
+    assert_eq!(
+        watched_store(dir_other.path()).0.custom_site_searches(),
+        [site_search(WIKI), site_search(&alt_docs)]
+    );
 }
 
 #[test]

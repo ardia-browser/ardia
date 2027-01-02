@@ -1,0 +1,37 @@
+id: page-address-in-log
+valid:
+  - "fn f(url: &str) { log::warn!(\"couldn't load {}\", crate::logging::origin_only(url)); }"
+  - "fn f(offer: &Offer) { log::info!(\"a tab for {}\", crate::logging::origin_only(&offer.url)); }"
+  - "fn f(url: &str) { tracing::warn!(url = %crate::logging::origin_only(url), \"failed\"); }"
+  - "fn f(url: &str) { log::log!(log::Level::Warn, \"{}\", crate::logging::origin_only(url)); }"
+  - "fn f(url: &str) { tracing::event!(tracing::Level::WARN, url = %crate::logging::origin_only(url), \"failed\"); }"
+  - "fn f(url: &str) { ::log::warn!(\"{}\", crate::logging::origin_only(url)); }"
+  - "fn f(tab: &str) { log::warn!(\"{tab} couldn't load its url\"); }"
+  - "fn f(url: &str) -> String { format!(\"{url}#top\") }"
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn f(url: &str) { log::info!("{url}"); }
+    }
+invalid:
+  - "fn f(url: &str) { log::warn!(\"couldn't load {url}\"); }"
+  - "fn f(page_url: &str) { log::debug!(\"{page_url:?} was refused\"); }"
+  - "fn f(url: &str) { log::error!(\"couldn't load {}\", url); }"
+  - "fn f(offer: &Offer) { log::info!(target: \"tabs\", \"a tab for {}\", offer.url); }"
+  - "fn f(url: &str) { tracing::info!(\"{}\", clean(url)); }"
+  - "use log::warn; fn f(href: &str) { warn!(\"{href}\"); }"
+  - "fn f(message: &PageMessage) { log::debug!(\"peek trace {}\", message.json); }"
+  - "fn f(link: &str) { log::warn!(\"{link} didn't open\"); }"
+  - "fn f(url: &str) { log::warn!(\"{} {}\", crate::logging::origin_only(url), url); }"
+  - "fn f(url: &str) { log::warn!(\"{url} failed\", url = url); }"
+  - "fn f(url: &str) { tracing::warn!(url = %url, \"failed\"); }"
+  - "fn f(url: &str, href: &str) { log::warn!(\"{url} {href}\", url = crate::logging::origin_only(url)); }"
+  - "fn f(url: &str, href: &str) { tracing::warn!(url = %crate::logging::origin_only(url), \"{href}\"); }"
+  - "fn f(url: &str) { log::warn!(\"{url} failed\", url = crate::logging::origin_only(url)); }"
+  - "fn f(target: &str) { log::warn!(\"{url}\", url = target); }"
+  - "fn f(url: &str, href: &str) { log::warn!(\"{url} {}\", 1, href = crate::logging::origin_only(href)); }"
+  - "fn f(target: &str) { tracing::warn!(url = %target, \"failed\"); }"
+  - "fn f(target: &str, href: &str) { tracing::warn!(url = %target, site = %crate::logging::origin_only(href), \"failed\"); }"
+  - "fn f(url: &str) { log::log!(log::Level::Warn, \"{url}\"); }"
+  - "fn f(url: &str) { tracing::event!(tracing::Level::WARN, url = %url, \"failed\"); }"
+  - "fn f(url: &str) { ::log::warn!(\"{url}\"); }"

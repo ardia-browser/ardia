@@ -17,6 +17,7 @@ use update_core::{
 };
 
 use crate::desktop_update_worker::{SignedAsset, download_signed, prune_entries};
+use crate::logging::origin_only;
 use crate::net::{NetError, Transport};
 use crate::updater::lifecycle::{self, DesktopBackend, UpdateInstaller};
 
@@ -327,7 +328,7 @@ pub fn fetch_following(
     deadline: Duration,
     sink: &mut dyn FnMut(&[u8]) -> std::io::Result<()>,
 ) -> Result<Result<u16, NetError>, Failure> {
-    let mut current = url::Url::parse(url).map_err(|_| Failure::Redirect(url.to_owned()))?;
+    let mut current = url::Url::parse(url).map_err(|_| Failure::Redirect(origin_only(url)))?;
     let give_up_at = std::time::Instant::now() + deadline;
     for _ in 0..=MAX_REDIRECTS {
         let left = give_up_at.saturating_duration_since(std::time::Instant::now());
@@ -342,11 +343,11 @@ pub fn fetch_following(
             return Ok(Ok(fetched.status));
         }
         let location = fetched.location.unwrap_or_default();
-        current = current
-            .join(&location)
-            .ok()
-            .filter(|target| follows_redirects && allowed_redirect(target))
-            .ok_or(Failure::Redirect(location))?;
+        current = match current.join(&location) {
+            Ok(target) if follows_redirects && allowed_redirect(&target) => target,
+            Ok(target) => return Err(Failure::Redirect(origin_only(target.as_str()))),
+            Err(_) => return Err(Failure::Redirect(origin_only(&location))),
+        };
     }
     Err(Failure::Redirect("more than five redirects".to_owned()))
 }
@@ -1202,11 +1203,14 @@ pub(crate) mod tests {
             download(&*gone, &feed, &offer, folder.path()),
             Err(Failure::Download("status 404".to_owned()))
         );
-        let elsewhere = serving(vec![(offer.url.clone(), moved("https://evil.test/x.exe"))]);
-        assert!(matches!(
+        let elsewhere = serving(vec![(
+            offer.url.clone(),
+            moved("https://me:secret@evil.test/login?token=abc#top"),
+        )]);
+        assert_eq!(
             download(&*elsewhere, &feed, &offer, folder.path()),
-            Err(Failure::Redirect(_))
-        ));
+            Err(Failure::Redirect("https://evil.test".to_owned()))
+        );
         let left: Vec<_> = std::fs::read_dir(folder.path())
             .unwrap()
             .flatten()

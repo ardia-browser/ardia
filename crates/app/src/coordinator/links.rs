@@ -112,7 +112,10 @@ impl AppCoordinator {
         if let (Some(engine_tab), Some(engine)) = (engine_tab, self.engine()) {
             let target = state::omnibox::url::to_engine_url(url);
             if let Err(problem) = engine.load_url(engine_tab, &target, true) {
-                log::warn!("{tab} couldn't load {url}: {problem}");
+                log::warn!(
+                    "{tab} couldn't load {}: {problem}",
+                    crate::logging::origin_only(url)
+                );
                 return false;
             }
         }

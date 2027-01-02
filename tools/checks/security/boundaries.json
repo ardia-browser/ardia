@@ -463,8 +463,10 @@
     {
       "id": "chromium-page-message:peekTrace",
       "source": "frame",
-      "guard": "Trace text for test instances only",
-      "checks": []
+      "guard": "Logged only with ARDIA_PEEK_TRACE set, with the link cut to its site",
+      "checks": [
+        "crates/app/src/peek_links.rs#fn traced"
+      ]
     },
     {
       "id": "chromium-page-message:perf",

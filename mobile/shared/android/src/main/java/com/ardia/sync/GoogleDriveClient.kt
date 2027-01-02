@@ -40,25 +40,44 @@ internal class GoogleDriveClient(
 
     private data class Reply(val status: Int, val bytes: ByteArray, val retryAfter: String?)
 
-    @Volatile private var active: Call? = null
+    private val callLock = Any()
+    private val activeCalls = HashSet<Call>()
+    private val throttleLock = Any()
+    private val operationDeadline = ThreadLocal<Long>()
     @Volatile private var cancelled = false
-    private var deadline = nanoTime() + CYCLE_BUDGET
+    @Volatile private var deadline = nanoTime() + CYCLE_BUDGET
     private var recoveryDeadline: Long? = null
     private var recoveryTimeLeft = RECOVERY_BUDGET
     private var retryAt = 0L
     private var rateFailures = 0
+    private var backoffEpoch = 0L
 
     fun resume() {
-        cancelled = false
+        synchronized(callLock) {
+            cancelled = false
+        }
         deadline = nanoTime() + CYCLE_BUDGET
         recoveryTimeLeft = RECOVERY_BUDGET
+    }
+
+    fun <T> withOperationBudget(block: () -> T): T {
+        val previous = operationDeadline.get()
+        operationDeadline.set(nanoTime() + CYCLE_BUDGET)
+        return try {
+            block()
+        } finally {
+            if (previous == null) operationDeadline.remove() else operationDeadline.set(previous)
+        }
     }
 
     val isCancelled: Boolean get() = cancelled
 
     fun cancel() {
-        cancelled = true
-        active?.cancel()
+        val pending = synchronized(callLock) {
+            cancelled = true
+            activeCalls.toList()
+        }
+        pending.forEach(Call::cancel)
     }
 
     fun <T> recoveryRead(read: () -> T): T {
@@ -196,7 +215,10 @@ internal class GoogleDriveClient(
         configure: Request.Builder.() -> Unit = {},
     ): Reply {
         check(url.host == origin.host && url.port == origin.port && url.scheme == origin.scheme)
-        if (clock() < retryAt) throw rateLimited()
+        val admittedEpoch = synchronized(throttleLock) {
+            if (clock() < retryAt) throw rateLimited()
+            backoffEpoch
+        }
         val recoveryLimit = recoveryDeadline
         val bearer = if (recoveryLimit == null) token() else {
             if (recoveryLimit - nanoTime() < TimeUnit.MILLISECONDS.toNanos(1)) throw recoveryTimeout()
@@ -217,7 +239,7 @@ internal class GoogleDriveClient(
             }
             val reasons = if (reply.status == 403) errorReasons(reply.bytes) else emptySet()
             if (reply.status == 429 || reasons.any { it in RATE_REASONS }) {
-                recordBackoff(reply.retryAfter)
+                recordBackoff(reply.retryAfter, admittedEpoch)
                 throw rateLimited()
             }
             if (reasons.any { it in QUOTA_REASONS }) throw SyncStorageUnavailable("Google Drive’s storage or daily quota was reached.")
@@ -226,8 +248,12 @@ internal class GoogleDriveClient(
                 throw DriveAccessRequired()
             }
             if (reply.status in 200..299 || reply.status in allowed || media && reply.status == 404) {
-                rateFailures = 0
-                retryAt = 0
+                synchronized(throttleLock) {
+                    if (admittedEpoch == backoffEpoch && clock() >= retryAt) {
+                        rateFailures = 0
+                        retryAt = 0
+                    }
+                }
                 return reply
             }
             if (reply.status >= 500 && retryNetwork && attempt++ == 0) continue
@@ -239,13 +265,16 @@ internal class GoogleDriveClient(
 
     private fun execute(request: Request, cap: Int, media: Boolean): Reply {
         if (cancelled) throw SyncStorageUnavailable("Google Drive sync was interrupted.")
-        val left = ((recoveryDeadline ?: deadline) - nanoTime()).nanoseconds.inWholeMilliseconds
+        val limit = recoveryDeadline ?: operationDeadline.get() ?: deadline
+        val left = (limit - nanoTime()).nanoseconds.inWholeMilliseconds
         if (left <= 0L) throw SyncReadTimedOut("Google Drive took too long to respond.")
         val call = HTTP.newCall(request)
         call.timeout().timeout(minOf(12_000L, left), TimeUnit.MILLISECONDS)
-        active = call
+        synchronized(callLock) {
+            if (cancelled) throw SyncStorageUnavailable("Google Drive sync was interrupted.")
+            activeCalls.add(call)
+        }
         try {
-            if (cancelled) call.cancel()
             return call.execute().use { answer ->
                 val successfulMedia = media && answer.code == 200
                 val limit = if (answer.isSuccessful) cap else MAX_ERROR_BYTES
@@ -265,19 +294,35 @@ internal class GoogleDriveClient(
                 Reply(answer.code, bytes, answer.header("Retry-After"))
             }
         } finally {
-            active = null
+            synchronized(callLock) {
+                activeCalls.remove(call)
+            }
         }
     }
 
-    private fun recordBackoff(retryAfter: String?) {
-        val now = clock()
-        val hinted = retryAfter?.trim()?.let { header ->
-            header.toLongOrNull()?.coerceIn(0, Long.MAX_VALUE / 1000)?.times(1000)
-                ?: runCatching { ZonedDateTime.parse(header, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() - now }.getOrNull()
-        } ?: 0L
-        val delay = maxOf(jitter(1000L shl rateFailures.coerceAtMost(6)), hinted.coerceAtMost(TimeUnit.DAYS.toMillis(1)))
-        rateFailures = (rateFailures + 1).coerceAtMost(7)
-        retryAt = now + delay.coerceAtMost(Long.MAX_VALUE - now)
+    private fun recordBackoff(retryAfter: String?, admittedEpoch: Long) {
+        synchronized(throttleLock) {
+            val now = clock()
+            val hinted = retryAfter?.trim()?.let { header ->
+                header.toLongOrNull()?.coerceIn(0, Long.MAX_VALUE / 1000)?.times(1000)
+                    ?: runCatching { ZonedDateTime.parse(header, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() - now }.getOrNull()
+            } ?: 0L
+            val cappedHint = hinted.coerceAtMost(TimeUnit.DAYS.toMillis(1))
+            if (admittedEpoch == backoffEpoch) {
+                val delay = maxOf(jitter(1000L shl rateFailures.coerceAtMost(6)), cappedHint)
+                rateFailures = (rateFailures + 1).coerceAtMost(7)
+                backoffEpoch++
+                val next = now + delay.coerceAtMost(Long.MAX_VALUE - now)
+                retryAt = maxOf(retryAt, next)
+            } else {
+                val floor = if (now >= retryAt) jitter(1000L) else 0L
+                val delay = maxOf(floor, cappedHint)
+                if (delay > 0L) {
+                    val next = now + delay.coerceAtMost(Long.MAX_VALUE - now)
+                    retryAt = maxOf(retryAt, next)
+                }
+            }
+        }
     }
 
     private fun json(reply: Reply): JSONObject = try {

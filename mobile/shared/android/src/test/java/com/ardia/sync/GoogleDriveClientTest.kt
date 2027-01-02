@@ -7,6 +7,21 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class GoogleDriveClientTest {
+    @Test fun withOperationBudgetKeepsCancellationSet() = driveServer { fake ->
+        val drive = fake.client()
+        drive.cancel()
+        assertEquals(true, drive.isCancelled)
+        assertThrows(SyncStorageUnavailable::class.java) {
+            drive.withOperationBudget {
+                assertEquals(true, drive.isCancelled)
+                drive.accountId()
+            }
+        }
+        assertEquals(true, drive.isCancelled)
+        drive.resume()
+        assertEquals(false, drive.isCancelled)
+    }
+
     @Test fun uploadsMetadataAndMediaInTheSameRequestAndReusesTheIdOnRetry() = driveServer { fake ->
         fake.answer(200, """{"ids":["object1"]}""")
         fake.answer(503, "")

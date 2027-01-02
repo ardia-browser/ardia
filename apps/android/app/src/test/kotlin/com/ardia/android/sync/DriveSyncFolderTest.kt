@@ -1,5 +1,6 @@
 package com.ardia.android.sync
 
+import com.ardia.sync.driveServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -10,6 +11,19 @@ class DriveSyncFolderTest {
     private val chain = "a".repeat(26)
     private val scope = "b".repeat(26)
     private val file = "c".repeat(26)
+
+    @Test
+    fun folderListingGetsAFreshBudgetAfterTheCycleDeadline() = driveServer { fake ->
+        var now = 0L
+        val drive = fake.client(nanoTime = { now })
+        val folder = DriveSyncFolder(drive, null) { true }
+        folder.resume()
+        now = 30_000_000_000L
+        fake.answer(200, """{"files":[]}""")
+        val entries = folder.list("")
+        assertEquals(0, entries.size)
+        assertEquals(listOf("GET"), fake.methods)
+    }
 
     @Test
     fun rootAndTagPathsSplit() {

@@ -1309,7 +1309,12 @@ fn an_extensions_new_tab_without_index_keeps_new_tab_position_and_end_moves_to_e
     let engine_profile = app.engine_profile(&profile).unwrap();
 
     let offer = |id: &str, url: &str, placement: Option<OfferPlacement>| -> (TabId, Vec<TabId>) {
-        act(&app, Action::ActivateTab { tab: middle.clone() });
+        act(
+            &app,
+            Action::ActivateTab {
+                tab: middle.clone(),
+            },
+        );
         let before = tab_ids(&app, &first);
         engine.offer_tab(
             TabOffer {

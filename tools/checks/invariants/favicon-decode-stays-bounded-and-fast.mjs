@@ -103,9 +103,19 @@ function checkFaviconDecodePath(source) {
     "a page can show many large transparent pictures at once, so the iPhone must decode those one at a time",
   );
   assert.match(
+    iphone,
+    /guard\s+width\s*<=\s*pixelLimit\s*\/\s*height\s*else\s*\{\s*return\s+nil\s*\}/,
+    "the Share extension must cap pixel dimensions before decoding so a small file with huge dimensions cannot end it",
+  );
+  assert.match(
+    iphone,
+    /shrink\(source,\s*index:\s*0,\s*maxSide:\s*maxSide,\s*mostDrawn:\s*mostDrawnPixelsInExtension\)/,
+    "extensionThumbnail must pass the lower extension pixel limit to shrink",
+  );
+  assert.match(
     source(IPHONE_SHARE_ICON),
-    /WebImage\.shrink\([^)]*mostDrawn:\s*WebImage\.mostDrawnPixelsInExtension\)/,
-    "the Share extension has little memory, so its preview must use the lower pixel limit",
+    /WebImage\.extensionThumbnail\(data,\s*maxSide:\s*pixelSide\)/,
+    "the Share extension has little memory, so its preview must go through WebImage.extensionThumbnail",
   );
   assert.deepEqual(
     ["apps/ios/App", "apps/ios/ArdiaRuntime/Sources", "apps/ios/ArdiaUI/Sources", "apps/ios/Extensions"]
@@ -196,13 +206,18 @@ test("favicon decode stays bounded to target size and avoids Rgba32FImage + Lanc
       "",
     ],
     [
-      IPHONE_SHARE_ICON,
-      ", mostDrawn: WebImage.mostDrawnPixelsInExtension",
+      IPHONE_WEB_IMAGE,
+      "guard width <= pixelLimit / height else { return nil }",
+      "",
+    ],
+    [
+      IPHONE_WEB_IMAGE,
+      ", mostDrawn: mostDrawnPixelsInExtension",
       "",
     ],
     [
       IPHONE_SHARE_ICON,
-      "WebImage.shrink(source, index: 0, maxSide: pixelSide, mostDrawn: WebImage.mostDrawnPixelsInExtension)",
+      "WebImage.extensionThumbnail(data, maxSide: pixelSide)",
       "CGImageSourceCreateThumbnailAtIndex(source, 0, options)",
     ],
   ]) {

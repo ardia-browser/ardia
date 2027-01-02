@@ -3,6 +3,7 @@ import Foundation
 import ImageIO
 import Testing
 import UniformTypeIdentifiers
+import zlib
 @testable import ArdiaDesign
 
 @Suite struct WebImageTests {
@@ -125,9 +126,167 @@ import UniformTypeIdentifiers
     #expect(try Self.darkened(image) == 0)
   }
 
+  static func pngChunk(_ type: [UInt8], _ payload: Data) -> Data {
+    var body = Data(type)
+    body.append(payload)
+    let crc = body.withUnsafeBytes { ptr -> UInt32 in
+      UInt32(zlib.crc32(0, ptr.bindMemory(to: Bytef.self).baseAddress, uInt(ptr.count)))
+    }
+    var out = Data()
+    var length = UInt32(payload.count).bigEndian
+    withUnsafeBytes(of: &length) { out.append(contentsOf: $0) }
+    out.append(body)
+    var crcBE = crc.bigEndian
+    withUnsafeBytes(of: &crcBE) { out.append(contentsOf: $0) }
+    return out
+  }
+
+  static func deflateRows(_ feed: ((UnsafePointer<UInt8>, Int) -> Void) -> Void) -> Data {
+    var stream = z_stream()
+    deflateInit_(&stream, Z_DEFAULT_COMPRESSION, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size))
+    defer { deflateEnd(&stream) }
+    var output = Data()
+    var buffer = [UInt8](repeating: 0, count: 65_536)
+    feed { ptr, count in
+      stream.next_in = UnsafeMutablePointer(mutating: ptr)
+      stream.avail_in = uInt(count)
+      while stream.avail_in > 0 {
+        buffer.withUnsafeMutableBufferPointer { outBuf in
+          stream.next_out = outBuf.baseAddress
+          stream.avail_out = uInt(outBuf.count)
+          deflate(&stream, Z_NO_FLUSH)
+          let produced = outBuf.count - Int(stream.avail_out)
+          if produced > 0 { output.append(outBuf.baseAddress!, count: produced) }
+        }
+      }
+    }
+    while true {
+      var status: Int32 = Z_OK
+      buffer.withUnsafeMutableBufferPointer { outBuf in
+        stream.next_out = outBuf.baseAddress
+        stream.avail_out = uInt(outBuf.count)
+        status = deflate(&stream, Z_FINISH)
+        let produced = outBuf.count - Int(stream.avail_out)
+        if produced > 0 { output.append(outBuf.baseAddress!, count: produced) }
+      }
+      if status == Z_STREAM_END { break }
+    }
+    return output
+  }
+
+  static func indexedPNG(width: Int, height: Int, withAlpha: Bool, drawCircle: Bool = false) -> Data {
+    var ihdr = Data()
+    var w = UInt32(width).bigEndian
+    var h = UInt32(height).bigEndian
+    withUnsafeBytes(of: &w) { ihdr.append(contentsOf: $0) }
+    withUnsafeBytes(of: &h) { ihdr.append(contentsOf: $0) }
+    ihdr.append(contentsOf: [8, 3, 0, 0, 0])
+    let plte = Data([0, 0, 0, UInt8(ink.red), UInt8(ink.green), UInt8(ink.blue)])
+    let idat = deflateRows { write in
+      var row = [UInt8](repeating: 0, count: width + 1)
+      if drawCircle {
+        let cx = Double(width) / 2
+        let cy = Double(height) / 2
+        let r2 = pow(Double(min(width, height)) / 3, 2)
+        for y in 0..<height {
+          row[0] = 0
+          let dy = Double(y) - cy
+          for x in 0..<width {
+            let dx = Double(x) - cx
+            row[x + 1] = (dx * dx + dy * dy <= r2) ? 1 : 0
+          }
+          row.withUnsafeBufferPointer { write($0.baseAddress!, $0.count) }
+        }
+      } else {
+        row.withUnsafeBufferPointer { ptr in
+          for _ in 0..<height { write(ptr.baseAddress!, ptr.count) }
+        }
+      }
+    }
+    var out = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+    out.append(pngChunk([0x49, 0x48, 0x44, 0x52], ihdr))
+    out.append(pngChunk([0x50, 0x4C, 0x54, 0x45], plte))
+    if withAlpha { out.append(pngChunk([0x74, 0x52, 0x4E, 0x53], Data([0, 255]))) }
+    out.append(pngChunk([0x49, 0x44, 0x41, 0x54], idat))
+    out.append(pngChunk([0x49, 0x45, 0x4E, 0x44], Data()))
+    return out
+  }
+
+  static func rgbaPNG(width: Int, height: Int, interlaced: Bool) -> Data {
+    var ihdr = Data()
+    var w = UInt32(width).bigEndian
+    var h = UInt32(height).bigEndian
+    withUnsafeBytes(of: &w) { ihdr.append(contentsOf: $0) }
+    withUnsafeBytes(of: &h) { ihdr.append(contentsOf: $0) }
+    ihdr.append(contentsOf: [8, 6, 0, 0, interlaced ? 1 : 0])
+    let idat = deflateRows { write in
+      let passes = interlaced
+        ? [(0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2)]
+        : [(0, 0, 1, 1)]
+      for (x0, y0, dx, dy) in passes {
+        let pw = width > x0 ? (width - x0 + dx - 1) / dx : 0
+        let ph = height > y0 ? (height - y0 + dy - 1) / dy : 0
+        guard pw > 0, ph > 0 else { continue }
+        var row = [UInt8](repeating: 0, count: 1 + pw * 4)
+        for i in 0..<pw {
+          let o = 1 + i * 4
+          row[o] = UInt8(ink.red)
+          row[o + 1] = UInt8(ink.green)
+          row[o + 2] = UInt8(ink.blue)
+          row[o + 3] = 255
+        }
+        row.withUnsafeBufferPointer { ptr in
+          for _ in 0..<ph { write(ptr.baseAddress!, ptr.count) }
+        }
+      }
+    }
+    var out = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+    out.append(pngChunk([0x49, 0x48, 0x44, 0x52], ihdr))
+    out.append(pngChunk([0x49, 0x44, 0x41, 0x54], idat))
+    out.append(pngChunk([0x49, 0x45, 0x4E, 0x44], Data()))
+    return out
+  }
+
   @Test func theLargestFrameIsShown() async throws {
     let image = try await Self.shrunk(Self.encoded([Self.icon(32, 32), Self.icon(192, 192)], as: .tiff), to: 64)
     #expect(image.width == 64)
     #expect(try Self.darkened(image) == 0)
+  }
+
+  @Test func extensionPreviewRejectsHugeIndexedPNGWithAlpha() {
+    let data = Self.indexedPNG(width: 8000, height: 8000, withAlpha: true)
+    #expect(data.count < 100 * 1024)
+    #expect(WebImage.extensionThumbnail(data, maxSide: 120) == nil)
+  }
+
+  @Test func extensionPreviewRejectsHugeOpaqueIndexedPNG() {
+    let data = Self.indexedPNG(width: 8000, height: 8000, withAlpha: false)
+    #expect(data.count < 100 * 1024)
+    #expect(WebImage.extensionThumbnail(data, maxSide: 120) == nil)
+  }
+
+  @Test func extensionPreviewRejectsHugeWholeDecodedFormats() throws {
+    let interlaced = Self.rgbaPNG(width: 8000, height: 8000, interlaced: true)
+    #expect(WebImage.extensionThumbnail(interlaced, maxSide: 120) == nil)
+    let tiff = try Self.encoded([Self.icon(4096, 4096, alpha: .noneSkipLast)], as: .tiff)
+    #expect(WebImage.extensionThumbnail(tiff, maxSide: 120) == nil)
+  }
+
+  @Test func extensionPreviewAllowsNormalIndexedPNGWithCleanAlphaEdges() throws {
+    let data = Self.indexedPNG(width: 512, height: 512, withAlpha: true, drawCircle: true)
+    let image = try #require(WebImage.extensionThumbnail(data, maxSide: 120))
+    #expect(image.width == 120 && image.height == 120)
+    #expect(try Self.darkened(image) == 0)
+  }
+
+  @Test func extensionPreviewAllowsLargeJPEGAndLongScreenshotPNG() throws {
+    let jpeg = try Self.encoded([Self.icon(6000, 4000, alpha: .noneSkipLast)], as: .jpeg)
+    let photo = try #require(WebImage.extensionThumbnail(jpeg, maxSide: 120))
+    #expect(photo.width == 120 && photo.height == 80)
+
+    let screenshotData = Self.rgbaPNG(width: 1290, height: 12_000, interlaced: false)
+    let screenshot = try #require(WebImage.extensionThumbnail(screenshotData, maxSide: 120))
+    #expect(max(screenshot.width, screenshot.height) <= 120)
+    #expect(screenshot.height == 120 && screenshot.width >= 12)
   }
 }

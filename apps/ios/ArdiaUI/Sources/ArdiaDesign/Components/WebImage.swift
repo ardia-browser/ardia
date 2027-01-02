@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import UniformTypeIdentifiers
 
 private actor LargePictures {
   static let shared = LargePictures()
@@ -37,6 +38,20 @@ nonisolated public enum WebImage {
     return shrink(source, index: largest.index, maxSide: shownSide)
   }
 
+  public static func extensionThumbnail(_ data: Data, maxSide: Int) -> CGImage? {
+    let options = [kCGImageSourceShouldCache: false] as CFDictionary
+    guard maxSide > 0,
+      let source = CGImageSourceCreateWithData(data as CFData, options),
+      let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, options) as? [CFString: Any],
+      let width = properties[kCGImagePropertyPixelWidth] as? Int,
+      let height = properties[kCGImagePropertyPixelHeight] as? Int,
+      min(width, height) > 1, max(width, height) <= largestPictureSide
+    else { return nil }
+    let pixelLimit = canStreamShrink(source: source, properties: properties, data: data) ? mostPixels : mostDrawnPixelsInExtension
+    guard width <= pixelLimit / height else { return nil }
+    return shrink(source, index: 0, maxSide: maxSide, mostDrawn: mostDrawnPixelsInExtension)
+  }
+
   public static func shrink(_ source: CGImageSource, index: Int, maxSide: Int, mostDrawn: Int = mostDrawnPixels) -> CGImage? {
     let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
     let width = properties?[kCGImagePropertyPixelWidth] as? Int ?? 0
@@ -55,6 +70,26 @@ nonisolated public enum WebImage {
       let sides = [width, height].map { (Double($0) / Double(factor)).rounded(.up) }
       return sides[0] * sides[1] <= Double(mostDrawn)
     }
+  }
+
+  private static func canStreamShrink(source: CGImageSource, properties: [CFString: Any], data: Data) -> Bool {
+    guard let type = CGImageSourceGetType(source) as String? else { return false }
+    if type == UTType.jpeg.identifier || type == UTType.heic.identifier || type == UTType.heif.identifier {
+      return true
+    }
+    guard type == UTType.png.identifier else { return false }
+    if properties[kCGImagePropertyIsIndexed] as? Bool == true { return false }
+    let png = properties[kCGImagePropertyPNGDictionary] as? [CFString: Any]
+    if (png?[kCGImagePropertyPNGInterlaceType] as? Int ?? 0) != 0 { return false }
+    return !pngHeaderNeedsWholeDecode(data)
+  }
+
+  private static func pngHeaderNeedsWholeDecode(_ data: Data) -> Bool {
+    let prefix: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+    guard data.count >= 29, data.starts(with: prefix) else { return true }
+    let base = data.startIndex
+    guard data[base + 12] == 0x49, data[base + 13] == 0x48, data[base + 14] == 0x44, data[base + 15] == 0x52 else { return true }
+    return data[base + 25] == 3 || data[base + 28] != 0
   }
 
   private static func scaledByImageIO(_ source: CGImageSource, index: Int, maxSide: Int) -> CGImage? {

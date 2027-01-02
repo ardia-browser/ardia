@@ -1,6 +1,5 @@
 import ArdiaDesign
 import Foundation
-import ImageIO
 import Observation
 import UIKit
 
@@ -31,9 +30,7 @@ nonisolated enum SharePreviewIcon {
     default: data = nil
     }
     guard let data, data.count <= 4 * 1024 * 1024,
-      let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)
-    else { return nil }
-    guard let image = WebImage.shrink(source, index: 0, maxSide: pixelSide, mostDrawn: WebImage.mostDrawnPixelsInExtension), image.width >= 16
+      let image = WebImage.extensionThumbnail(data, maxSide: pixelSide), image.width >= 16
     else { return nil }
     return UIImage(cgImage: image)
   }

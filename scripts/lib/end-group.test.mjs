@@ -11,23 +11,45 @@ import { groupAlive, isAlive } from "./pid.mjs";
 const repo = fileURLToPath(new URL("../..", import.meta.url));
 const skip = process.platform === "win32" && "no process groups on Windows";
 
+async function until(ready, what) {
+  for (const deadline = Date.now() + 20_000; !ready(); ) {
+    assert.ok(Date.now() < deadline, `timed out waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
 async function leaderWithChild(t, leaderExits) {
   const leader = spawn("bash", ["-c", `sleep 60 & echo $!; ${leaderExits ? "exit 0" : "wait"}`], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
   t.after(() => endGroup(leader));
   const [printed] = await once(leader.stdout, "data");
+  if (leaderExits && leader.exitCode === null) await once(leader, "exit");
   return { leader, child: Number(String(printed)) };
 }
 
 for (const leaderExits of [false, true]) {
   test(`it ends the child of a ${leaderExits ? "leader that has already exited" : "running leader"}, and returns once both are gone`, { skip }, async (t) => {
     const { leader, child } = await leaderWithChild(t, leaderExits);
-    if (leaderExits && leader.exitCode === null) await once(leader, "exit");
     assert.ok(isAlive(child));
     await endGroup(leader);
     assert.equal(groupAlive(leader.pid), false);
     assert.deepEqual([leader.exitCode, leader.signalCode], leaderExits ? [0, null] : [null, "SIGKILL"]);
   });
 }
+
+test("a first look that outlasts the patience still ends the group", { skip }, async (t) => {
+  const { leader } = await leaderWithChild(t, true);
+  const wait = () => until(() => !groupAlive(leader.pid), "the group to end");
+  await endGroup(leader, -1, { now: () => 0, wait });
+  assert.equal(groupAlive(leader.pid), false);
+});
+
+test("a group that won't end gets a signal before it is named", { skip }, async (t) => {
+  const { leader } = await leaderWithChild(t, true);
+  const ignored = t.mock.method(process, "kill", () => true);
+  const ending = endGroup(leader, -1).finally(() => ignored.mock.restore());
+  await assert.rejects(ending, new RegExp(`the process group of bash .*\\(${leader.pid}\\) still runs`));
+  assert.deepEqual(ignored.mock.calls.map((call) => call.arguments).filter(([, signal]) => signal !== 0), [[-leader.pid, "SIGKILL"]]);
+});
 
 test("a child that shares the test's own group is ended alone", { skip }, async () => {
   const child = spawn("sleep", ["60"], { stdio: "ignore" });

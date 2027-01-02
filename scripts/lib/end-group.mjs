@@ -9,15 +9,16 @@ export function killGroup(pgid) {
   }
 }
 
-export async function endGroup(child, patience = 10_000) {
+export async function endGroup(child, patience = 10_000, { now = Date.now, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
   if (child.pid === undefined) return;
   const running = child.exitCode === null && child.signalCode === null;
   const exited = running ? once(child, "exit") : null;
   if (running) child.kill("SIGKILL");
-  for (const deadline = Date.now() + patience; groupAlive(child.pid); ) {
-    if (Date.now() > deadline) throw new Error(`the process group of ${child.spawnargs.join(" ").slice(0, 200)} (${child.pid}) still runs`);
+  let signalled = false;
+  for (const deadline = now() + patience; groupAlive(child.pid); signalled = true) {
+    if (signalled && now() > deadline) throw new Error(`the process group of ${child.spawnargs.join(" ").slice(0, 200)} (${child.pid}) still runs`);
     killGroup(child.pid);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await wait(20);
   }
   await exited;
 }

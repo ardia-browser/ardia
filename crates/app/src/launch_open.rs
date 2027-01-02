@@ -908,7 +908,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_launch_window_keeps_its_order_wherever_new_tabs_go() {
-        for position in ["top", "nextToCurrent", "bottom"] {
+        for position in ["top", "nextToCurrent", "beforeCurrent", "bottom"] {
             let _scope = crate::control_scope::ControlScope::isolated();
             let app = app(links_first().set("newTabPosition", position));
             let links = ["https://a.test/", "https://b.test/", "https://c.test/"];

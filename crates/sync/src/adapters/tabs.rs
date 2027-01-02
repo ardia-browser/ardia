@@ -876,6 +876,8 @@ mod tests {
             ("top", NewTabPosition::Top, "plain"),
             ("next-group", NewTabPosition::NextToCurrent, "group"),
             ("next-split", NewTabPosition::NextToCurrent, "split"),
+            ("before-group", NewTabPosition::BeforeCurrent, "group"),
+            ("before-split", NewTabPosition::BeforeCurrent, "split"),
             ("bottom", NewTabPosition::Bottom, "plain"),
         ] {
             let (cx, profile, win) = mac_window(Some(position), "https://existing-a.example/");

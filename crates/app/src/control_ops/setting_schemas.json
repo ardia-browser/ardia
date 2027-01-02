@@ -278,7 +278,8 @@
    "enum": [
     "top",
     "bottom",
-    "nextToCurrent"
+    "nextToCurrent",
+    "beforeCurrent"
    ]
   },
   "default": "bottom",

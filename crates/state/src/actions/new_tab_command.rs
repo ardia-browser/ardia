@@ -39,9 +39,12 @@ impl Tx<'_> {
         let (Some(tab), Some(current)) = (self.s.tabs.get(id), current) else {
             return false;
         };
+        let position = crate::strip_mode::new_tab_position_in(self.s, tab.window_id.as_str());
         if tab.pin.is_some()
-            || crate::strip_mode::new_tab_position_in(self.s, tab.window_id.as_str())
-                != NewTabPosition::NextToCurrent
+            || !matches!(
+                position,
+                NewTabPosition::NextToCurrent | NewTabPosition::BeforeCurrent
+            )
         {
             return false;
         }
@@ -60,7 +63,13 @@ impl Tx<'_> {
             moved: false,
         };
         self.join_group(&opening.folder, id);
-        let at = self.after_panes_in_section(&self.s.windows[&window], current);
+        let w = &self.s.windows[&window];
+        let at = if position == NewTabPosition::BeforeCurrent {
+            self.first_pane_in_section(w, current)
+                .unwrap_or(w.tab_ids.len())
+        } else {
+            self.after_panes_in_section(w, current)
+        };
         if let Some(w) = self.window_mut_as(&window, Topics::WINDOWS | Topics::CHROME) {
             if let Some(from) = w.tab_ids.iter().position(|t| t == id)
                 && from != at

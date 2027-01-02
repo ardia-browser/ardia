@@ -754,7 +754,7 @@ fn action(s: &BrowserState, op: &Op) -> Option<Action> {
             patch: match k % 7 {
                 0 => SettingsPatch::new().set(
                     "newTabPosition",
-                    NewTabPosition::ALL[usize::from(*k) / 7 % 3],
+                    NewTabPosition::ALL[usize::from(*k) / 7 % NewTabPosition::ALL.len()],
                 ),
                 1 => SettingsPatch::new().set(
                     "afterClosingTab",

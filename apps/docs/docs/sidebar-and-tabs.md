@@ -31,7 +31,7 @@ A divider with a **Clear** button separates your pinned tabs from the rest. Clic
 
 The chevron next to **New Tab** lists your open tabs and recently closed ones. If you don't want it, turn off **Settings › Tabs › Show tab menu button**.
 
-To choose where new tabs go, use **Settings › Tabs › Add new tabs**.
+To choose where new tabs go, use **Settings › Tabs › Add new tabs**. They can go at the bottom, at the top, or above or below the current tab.
 
 ### Switch to an open tab
 

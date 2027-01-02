@@ -4,9 +4,10 @@ use state::model::TabPin;
 use state::settings::NewTabPosition;
 use state::{TabId, WindowId};
 
-const POSITIONS: [NewTabPosition; 3] = [
+const POSITIONS: [NewTabPosition; 4] = [
     NewTabPosition::Top,
     NewTabPosition::NextToCurrent,
+    NewTabPosition::BeforeCurrent,
     NewTabPosition::Bottom,
 ];
 
@@ -52,8 +53,13 @@ fn background_tabs_from_a_peek_open_beside_the_page_under_it() {
         let first = w.open_child(&win, &peeked, "first.com", true);
         let second = w.open_child(&win, &peeked, "second.com", true);
         let at = index_of(&w, &win, &source);
+        let links = if position == NewTabPosition::BeforeCurrent {
+            at - 2..at
+        } else {
+            at + 1..at + 3
+        };
         assert_eq!(
-            w.order(&win)[at + 1..at + 3],
+            w.order(&win)[links],
             [first.clone(), second],
             "{position:?}"
         );

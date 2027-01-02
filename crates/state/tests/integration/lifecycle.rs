@@ -1439,6 +1439,7 @@ fn tabs_moved_to_another_profile_land_where_new_tabs_do() {
         NewTabPosition::Top,
         NewTabPosition::Bottom,
         NewTabPosition::NextToCurrent,
+        NewTabPosition::BeforeCurrent,
     ];
     for personal_first in [false, true] {
         for position in positions {
@@ -1472,6 +1473,9 @@ fn tabs_moved_to_another_profile_land_where_new_tabs_do() {
                 NewTabPosition::Bottom => expected.len(),
                 NewTabPosition::NextToCurrent => {
                     expected.iter().position(|t| *t == active_work).unwrap() + 1
+                }
+                NewTabPosition::BeforeCurrent => {
+                    expected.iter().position(|t| *t == active_work).unwrap()
                 }
             };
             expected.splice(at..at, arriving.iter().cloned());

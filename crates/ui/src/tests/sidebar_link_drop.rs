@@ -186,6 +186,25 @@ fn a_link_dropped_on_the_new_tab_row_follows_the_new_tab_position_in_the_backgro
 }
 
 #[gpui::test]
+fn a_link_dropped_on_the_new_tab_row_lands_above_the_current_tab(cx: &mut TestAppContext) {
+    let (browser, first) = two_tabs_first_shown(cx);
+    let second = browser.new_tab(cx, "https://second.test/");
+    browser.activate_tab(cx, &second);
+    browser.patch(
+        cx,
+        SettingsPatch::new().set("newTabPosition", "beforeCurrent"),
+    );
+    browser.redraw(cx);
+    browser.settle_rows(cx);
+    let row = browser.drawn(cx, "new-tab-row");
+    drop_link_at(&browser, cx, row.center());
+    let order = browser.state().windows[&browser.window].tab_ids.clone();
+    assert_eq!(order.len(), 4);
+    assert_eq!(order[0], first);
+    assert_eq!(order[2..], [dropped_tabs(&browser)[0].clone(), second]);
+}
+
+#[gpui::test]
 fn a_link_dropped_on_the_floating_sidebar_is_saved_in_the_background(cx: &mut TestAppContext) {
     let (browser, first) = two_tabs_first_shown(cx);
     browser.keys(cx, "cmd-s");

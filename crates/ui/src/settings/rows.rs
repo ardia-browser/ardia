@@ -470,11 +470,13 @@ pub const NEW_TAB_OPENS: Options = &[("page", "New Tab page"), ("commandBar", "C
 pub const NEW_TABS_DOWN: Options = &[
     ("bottom", "At the bottom"),
     ("top", "At the top"),
+    ("beforeCurrent", "Above the current tab"),
     ("nextToCurrent", "Below the current tab"),
 ];
 pub const NEW_TABS_ACROSS: Options = &[
     ("bottom", "On the right"),
     ("top", "On the left"),
+    ("beforeCurrent", "Before the current tab"),
     ("nextToCurrent", "Next to the current tab"),
 ];
 pub const OTHER_SITE_LINKS: Options = &[("same", "Same tab"), ("peek", "Peek")];

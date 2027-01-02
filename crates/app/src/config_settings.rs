@@ -38,7 +38,10 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("autoHideTabs", "must be true or false"),
     ("sidebarSide", "must be left or right"),
     ("hideToolbarWhileScrolling", "must be true or false"),
-    ("newTabPosition", "must be top, bottom or nextToCurrent"),
+    (
+        "newTabPosition",
+        "must be top, bottom, nextToCurrent or beforeCurrent",
+    ),
     ("newTabButtonPosition", "must be top or bottom"),
     ("tabStripMode", "must be classic, simple or genius"),
     ("containerIndicator", "must be tint, lines or glossy"),
@@ -503,16 +506,8 @@ pub fn config_shortcuts(
         if defaults.contains(&shortcut) {
             overrides.remove(id);
         } else {
-            overrides.insert(
-                id.clone(),
-                Value::Array(
-                    shortcut
-                        .to_stored()
-                        .into_iter()
-                        .map(Value::String)
-                        .collect(),
-                ),
-            );
+            let keys = shortcut.to_stored().into_iter().map(Value::String);
+            overrides.insert(id.clone(), Value::Array(keys.collect()));
         }
     }
     (overrides, problems)

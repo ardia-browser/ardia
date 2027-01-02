@@ -1110,7 +1110,7 @@ fn adopt_parked_pins_preserves_folder_and_row_order_across_relaunch_and_position
         ("Outer", 9..13),
         ("Inner", 10..12),
     ];
-    for position in ["top", "nextToCurrent", "bottom"] {
+    for position in ["top", "nextToCurrent", "beforeCurrent", "bottom"] {
         let mut h = Harness::plain();
         let patch = SettingsPatch::new()
             .set("newTabPosition", json!(position))

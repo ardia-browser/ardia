@@ -75,7 +75,7 @@
   "tabs.videoUpscaling": ["super resolution", "sharpen", "video quality"],
   "tabs.newTabOpens": ["new tab page", "command bar", "cmd t"],
   "tabs.newTabUrl": ["custom new tab", "new tab url", "home page", "homepage", "start page", "custom url", "cmd t", "new tab page address"],
-  "tabs.newTabPosition": ["new tab position", "next to current tab", "after current tab", "beside", "right of", "below", "adjacent", "end", "left", "top", "bottom", "order", "cmd t", "new tab button", "plus", "+", "sticky", "docked", "position"],
+  "tabs.newTabPosition": ["new tab position", "next to current tab", "after current tab", "before current tab", "beside", "right of", "below", "above", "adjacent", "end", "left", "top", "bottom", "order", "cmd t", "new tab button", "plus", "+", "sticky", "docked", "position"],
   "tabs.showTabMenuButton": ["overflow menu", "hide chevron", "new tab arrow"],
   "tabs.appLinksFirst": ["external links", "other apps", "default browser", "top", "first", "left", "position"],
   "tabs.shareTabsAcrossWindows": ["arc", "multiple windows", "same tabs", "sync windows", "shared sidebar", "unpinned"],

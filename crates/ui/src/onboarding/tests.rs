@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use state::BrowserState;
-use state::settings::Settings;
+use state::settings::{NewTabPosition, Settings};
 
 use super::copy;
 use super::flow::{Context, Effect, Flow, QuestionId, SetupMode, Source, Step, layout_tag};
@@ -10,6 +10,8 @@ use super::intro;
 use super::screens::{
     ctrl_tab_answer, ctrl_tab_patch, pinned_hosts, preselected_sites, tidy_label,
 };
+
+use super::setup_code::{SetupChoices, decode, encode};
 
 mod pins;
 mod system_probe;
@@ -37,6 +39,35 @@ fn every_preset_value_is_a_valid_setting() {
             );
         }
     }
+}
+
+#[test]
+fn a_setup_code_carries_every_new_tab_position() {
+    for (index, position) in ["top", "bottom", "nextToCurrent", "beforeCurrent"]
+        .into_iter()
+        .enumerate()
+    {
+        let mut choices = SetupChoices::default();
+        choices
+            .settings
+            .insert("newTabPosition".into(), json!(position));
+        let code = encode(&choices);
+        assert!(code.starts_with(&format!("ardia1-o{index}-")), "{code}");
+        assert_eq!(decode(&code), Ok(choices));
+    }
+}
+
+#[test]
+fn onboarding_keeps_new_tabs_above_the_current_one() {
+    let mut state = BrowserState::default();
+    Arc::make_mut(&mut state.settings).new_tab_position = NewTabPosition::BeforeCurrent;
+    Arc::make_mut(&mut state.settings_meta)
+        .chosen
+        .push("newTabPosition".into());
+    let cx = Context::of(&state, None);
+    let kept = super::flow::pick(&Flow::new(), &["newTabPosition"], &cx);
+    assert_eq!(kept.get("newTabPosition"), Some(&json!("beforeCurrent")));
+    assert!(super::mock::preview_for("newtabpos", "beforeCurrent").is_some());
 }
 
 #[test]

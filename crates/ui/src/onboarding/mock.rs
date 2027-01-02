@@ -631,7 +631,7 @@ pub fn preview_for(prefix: &str, value: &str) -> Option<PreviewId> {
         ("newtab", "page") => PreviewId::NewtabPage,
         ("newtab", "commandBar") => PreviewId::NewtabCommandbar,
         ("newtabpos", "bottom") => PreviewId::NewtabposBottom,
-        ("newtabpos", "top") => PreviewId::NewtabposTop,
+        ("newtabpos", "top" | "beforeCurrent") => PreviewId::NewtabposTop,
         ("newtabpos", "nextToCurrent") => PreviewId::NewtabposNext,
         ("ctrltab", "step") => PreviewId::CtrltabStep,
         ("ctrltab", "switcher") => PreviewId::CtrltabSwitcher,

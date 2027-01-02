@@ -146,7 +146,7 @@ impl Tx<'_> {
             .source_tab_id
             .as_ref()
             .filter(|s| w.tab_ids.contains(*s))
-            .map(|s| self.after_panes(&w, s))
+            .map(|s| self.beside_panes(&w, s))
             .unwrap_or_else(|| self.insertion_index(&w, &tab, false));
         let shown_top_app = w
             .active_tab_ids

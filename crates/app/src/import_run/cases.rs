@@ -1207,6 +1207,8 @@ fn import_space_preserves_interleaved_pins_and_folders_across_positions() {
         ("top", "top", "plain"),
         ("next-group", "nextToCurrent", "group"),
         ("next-split", "nextToCurrent", "split"),
+        ("before-group", "beforeCurrent", "group"),
+        ("before-split", "beforeCurrent", "split"),
         ("bottom", "bottom", "plain"),
     ] {
         let app = coordinator(|_| {});

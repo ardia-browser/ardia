@@ -26,10 +26,11 @@ const PLACES: [Place; 7] = [
     Place::PinnedFolder,
 ];
 
-const POSITIONS: [NewTabPosition; 3] = [
+const POSITIONS: [NewTabPosition; 4] = [
     NewTabPosition::Top,
     NewTabPosition::Bottom,
     NewTabPosition::NextToCurrent,
+    NewTabPosition::BeforeCurrent,
 ];
 
 impl Place {
@@ -153,11 +154,19 @@ impl Scene {
     }
 
     fn assert_beside(&self, page: &TabId, case: &str) {
-        assert_eq!(
-            self.index_of(page),
-            self.index_of(&self.after) + 1,
-            "{case}"
-        );
+        if self.w.state.settings.new_tab_position == NewTabPosition::BeforeCurrent {
+            assert_eq!(
+                self.index_of(page) + 1,
+                self.index_of(&self.current),
+                "{case}"
+            );
+        } else {
+            assert_eq!(
+                self.index_of(page),
+                self.index_of(&self.after) + 1,
+                "{case}"
+            );
+        }
         assert_eq!(
             self.w.state.group_of(page.as_str()).map(|g| &g.id),
             self.folders.first(),
@@ -187,7 +196,11 @@ fn a_little_ardia_page_lands_where_a_new_tab_does() {
                 .expect("a tab");
             assert_eq!(s.w.active(&s.win), page, "{case}");
             assert_eq!(s.index_of(&page), twin.index_of(&new), "{case}");
-            if !s.folders.is_empty() && position == NewTabPosition::NextToCurrent {
+            let beside = matches!(
+                position,
+                NewTabPosition::NextToCurrent | NewTabPosition::BeforeCurrent
+            );
+            if !s.folders.is_empty() && beside {
                 s.assert_beside(&page, &case);
             } else {
                 assert!(s.w.state.group_of(page.as_str()).is_none(), "{case}");

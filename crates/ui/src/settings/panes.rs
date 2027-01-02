@@ -2815,10 +2815,10 @@ fn custom_control(view: &SettingsWindowView, row: &'static Row, which: Custom) -
                 };
             static_choice_popup(view, row, &current, options, 190., false, |value| {
                 let next = SettingsPatch::new().set("newTabPosition", value.to_owned());
-                vec![patch(if value == "nextToCurrent" {
-                    next
-                } else {
+                vec![patch(if matches!(value, "top" | "bottom") {
                     next.set("newTabButtonPosition", value.to_owned())
+                } else {
+                    next
                 })]
             })
         }

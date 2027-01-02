@@ -799,8 +799,10 @@ impl Tx<'_> {
             .windows
             .get(&window)
             .filter(|_| beside_source)
-            .and_then(|w| w.tab_ids.iter().position(|t| t == id))
-            .map(|i| i + 1);
+            .and_then(|w| {
+                let below = w.tab_ids.iter().position(|t| t == id)? + 1;
+                Some(self.above_folder(w, id).unwrap_or(below))
+            });
         let page_holder = crate::pin_share::holder_of_page(Some(&*tab))
             .and_then(|holder| self.s.tabs.get(holder))
             .cloned()
@@ -849,16 +851,7 @@ impl Tx<'_> {
             return;
         };
         self.join_group(&group, copy);
-        if let Some(w) = self.window_mut(window) {
-            w.tab_ids.retain(|t| t != copy);
-            let at = w
-                .tab_ids
-                .iter()
-                .position(|t| t == source)
-                .map_or(w.tab_ids.len(), |i| i + 1);
-            w.tab_ids.insert(at, copy.clone());
-        }
-        self.reorder_window(window);
+        self.place_beside(copy, window, source);
     }
 
     pub(super) fn return_to_pinned(&mut self, id: &TabId) -> Result<(), ActionError> {

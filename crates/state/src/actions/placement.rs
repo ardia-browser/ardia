@@ -338,6 +338,55 @@ impl Tx<'_> {
             .map_or(w.tab_ids.len(), |i| i + 1)
     }
 
+    fn above_panes(&self, w: &BrowserWindow, tab: &TabId) -> Option<usize> {
+        if crate::strip_mode::new_tab_position_in(self.s, w.id.as_str())
+            != NewTabPosition::BeforeCurrent
+            || self.s.in_pinned_container(tab.as_str())
+        {
+            return None;
+        }
+        self.first_pane_in_section(w, tab)
+    }
+
+    pub(super) fn first_pane_in_section(&self, w: &BrowserWindow, tab: &TabId) -> Option<usize> {
+        let rank = self.lane_of(tab);
+        let panes = self
+            .s
+            .split_of(tab.as_str())
+            .map_or_else(|| vec![tab.clone()], |s| s.tab_ids());
+        w.tab_ids
+            .iter()
+            .position(|t| panes.contains(t) && self.lane_of(t) == rank)
+    }
+
+    pub(super) fn beside_panes(&self, w: &BrowserWindow, tab: &TabId) -> usize {
+        self.above_panes(w, tab)
+            .unwrap_or_else(|| self.after_panes(w, tab))
+    }
+
+    pub(super) fn above_folder(&self, w: &BrowserWindow, tab: &TabId) -> Option<usize> {
+        let above = self.above_panes(w, tab)?;
+        let folder = self.s.group_of(tab.as_str()).and_then(|g| {
+            let outer = groups::ancestors(&self.s.groups, g.id.as_str()).pop();
+            self.s.groups.get(outer.as_ref().unwrap_or(&g.id))
+        });
+        let first = folder.and_then(|g| w.tab_ids.iter().position(|t| g.tab_ids.contains(t)));
+        Some(first.map_or(above, |first| first.min(above)))
+    }
+
+    pub(super) fn place_beside(&mut self, id: &TabId, window: &WindowId, anchor: &TabId) {
+        let Some(mut placed) = self.s.windows.get(window).map(|w| (**w).clone()) else {
+            return;
+        };
+        placed.tab_ids.retain(|t| t != id);
+        let at = self.beside_panes(&placed, anchor);
+        placed.tab_ids.insert(at, id.clone());
+        if let Some(w) = self.window_mut(window) {
+            w.tab_ids = placed.tab_ids;
+        }
+        self.reorder_window(window);
+    }
+
     pub(super) fn insertion_index(&self, w: &BrowserWindow, tab: &Tab, background: bool) -> usize {
         let opener = tab
             .opener_id
@@ -346,6 +395,9 @@ impl Tx<'_> {
             .filter(|o| o.window_id == w.id && o.profile_id == tab.profile_id);
         let index = match opener {
             Some(opener) if !self.s.in_pinned_container(opener.id.as_str()) => {
+                if let Some(above) = self.above_panes(w, &opener.id) {
+                    return above;
+                }
                 let at = self.after_panes(w, &opener.id);
                 let genius = crate::strip_mode::genius_strip(self.s, w.id.as_str());
                 if background || genius {
@@ -375,7 +427,7 @@ impl Tx<'_> {
                 } else {
                     crate::strip_mode::new_tab_position_in(self.s, w.id.as_str())
                 };
-                self.position_index(w, &tab.profile_id, position)
+                return self.position_index(w, &tab.profile_id, position);
             }
         };
         self.outside_split(w, index)
@@ -397,7 +449,7 @@ impl Tx<'_> {
 
     pub(super) fn arrival_index(&self, w: &BrowserWindow, profile: &ProfileId) -> usize {
         let position = crate::strip_mode::new_tab_position_in(self.s, w.id.as_str());
-        self.outside_split(w, self.position_index(w, profile, position))
+        self.position_index(w, profile, position)
     }
 
     fn position_index(
@@ -406,20 +458,24 @@ impl Tx<'_> {
         profile: &ProfileId,
         position: NewTabPosition,
     ) -> usize {
-        match position {
+        let index = match position {
             NewTabPosition::Top => self.first_regular(w, profile),
-            NewTabPosition::NextToCurrent => match w
+            NewTabPosition::NextToCurrent | NewTabPosition::BeforeCurrent => match w
                 .active_tab_ids
                 .get(profile)
                 .and_then(|a| self.s.tabs.get(a))
             {
                 Some(active) if !self.s.in_pinned_container(active.id.as_str()) => {
+                    if let Some(above) = self.above_folder(w, &active.id) {
+                        return above;
+                    }
                     self.after_panes(w, &active.id)
                 }
                 _ => self.first_regular(w, profile),
             },
             NewTabPosition::Bottom => w.tab_ids.len(),
-        }
+        };
+        self.outside_split(w, index)
     }
 
     pub(super) fn after_family(

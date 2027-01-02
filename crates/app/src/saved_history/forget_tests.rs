@@ -420,3 +420,25 @@ fn every_sequence_of_up_to_four_steps_tells_the_engine_exactly_what_nobody_needs
     assert_eq!(steps, BTreeSet::from(STEPS));
     assert!(named > 0);
 }
+
+#[test]
+fn only_closed_tabs_of_saved_profiles_have_their_webkit_history_forgotten() {
+    let world = World::new(1);
+    let state = world.app.store().snapshot();
+    let open = state
+        .tabs
+        .values()
+        .find(|tab| tab.page.has_page())
+        .expect("an open page");
+    let profile = open.profile_id.clone();
+    let private = ProfileId::incognito(&state.window_order[0], &profile);
+    let keys = vec![
+        (profile.clone(), "closed-tab".to_owned()),
+        (profile.clone(), open.id.as_str().to_owned()),
+        (private, "private-tab".to_owned()),
+    ];
+    assert_eq!(
+        super::webkit_histories_to_forget(&state, &keys),
+        vec![(state.engine_profile(&profile), TabId::new("closed-tab"))]
+    );
+}

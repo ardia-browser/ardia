@@ -166,6 +166,7 @@ impl AppCoordinator {
     pub(crate) fn forget_closed_histories(&self, mut keys: HistoryKeys) {
         let state = self.store().snapshot();
         drop_history_keys_in_use(&state, &mut keys);
+        crate::webkit::page::forget_tab_histories(&webkit_histories_to_forget(&state, &keys));
         let mut folders: BTreeMap<String, HistoryKeys> = BTreeMap::new();
         for (profile, key) in keys {
             let folder = crate::reconcile::canonical_profile_folder(&state, &profile);
@@ -405,6 +406,18 @@ impl AppCoordinator {
         });
         true
     }
+}
+
+fn webkit_histories_to_forget(
+    state: &state::BrowserState,
+    keys: &HistoryKeys,
+) -> Vec<(String, TabId)> {
+    keys.iter()
+        .filter(|(profile, key)| {
+            !profile.is_incognito() && state.tab(key).is_none_or(|tab| !tab.page.has_page())
+        })
+        .map(|(profile, key)| (state.engine_profile(profile), TabId::new(key)))
+        .collect()
 }
 
 #[cfg(test)]

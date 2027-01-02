@@ -292,6 +292,8 @@ pub fn after_form_state(done: impl FnOnce() + 'static) {
 
 pub fn copy_history(_: &TabId, _: &TabId, _: &str) {}
 
+pub fn forget_tab_histories(_: &[(String, TabId)]) {}
+
 pub fn keep_copied_history(_: impl Fn(&TabId) -> bool) {}
 
 pub fn close_main_pump() {}

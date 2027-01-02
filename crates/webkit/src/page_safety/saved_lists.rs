@@ -143,6 +143,10 @@ impl Unwritten {
         })
     }
 
+    pub(super) fn forget(&mut self, file: &Path) {
+        self.0.remove(file);
+    }
+
     pub(super) fn clear(&mut self, folder: &Path, since: Option<SystemTime>, generation: u64) {
         self.0.retain(|file, kept| {
             if !file.starts_with(folder) {

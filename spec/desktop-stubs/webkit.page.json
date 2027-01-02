@@ -22,6 +22,7 @@
     "focus_fullscreen_window": "desktop-only:webkit-engine-is-macos-only",
     "follow_default_zoom": "desktop-only:webkit-engine-is-macos-only",
     "forget_external_asks": "desktop-only:webkit-engine-is-macos-only",
+    "forget_tab_histories": "desktop-only:webkit-engine-is-macos-only",
     "generation": "desktop-only:webkit-engine-is-macos-only",
     "go_back": "desktop-only:webkit-engine-is-macos-only",
     "go_forward": "desktop-only:webkit-engine-is-macos-only",

@@ -11,7 +11,7 @@ pub use platform::{
     HAS_STORES, adopt_held, after_form_state, capture_history, clear_browsing_data, close,
     close_left, close_main_pump, closed_before_adoption, committed_document, copy_history, count,
     document_count, drop_held, end_private_session, evaluate, exit_fullscreen, find, flush_history,
-    focus, focus_fullscreen_window, forget_external_asks, generation, go_back, go_forward, has,
+    focus, focus_fullscreen_window, forget_external_asks, forget_tab_histories, generation, go_back, go_forward, has,
     held_count, held_in_store, history_save_scheduled, history_saved_by, hold_retiring, holds,
     is_capturing, is_held_in_fullscreen, is_in_fullscreen, keep_copied_history, leave,
     live_tab_for, load, open, open_blocked, pages_before, picture, popup_decisions_waiting,

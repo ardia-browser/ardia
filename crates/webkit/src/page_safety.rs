@@ -12,8 +12,11 @@ mod examined;
 mod private_lists;
 #[path = "page_safety/saved_lists.rs"]
 mod saved_lists;
+#[path = "page_safety/tab_histories.rs"]
+mod tab_histories;
 
 use crate::page_events::PageEvent;
+pub use tab_histories::{copy_history, forget_tab_histories};
 use crate::page_text::{self as text, Interstitial};
 use crate::{certs, downloads};
 use saved_lists::{
@@ -2237,6 +2240,7 @@ enum HistoryJob {
     Remove(PathBuf),
     RemoveSince(PathBuf, std::time::SystemTime),
     EmptyTrash(PathBuf),
+    Forget(Vec<PathBuf>),
     Answer(PathBuf, ClearAnswer),
     Flush(std::sync::mpsc::Sender<()>),
 }
@@ -2282,6 +2286,7 @@ enum HistoryOutcome {
     StillOnDisk(PathBuf),
     StillInTrash(PathBuf),
     TrashEmptied(PathBuf),
+    Forgotten(Vec<PathBuf>),
     RangeCleared(PathBuf),
     RangeInTrash(PathBuf),
     Answer(PathBuf, ClearAnswer),
@@ -2323,6 +2328,7 @@ fn run_history_job(job: HistoryJob) -> HistoryOutcome {
                 HistoryOutcome::StillOnDisk(tabs)
             }
         },
+        HistoryJob::Forget(files) => tab_histories::forget_history_files(files),
         HistoryJob::Answer(folder, answer) => HistoryOutcome::Answer(folder, answer),
         HistoryJob::Flush(done) => HistoryOutcome::Flushed(done),
     }
@@ -2575,6 +2581,9 @@ impl HistoryQueue {
             HistoryOutcome::TrashEmptied(tabs) => {
                 backlog.uncleared.remove(&tabs);
                 backlog.in_trash.retain(|folder| !folder.starts_with(&tabs));
+            }
+            HistoryOutcome::Forgotten(files) => {
+                backlog.waiting.retain(|waiting| !files.contains(waiting));
             }
         }
     }
@@ -2881,40 +2890,6 @@ struct CopiedHistory {
 
 thread_local! {
     static COPIED_HISTORY: RefCell<HashMap<TabId, CopiedHistory>> = RefCell::new(HashMap::new());
-}
-
-pub fn copy_history(copy: &TabId, source: &TabId, profile: &str) {
-    let Some(folder) = history_folder(profile) else {
-        return;
-    };
-    let generation = history_generation(&folder);
-    let live = with_page(source, |page| {
-        let current = *page.delegate.ivars().profile.borrow() == profile
-            && known_safety(&page.delegate, |s| {
-                !s.private && s.history_generation == Some(generation)
-            })
-            .unwrap_or(false);
-        current
-            .then(|| page.delegate.web())
-            .flatten()
-            .and_then(|web| live_history(&web))
-    })
-    .flatten();
-    let Some((url, state)) = live.or_else(|| saved_history(&folder, source)) else {
-        return;
-    };
-    if state.len() > MAX_COPIED_HISTORY_BYTES {
-        return;
-    }
-    let copied = CopiedHistory {
-        source: source.clone(),
-        taken: std::time::Instant::now(),
-        profile: profile.to_owned(),
-        generation,
-        url,
-        state,
-    };
-    COPIED_HISTORY.with(|copies| copies.borrow_mut().insert(copy.clone(), copied));
 }
 
 pub fn keep_copied_history(waiting: impl Fn(&TabId) -> bool) {
@@ -4216,6 +4191,77 @@ mod history_tests {
         queue_history(HistoryJob::EmptyTrash(tabs));
         queue_history(HistoryJob::Remove(folder));
         assert!(history_saved_by(soon()).succeeded);
+    }
+
+    fn closed_tab_file(folder: &std::path::Path) -> PathBuf {
+        folder.join(text::hex_upper("closed-tab"))
+    }
+
+    fn forget_closed_tab() {
+        forget_tab_histories(&[("Default".to_owned(), TabId::new("closed-tab"))]);
+    }
+
+    fn issued_save(folder: &std::path::Path) -> HistorySave {
+        let mut save = snapshot(folder, "https://closed.example");
+        save.file = closed_tab_file(folder);
+        save.ticket = history_writes()
+            .lock()
+            .map(|mut writes| {
+                writes.next_ticket += 1;
+                writes.next_ticket
+            })
+            .unwrap();
+        save
+    }
+
+    #[test]
+    fn forgetting_a_closed_tab_removes_only_its_saved_history() {
+        own_history_queue();
+        let dir = tempfile::tempdir().unwrap();
+        set_history_dir(Some(dir.path().to_path_buf()));
+        let folder = history_folder("Default").unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
+        let closed = closed_tab_file(&folder);
+        let partial = closed.with_extension("partial");
+        let other = folder.join(text::hex_upper("open-tab"));
+        for file in [&closed, &partial, &other] {
+            std::fs::write(file, r#"{"version":1,"url":"https://closed.example"}"#).unwrap();
+        }
+        forget_closed_tab();
+        let settled = history_saved_by(std::time::Instant::now() + std::time::Duration::from_secs(5));
+        set_history_dir(None);
+        assert!(settled.finished);
+        assert!(!closed.exists(), "a cleared closed tab's history stayed on disk");
+        assert!(!partial.exists(), "a cleared closed tab's unfinished history stayed on disk");
+        assert!(other.exists(), "forgetting one tab removed another tab's history");
+    }
+
+    #[test]
+    fn no_order_of_older_saves_brings_a_forgotten_history_back() {
+        own_history_queue();
+        for forget_at in 0..=2 {
+            let dir = tempfile::tempdir().unwrap();
+            set_history_dir(Some(dir.path().to_path_buf()));
+            let folder = history_folder("Default").unwrap();
+            let saves = [issued_save(&folder), issued_save(&folder)];
+            for (at, save) in saves.into_iter().enumerate() {
+                if at == forget_at {
+                    forget_closed_tab();
+                }
+                queue_history(HistoryJob::Write(save));
+            }
+            if forget_at == 2 {
+                forget_closed_tab();
+            }
+            let settled =
+                history_saved_by(std::time::Instant::now() + std::time::Duration::from_secs(5));
+            set_history_dir(None);
+            assert!(settled.finished);
+            assert!(
+                !closed_tab_file(&folder).exists(),
+                "a save from before the forget wrote the history back (forget at {forget_at})"
+            );
+        }
     }
 
     #[test]

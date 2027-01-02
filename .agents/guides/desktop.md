@@ -54,6 +54,7 @@ Hard-won rules and platform traps for the Rust/GPUI desktop app (`crates/`, `thi
 
 ## Accessibility Tree (AccessKit)
 
+- **Row IDs**: make a list row's element ID from what it shows (`omnibox::row_id`, the address, tab or bookmark ID), never its position. A tool's press carries only a hash of that ID, so a position ID presses whatever moved there (#19823). Buttons in a row take a fixed name. Handlers act on the item they were drawn for, and do nothing once it has left (#21143). For rows that can look the same, use `primitives::row_keys`. `list-row-id-from-position` checks `crates/ui/src`; fixed sets go in `tools/lint-rules/allow.txt` with a reason.
 - Nodes require ID + role; `aria_disabled(true)` strips all actions except focus; `on_mouse_down` controls need `.aria_pressable()`; tabs use `.a11y_tab(title, selected)` (never `a11y_button` + `aria_selected`).
 - Virtual lists expose only drawn rows: set `.a11y_set_size(rows)` on the list (size is read from the list, never the row) and 0-based `.a11y_set_item(index)` on each row, excluding section headers (Windows/Linux report both; `accesskit_macos` 0.27 reports neither to VoiceOver).
 - Closed pop-ups put setting name in label and choice in `aria_value` (Linux maps distinct text value to `description`). Numeric controls use `.a11y_amount(val, min..=max, show, read, Some(set))` or `None::<fn(f64, &mut Window, &mut App)>` (`amount-control-takes-a-value`).

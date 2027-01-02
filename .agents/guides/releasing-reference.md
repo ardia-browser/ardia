@@ -36,7 +36,7 @@ GPL-3.0 §6(d): every binary ships with its source while hosted (`release-notes.
 ## Machine setup and secrets
 
 - **Signing:** `Developer ID Application: mantra patel (U5L5T3NGVV)` + `RELEASE_PROVISIONING_PROFILE` (`scripts/lib/export-developer-id.sh`).
-- **Sparkle key:** always via `SPARKLE_KEY_FILE` (never login keychain; `scripts/release/sparkle-key.test.mjs`). Public half: `SUPublicEDKey` in `crates/app/resources/release/Info.plist`.
+- **Sparkle key:** always via `SPARKLE_KEY_FILE` (never login keychain; `scripts/release/sparkle-key.test.mjs`). Public half: `SUPublicEDKey` in `crates/app/resources/release/Info.plist`. `SUVerifyUpdateBeforeExtraction` beside it makes Sparkle check the signature before unpacking (`verify.sh` refuses an app without it), so an app with the old key refuses a zip signed with a new one. To change the key, the first release with it and every one after must put the DMG, signed with the new key, in both feeds for as long as apps with the old key should update. `appcast.sh` and `check-sparkle.sh` handle only the zip, so change them first (#21175).
 - **Notarization:** ASC API key (`NOTARY_KEY`, `NOTARY_KEY_ID`, `NOTARY_ISSUER` in untracked `scripts/.notary.env`; preferred over keychain profile `ardia` which fails when screen is locked). `ALLOW_UNNOTARIZED=1` skips notarization (Gatekeeper workaround: `xattr -dr com.apple.quarantine /Applications/Ardia.app`).
 - **Local engine override:** pass both `ARDIACORE_FRAMEWORK` and `ARDIACORE_FRAMEWORK_ENGINE` (validated against `engine/engine-key.sh --platform macos`).
 

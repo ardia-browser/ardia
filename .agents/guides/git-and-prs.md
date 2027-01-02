@@ -5,7 +5,7 @@
 - **Use a git worktree** (`git worktree add <dir> -b <branch> origin/main`). In the shared root checkout, never run `checkout`, `switch`, `restore`, `stash`, `reset --hard`, or `clean`.
 - **Never shallow-fetch** (`--depth`, `--deepen`, `--shallow-*`) in any worktree — all worktrees share one history.
 - **Branch & push**: `git checkout --no-track -B <branch> origin/main`; `git push -u origin HEAD:<branch>`. Never `git reset --hard` over uncommitted edits or pipe `git push` through `tail`/`head` (retry once on transient `remote rejected`). No attribution lines.
-- **Node deps**: root Node checks load npm packages via `requirePackage` (`scripts/lib/packages.cjs`, `scripts/lib/entry-guards.test.mjs`). Install under `scripts/dev/agent/locked pod -- pnpm install`.
+- **Node deps**: root Node checks load npm packages via `requirePackage` (`scripts/lib/packages.cjs`, `scripts/lib/entry-guards.test.mjs`). To change dependencies or patches: `scripts/dev/agent/worktree-setup --undo <dir>`, `scripts/dev/agent/locked pod -- pnpm install`, then `worktree-setup <dir> --replace`.
 - **Stage only own hunks**: never `git apply --unidiff-zero` or `git commit -m ... -- <paths>` in a shared checkout; verify `git diff --cached --stat` and run bare `git commit -m ...` (for shared files: `git hash-object -w` + `git update-index --cacheinfo 100644,<blob>,<path>`).
 - **Cargo & stacked PRs**: put `CARGO_TARGET_DIR` under `target/<name>`. Focused cargo tests add `-p test-features` (plus `--features test-features/harnesses` on Windows; `tools/checks/invariants/focused-builds-share-outside-crates.mjs`). For stacked PRs: `git config branch.<branch>.ardiaBase <base-branch>`; retarget (`gh pr edit <n> --base main`) *before* force-pushing after the base squash-merges (`gh pr close` + `reopen` if missed).
 
@@ -48,7 +48,7 @@ Checks to run by hand, when a change touches what they cover:
 | --- | --- |
 | `node scripts/dev/agent/kill-while-deleting.mjs --app <app>` | A profile deletion cut short by a crash finishes cleanly. Also run it before every stable release |
 | `node scripts/check/password-save-check.mjs <app>`, `password-edit-check.mjs` | Saving a login is offered, and an edited password is the one a form gets |
-| `node scripts/check/page-stretch-check.mjs <app>`, `page-window-drag-check.mjs` | A page springs back after a quick second touch; dragging a page header moves the window |
+| `node scripts/check/page-stretch-check.mjs <app>`, `page-window-drag-check.mjs` | A page springs back after a quick second touch; a press on a page header would start a window drag. It never drags: prove that with real mouse input in a visible, active copy |
 | `scripts/dev/agent/config-matrix` | UI changes across layouts and modes |
 | `scripts/dev/agent/trackpad`, `python3 scripts/dev/agent/real_input.py` | Scrolls, clicks and keys sent like a person's, without taking the pointer or on a CI runner |
 | `scripts/platform/linux/a11y_tree.py` | What the running Linux app tells assistive technology |

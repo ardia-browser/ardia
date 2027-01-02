@@ -296,7 +296,7 @@ impl UiHost for AppCoordinator {
         self.mark_dirty();
     }
 
-    fn page_area(&self, window: WindowId, area: Rect, dips: [i32; 2]) {
+    fn page_area(&self, window: WindowId, area: engine::Rect, dips: [i32; 2]) {
         self.measure_page_area(window, area, dips);
     }
 

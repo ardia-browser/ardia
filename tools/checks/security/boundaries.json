@@ -33,7 +33,8 @@
     "engine-process": "the separate Chromium engine process the shell starts, which a compromised or crashing engine could make send anything",
     "feedback-report": "a problem report sent to the feedback service for public issue creation",
     "telemetry-upload": "any client on the internet posting to the telemetry endpoint with the app's public ingest key, which can name any event, field, value, version or system",
-    "dashboard-admin": "SQL text from a dashboard admin's session or from a program holding an admin's MCP token, sent to the workbench or the /mcp endpoint"
+    "dashboard-admin": "SQL text from a dashboard admin's session or from a program holding an admin's MCP token, sent to the workbench or the /mcp endpoint",
+    "dashboard-link": "a link to the private dashboard, whose query anyone can write and send to someone who can sign in"
   },
   "customEvents": {
     "ardia:media-element": "Page-world shim names a media element for the isolated world to track; only an HTMLMediaElement is taken, and only its own playback state is read",
@@ -149,6 +150,18 @@
         "apps/site/server/lib/service.mjs#scrubForIssue(report.title)",
         "apps/site/server/lib/scrub.mjs#redactWindowsHomePaths",
         "apps/site/server/test/unit.test.mjs#scrubText removes Windows home names"
+      ],
+      "detected": false
+    },
+    {
+      "id": "dashboard-link:sign-in-next",
+      "source": "dashboard-link",
+      "guard": "The next address in a dashboard sign-in link reaches location.replace only through safeNext, which returns a path only when the address resolves to the dashboard's own origin and its parsed path starts with exactly one slash, so parsing the result again can't name another host; anything else opens the start page. Same-tab moves in the dashboard take only a fixed path or safeNext's answer.",
+      "checks": [
+        "apps/dashboard/src/lib/safe-next.ts#export function safeNext",
+        "apps/dashboard/src/components/sign-in-screen.tsx#window.location.replace(safeNext(next))",
+        "apps/dashboard/src/lib/safe-next.test.ts#every mix of slashes, dots, control characters and hosts stays on this site",
+        "tools/checks/invariants/dashboard-redirects-stay-on-site.mjs#no hostile value leaves the dashboard after sign-in"
       ],
       "detected": false
     },

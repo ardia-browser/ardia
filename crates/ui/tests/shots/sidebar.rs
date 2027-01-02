@@ -42,6 +42,27 @@ pub(super) fn film_rapid_closes_landing_on_the_next_row() {
     );
 }
 
+pub(super) fn film_a_double_click_on_a_group() {
+    let mut shot = Shot::open(|host, window| {
+        let tabs = titled_tabs(host, window, 4);
+        host.dispatch(Action::GroupTabs {
+            tabs: tabs[..2].to_vec(),
+            name: "Trip".into(),
+            pinned: false,
+        });
+    });
+    let name = "group-double-click-rename";
+    let title = bounds_of(&mut shot, "folder-title").center();
+    shot.pointer(title);
+    shot.settle();
+    shot.film_frame(name, 0, 560, 360);
+    for click_count in 1..=2 {
+        click(&mut shot, title, click_count);
+        shot.settle();
+        shot.film_frame(name, click_count, 560, 360);
+    }
+}
+
 pub(super) fn shoot_the_sidebar_edge_double_clicked_under_a_theme_width() {
     let mut problems = Vec::new();
     let look = theme::theme_look::parse_look(

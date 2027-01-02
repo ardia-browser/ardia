@@ -331,6 +331,19 @@ impl LiveHub {
         client_secret: &str,
         cancel: &AtomicBool,
     ) -> Result<(), LiveError> {
+        self.connect_google_with_listener(window, client_id, client_secret, cancel, || {
+            TcpListener::bind(GOOGLE_LISTEN)
+        })
+    }
+
+    pub(super) fn connect_google_with_listener(
+        &self,
+        window: &WindowId,
+        client_id: &str,
+        client_secret: &str,
+        cancel: &AtomicBool,
+        listen: impl FnOnce() -> std::io::Result<TcpListener>,
+    ) -> Result<(), LiveError> {
         let store = self
             .store
             .clone()
@@ -345,7 +358,7 @@ impl LiveHub {
         let one_sign_in = GOOGLE_SIGN_IN
             .try_lock_for(SIGN_IN_HANDOFF)
             .ok_or_else(port_busy)?;
-        let listener = TcpListener::bind(GOOGLE_LISTEN)
+        let listener = listen()
             .and_then(|listener| listener.set_nonblocking(true).map(|()| listener))
             .map_err(|problem| {
                 log::warn!("couldn't listen for Google's sign-in reply: {problem}");

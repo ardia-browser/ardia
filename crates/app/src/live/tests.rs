@@ -486,11 +486,13 @@ fn the_google_sign_in_takes_its_code_from_the_loopback_listener_not_the_tab() {
         reply(400, json!({"error": "invalid_grant"}))
     }));
     let hub = hub_with(dir.path(), transport.clone(), Some(Arc::clone(&store)));
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("loopback listener");
+    let address = listener.local_addr().expect("listener address");
     let signing_in = {
         let hub = Arc::clone(&hub);
         std::thread::spawn(move || {
             let cancel = std::sync::atomic::AtomicBool::new(false);
-            hub.connect_google(&window, "client", "secret", &cancel)
+            hub.connect_google_with_listener(&window, "client", "secret", &cancel, || Ok(listener))
         })
     };
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -509,21 +511,24 @@ fn the_google_sign_in_takes_its_code_from_the_loopback_listener_not_the_tab() {
         if let Some(found) = found {
             break found;
         }
+        if signing_in.is_finished() {
+            let result = signing_in.join().expect("sign-in thread");
+            panic!("Google sign-in ended before opening the consent tab: {result:?}");
+        }
         assert!(
             std::time::Instant::now() < deadline,
             "the consent tab never opened"
         );
         std::thread::yield_now();
     };
-    let mut browser =
-        std::net::TcpStream::connect(super::oauth::GOOGLE_LISTEN).expect("the sign-in listens");
+    let mut browser = std::net::TcpStream::connect(address).expect("the sign-in listens");
     browser
         .set_read_timeout(Some(std::time::Duration::from_secs(10)))
         .expect("read timeout");
     std::io::Write::write_all(
         &mut browser,
         format!(
-            "GET /ardia-oauth?state={state}&code=4/secret-code HTTP/1.1\r\nHost: 127.0.0.1:53682\r\n\r\n"
+            "GET /ardia-oauth?state={state}&code=4/secret-code HTTP/1.1\r\nHost: {address}\r\n\r\n"
         )
         .as_bytes(),
     )

@@ -510,7 +510,7 @@ pub(crate) fn lone_page_size(
     scale: f32,
     window: Bounds<i32>,
 ) -> Option<gpui::Size<i32>> {
-    let frame = logical_rect(bounds, scale)?;
+    let frame = PaintNativeView::logical_rect(bounds, scale)?;
     let page = NativeViewFrame {
         frame,
         visible: frame,

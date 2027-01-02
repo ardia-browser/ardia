@@ -1,5 +1,6 @@
 pub mod marquee;
 pub mod mini_player;
+pub mod seek;
 mod seeker;
 pub mod session;
 pub mod share;

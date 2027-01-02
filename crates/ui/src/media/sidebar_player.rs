@@ -15,9 +15,10 @@ use crate::HostCommand;
 use crate::icon_picker::symbols::{SymbolWeight, symbol};
 use crate::media::marquee::marquee;
 use crate::media::mini_player::{
-    animating, artwork, end_seek, mute_title, muted, next_elapsed_tick_ms, next_remaining_tick_ms,
-    now_ms, pip_control, seek_dragging, tabular_label, ticker, time_bar, toggle_mute,
+    animating, artwork, mute_title, muted, next_elapsed_tick_ms, next_remaining_tick_ms, now_ms,
+    pip_control, tabular_label, ticker, time_bar, toggle_mute,
 };
+use crate::media::seek::{end_player_drags, seek_dragging};
 use crate::media::session::{MediaAction, Session, format_time, transport_icons};
 use crate::media::volume::{
     PillLook, VolumePill, pill_held, pill_openness, prune_pills, volume_dragging,
@@ -985,6 +986,7 @@ fn controls(
             session,
             c.p,
             true,
+            None,
         )))
         .child(
             div()
@@ -1314,9 +1316,7 @@ pub fn sidebar_player(c: &Chrome, profile: &ProfileId, docked: bool) -> Option<A
     let motion_key = motion_key(window, profile, false);
     let players = shown_players(c, profile);
     if players.is_empty() {
-        end_seek(&format!("{key}:seek"));
-        crate::media::volume::end_drag(&key);
-        prune_pills(&key, |_| false);
+        end_player_drags(&key);
         forget_shown(c, profile, &motion_key);
         return None;
     }
@@ -1368,9 +1368,7 @@ pub fn shared_card(
     let key = motion_key(window, profile, true);
     let players = shown_players(c, profile);
     if players.is_empty() {
-        end_seek(&format!("{key}:seek"));
-        crate::media::volume::end_drag(&key);
-        prune_pills(&key, |_| false);
+        end_player_drags(&key);
         return None;
     }
     let docked = docked_of(profile);

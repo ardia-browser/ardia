@@ -210,6 +210,8 @@ extern const char* (*g_ardia_linux_window_class)(const BrowserWindowInterface*);
 extern bool (*g_ardia_linux_automation_window)(const BrowserWindowInterface*);
 extern int (*g_ardia_linux_tab_shown)(content::WebContents*);
 extern void (*g_ardia_linux_drag_ended)(BrowserWindowInterface*);
+extern std::optional<gfx::Size> (*g_ardia_linux_app_window_size)(
+    const BrowserWindowInterface*);
 
 namespace ardiacore {
 
@@ -633,6 +635,16 @@ class LinuxAppHost : public BrowserCollectionObserver,
     return gfx::Rect(linux_app::WaylandSizeInDip(described));
   }
 
+  std::optional<gfx::Size> AppWindowSize(
+      const BrowserWindowInterface* browser) const {
+    const uint64_t app_window = ParentOfBrowser(browser);
+    if (app_window == 0) {
+      return std::nullopt;
+    }
+    const gfx::Size size = extension_windows_.BoundsOf(app_window).size();
+    return size.IsEmpty() ? std::nullopt : std::make_optional(size);
+  }
+
   void EmitToApp(std::string_view topic, base::DictValue payload) override {
     Emit(topic, std::move(payload));
   }
@@ -691,6 +703,9 @@ class LinuxAppHost : public BrowserCollectionObserver,
       NoteLinuxDragEnded([browser](content::WebContents* contents) {
         return ardia::desktop::DesktopHostCore::BrowserOf(contents) == browser;
       });
+    };
+    g_ardia_linux_app_window_size = [](const BrowserWindowInterface* browser) {
+      return TheHost().AppWindowSize(browser);
     };
 
     if (!browser_observation_.IsObserving()) {
@@ -858,6 +873,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     g_ardia_hidden_from_sharing = nullptr;
     g_ardia_linux_tab_shown = nullptr;
     g_ardia_linux_drag_ended = nullptr;
+    g_ardia_linux_app_window_size = nullptr;
     ardia::desktop::UninstallDesktopHostHooks();
     ChromeDevToolsManagerDelegate::AllowBrowserToClose();
   }
@@ -1941,6 +1957,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     g_ardia_hidden_from_sharing = nullptr;
     g_ardia_linux_tab_shown = nullptr;
     g_ardia_linux_drag_ended = nullptr;
+    g_ardia_linux_app_window_size = nullptr;
     ardia::desktop::UninstallDesktopHostHooks();
     if (!ui_task_runner_) {
       keep_alive_.reset();

@@ -114,6 +114,7 @@
     "chromium-linux-devtools-authority.patch": {"class": "permanent-core", "area": "automation", "why": "One owner for each DevTools session"},
     "chromium-linux-devtools-open-tab.patch": {"class": "permanent-core", "area": "automation", "why": "Links opened from DevTools reach the app"},
     "chromium-linux-dma-buf-modifier-bits.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "Fixed on Chromium main (7396c0484dac); drop at the pin that has it"},
+    "chromium-linux-file-picker-window-size.patch": {"class": "permanent-core", "area": "ui-seam", "why": "File pickers measure the app window, not the page"},
     "chromium-linux-document-close.patch": {"class": "permanent-core", "area": "tabs-and-session", "why": "The app can defer or cancel a close"},
     "chromium-linux-extension-keybindings.patch": {"class": "retire-phase-4", "group": "browser-view", "why": "Keeps extension accelerators out of the hosted Views focus manager", "gate": "The shell dispatches extension commands and no BrowserView registers any"},
     "chromium-linux-floating-windows.patch": {"class": "retire-phase-4", "group": "linux-frame", "why": "Window class and pinned size of small Chromium windows", "gate": "The shell sets app_id, WM_CLASS and size hints itself"},

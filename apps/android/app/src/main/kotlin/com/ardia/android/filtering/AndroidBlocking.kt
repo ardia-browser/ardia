@@ -5,12 +5,14 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import com.ardia.android.core.CoreStore
+import com.ardia.blocking.AndroidNetworkStatus
 import com.ardia.blocking.BlockingCategory
 import com.ardia.blocking.BlockingSettings
 import com.ardia.blocking.ContentBlocker
 import com.ardia.blocking.ContentBlockerState
 import com.ardia.blocking.FilterLists
 import com.ardia.blocking.HttpFilterListDownloader
+import com.ardia.blocking.NetworkStatus
 import com.ardia.browser.DevelopmentWebViewEngine
 import com.ardia.browser.PageFilter
 import com.ardia.mobile.SettingKey
@@ -39,13 +41,18 @@ data class BlockingOverview(
     val problem: String?,
 )
 
-class AndroidBlocking(context: Context, private val store: CoreStore, private val scope: CoroutineScope) {
+class AndroidBlocking(
+    context: Context,
+    private val store: CoreStore,
+    private val scope: CoroutineScope,
+    network: NetworkStatus = AndroidNetworkStatus(context),
+) {
     private val app = context.applicationContext
     private val backing = CoreBlockingStore(store, app.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE), scope + Dispatchers.IO)
     private val enabledState = MutableStateFlow(enabledIn(store.settingValues.value))
 
     val settings = BlockingSettings(backing)
-    val lists = FilterLists(File(File(app.cacheDir, FOLDER), "Filters"), backing, HttpFilterListDownloader())
+    val lists = FilterLists(File(File(app.cacheDir, FOLDER), "Filters"), backing, HttpFilterListDownloader(network))
     val blocker = ContentBlocker(settings, lists)
 
     val overview: StateFlow<BlockingOverview> = combine(enabledState, settings.state, lists.state, blocker.state) { _, _, _, _ -> describe() }

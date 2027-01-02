@@ -1,4 +1,5 @@
 import { getCollection } from "astro:content";
+import { plainText } from "./releaseText";
 import { compareVersions, newestReleaseFirst } from "./versions";
 
 export type NoteSection = {
@@ -30,16 +31,6 @@ const scrollTables = (html: string) =>
 
 const sectionName = (raw: string) => raw.replace(/<[^>]+>/g, "").trim();
 const sectionSlug = (name: string) => name.toLowerCase().replace(/[^a-z]+/g, "-").replace(/^-|-$/g, "");
-
-const NAMED_ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
-const plainText = (html: string) =>
-  html
-    .replace(/<[^>]+>/g, "")
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(Number(dec)))
-    .replace(/&(\w+);/g, (whole, name: string) => NAMED_ENTITIES[name] ?? whole)
-    .replace(/\s+/g, " ")
-    .trim();
 
 const fit = (text: string, limit = DESCRIPTION_LIMIT) => {
   if (text.length <= limit) return text;

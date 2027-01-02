@@ -29,6 +29,14 @@ const PULLS = {
   11062: { login: "Pruthvirajcodes", title: "Report documentCount on navigation events", body: "", commits: [by("Pruthvirajcodes")] },
   20724: { login: "mantrakp04", title: "Default empty algorithm query param in TOTP parser", body: "Open PRs checked: Only #20718 (and superseded #20706) in cloud-vault.\nAlso replaces it, as in #11062.", commits: [by("mantrakp04")] },
   20706: { login: "mvanhorn", title: "Accept otpauth links with empty settings", body: "", commits: [by("mvanhorn")] },
+  20801: { login: "mantrakp04", title: "Negated references", body: "This does not supersede #20627.\nIt doesn't supersede #20436 and doesn’t supersede #20437.\nAlso not superseding #20604, never supersedes #11062, without superseding #20706, no longer supersedes #12840, not to supersede #8678, cannot supersede #9611.", commits: [by("mantrakp04")] },
+  20802: { login: "mantrakp04", title: "Sentence boundaries", body: "Supersedes the old flow. See #20627.\nContinues the cleanup! See #20436.\nTakes over the hook? See #20437.", commits: [by("mantrakp04")] },
+  20803: { login: "mantrakp04", title: "Foreign repo refs", body: "Supersedes https://github.com/other/repo/pull/20627.\nContinues other/repo#20436.\nSupersedes foo-ardia-browser/ardia#20437.", commits: [by("mantrakp04")] },
+  20804: { login: "mantrakp04", title: "Repo-qualified and parenthesized refs", body: "Supersedes ardia-browser/ardia#20627.\nContinues (#20436).", commits: [by("mantrakp04")] },
+  20805: { login: "mantrakp04", title: "Foreign repo ref in links", body: "Supersedes #12840. Related upstream https://github.com/other/repo/pull/11088 and other/repo#11089.", commits: [by("mantrakp04")] },
+  20806: { login: "mantrakp04", title: "Multi-PR list with commas and and", body: "Supersedes #20627, #20436, and #20437.", commits: [by("mantrakp04")] },
+  20807: { login: "mantrakp04", title: "Multi-PR list with ampersand, slash, and URLs", body: "Supersedes #20627 & #20436.\nContinues #20604/#20706.\nSupersedes https://github.com/ardia-browser/ardia/pull/12840 and https://github.com/ardia-browser/ardia/pull/8678.", commits: [by("mantrakp04")] },
+  20808: { login: "mantrakp04", title: "Trailing non-list refs", body: "Supersedes #20627; unrelated to #20436.\nContinues #20604 (not #20437).", commits: [by("mantrakp04")] },
 };
 const github = { pull: async (number) => PULLS[number], commits: async (number) => PULLS[number].commits, team: list("TEAM"), owner: list("OWNER") };
 
@@ -54,6 +62,14 @@ const CASES = [
   ["supersede with a PR URL and superseding #N both credit their authors", thanks(["mantrakp04", 20525]), ["#20525 thanks @mantrakp04, but it continues #20436: thank @alice-dev", "#20525 thanks @mantrakp04, but it continues #20437: thank @bob-dev"]],
   ["passive superseded in a blast-radius note does not pull in an unrelated PR", thanks(["Binoui", 20667]), []],
   ["adjectival superseded and prose replaces do not pull in unrelated PRs", thanks(["mantrakp04", 20724]), []],
+  ["negated takeover phrases do not attribute unrelated PRs", thanks(["mantrakp04", 20801]), []],
+  ["sentence boundaries stop a takeover phrase from reaching a later PR", thanks(["mantrakp04", 20802]), []],
+  ["foreign repository pull URLs and shorthand refs are ignored", thanks(["mantrakp04", 20803]), []],
+  ["same-repo shorthand and parenthesized PR refs are matched", thanks(["mantrakp04", 20804]), ["#20804 thanks @mantrakp04, but it continues #20627: thank @cristianuibar", "#20804 thanks @mantrakp04, but it continues #20436: thank @alice-dev"]],
+  ["foreign repository refs do not satisfy credits elsewhere via links", `${thanks(["mantrakp04", 20805])}\n${thanks(["slukedev", 11088])}\n${thanks(["slukedev", 11089])}`, ["#20805 thanks @mantrakp04, but it continues #12840: thank @slukedev"]],
+  ["comma-and-and lists after a takeover verb capture every PR", thanks(["mantrakp04", 20806]), ["#20806 thanks @mantrakp04, but it continues #20627: thank @cristianuibar", "#20806 thanks @mantrakp04, but it continues #20436: thank @alice-dev", "#20806 thanks @mantrakp04, but it continues #20437: thank @bob-dev"]],
+  ["ampersand, slash, and URL lists after a takeover verb capture every PR", thanks(["mantrakp04", 20807]), ["#20807 thanks @mantrakp04, but it continues #20627: thank @cristianuibar", "#20807 thanks @mantrakp04, but it continues #20436: thank @alice-dev", "#20807 thanks @mantrakp04, but it continues #20604: thank @Binoui", "#20807 thanks @mantrakp04, but it continues #20706: thank @mvanhorn", "#20807 thanks @mantrakp04, but it continues #12840: thank @slukedev", "#20807 thanks @mantrakp04, but it continues #8678: thank @deevee47"]],
+  ["trailing PR refs after semicolons or parens are not treated as part of a list", thanks(["mantrakp04", 20808]), ["#20808 thanks @mantrakp04, but it continues #20627: thank @cristianuibar", "#20808 thanks @mantrakp04, but it continues #20604: thank @Binoui"]],
 ];
 for (const [name, notes, expected] of CASES) test(name, async () => assert.deepEqual(await missingCredits(notes, github), expected));
 

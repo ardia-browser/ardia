@@ -601,7 +601,7 @@ pub fn interstitial_explanation(
                     )
                 };
             }
-            let days = ((now_ms - until) / day).floor() as i64;
+            let days = ((now_ms - until) / day).ceil() as i64;
             let expired = if until >= now_ms {
                 "its security certificate is not valid at this time.".to_owned()
             } else if days <= 1 {
@@ -961,6 +961,33 @@ mod tests {
             "Monday, January 6, 1970",
         );
         assert!(expired.contains("expired 5 days ago"));
+    }
+
+    #[test]
+    fn certificate_dates_count_a_started_day_as_a_whole_one() {
+        let hour = 3_600_000.0;
+        let (from, until) = (1_000.0 * hour, 2_000.0 * hour);
+        let certificate = json!({"validFrom": from, "validUntil": until});
+        let explain = |now| {
+            interstitial_explanation("dateInvalid", "a.com", Some(&certificate), now, "today")
+        };
+        for hours in 1..=240_u32 {
+            let (expired, early) = match hours.div_ceil(24) {
+                1 => ("in the last day".to_owned(), "tomorrow".to_owned()),
+                days => (
+                    format!("{days} days ago"),
+                    format!("{days} days in the future"),
+                ),
+            };
+            let away = f64::from(hours) * hour;
+            let text = explain(until + away);
+            assert!(text.contains(&format!("expired {expired}.")), "{text}");
+            let text = explain(from - away);
+            assert!(
+                text.contains(&format!("supposedly from {early}.")),
+                "{text}"
+            );
+        }
     }
 
     #[test]

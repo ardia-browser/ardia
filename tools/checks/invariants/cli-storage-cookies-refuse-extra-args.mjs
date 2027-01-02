@@ -62,20 +62,18 @@ function isObjectKeysLength(node, optionsName) {
   return Boolean(expr && ts.isPropertyAccessExpression(expr) && expr.name.text === "length" && isObjectKeysOf(expr.expression, optionsName));
 }
 
-function isEqStr(node, matcher, value) {
+function evalStrEq(node, matcher, actual) {
   const expr = unwrap(node);
-  if (!expr || !ts.isBinaryExpression(expr)) return false;
+  if (!expr || !ts.isBinaryExpression(expr)) return null;
   const op = expr.operatorToken.kind;
-  if (op !== ts.SyntaxKind.EqualsEqualsEqualsToken && op !== ts.SyntaxKind.EqualsEqualsToken) return false;
-  return (matcher(expr.left) && strVal(expr.right) === value) || (matcher(expr.right) && strVal(expr.left) === value);
-}
-
-function isNeqStr(node, matcher, value) {
-  const expr = unwrap(node);
-  if (!expr || !ts.isBinaryExpression(expr)) return false;
-  const op = expr.operatorToken.kind;
-  if (op !== ts.SyntaxKind.ExclamationEqualsEqualsToken && op !== ts.SyntaxKind.ExclamationEqualsToken) return false;
-  return (matcher(expr.left) && strVal(expr.right) === value) || (matcher(expr.right) && strVal(expr.left) === value);
+  const isEq = op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.EqualsEqualsToken;
+  const isNeq = op === ts.SyntaxKind.ExclamationEqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsToken;
+  if (!isEq && !isNeq) return null;
+  let expected = null;
+  if (matcher(expr.left)) expected = strVal(expr.right);
+  else if (matcher(expr.right)) expected = strVal(expr.left);
+  if (expected === null) return null;
+  return isEq ? actual === expected : actual !== expected;
 }
 
 function flipOp(op) {
@@ -101,70 +99,74 @@ function cmp(node, matcher) {
   return null;
 }
 
-function isGreaterThan(node, matcher, minExclusive) {
+function evalCmp(node, matcher, actual) {
   const found = cmp(node, matcher);
   if (found) {
-    if (found.op === ts.SyntaxKind.GreaterThanToken && found.value <= minExclusive) return true;
-    if (found.op === ts.SyntaxKind.GreaterThanEqualsToken && found.value <= minExclusive + 1) return true;
-    if (
-      minExclusive === 0 &&
-      (found.op === ts.SyntaxKind.ExclamationEqualsEqualsToken || found.op === ts.SyntaxKind.ExclamationEqualsToken) &&
-      found.value === 0
-    ) {
-      return true;
+    if (found.op === ts.SyntaxKind.GreaterThanToken) return actual > found.value;
+    if (found.op === ts.SyntaxKind.GreaterThanEqualsToken) return actual >= found.value;
+    if (found.op === ts.SyntaxKind.LessThanToken) return actual < found.value;
+    if (found.op === ts.SyntaxKind.LessThanEqualsToken) return actual <= found.value;
+    if (found.op === ts.SyntaxKind.EqualsEqualsEqualsToken || found.op === ts.SyntaxKind.EqualsEqualsToken) return actual === found.value;
+    if (found.op === ts.SyntaxKind.ExclamationEqualsEqualsToken || found.op === ts.SyntaxKind.ExclamationEqualsToken) return actual !== found.value;
+    return null;
+  }
+  return matcher(node) ? actual > 0 : null;
+}
+
+function evalCurlCheck(node, optionsName, hasCurl) {
+  const inner = unwrap(node);
+  if (!inner) return null;
+  if (isElemAccess(inner, optionsName, "curl")) return hasCurl;
+  if (ts.isBinaryExpression(inner)) {
+    const op = inner.operatorToken.kind;
+    const isNeq = op === ts.SyntaxKind.ExclamationEqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsToken;
+    const isEq = op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.EqualsEqualsToken;
+    if (isNeq || isEq) {
+      const comparesUndefined =
+        (isElemAccess(inner.left, optionsName, "curl") && isIdent(inner.right, "undefined")) ||
+        (isElemAccess(inner.right, optionsName, "curl") && isIdent(inner.left, "undefined"));
+      if (comparesUndefined) return isNeq ? hasCurl : !hasCurl;
     }
-    return false;
   }
-  return minExclusive === 0 && matcher(node);
+  return null;
 }
 
-function isLessThan(node, matcher, maxExclusive) {
-  const found = cmp(node, matcher);
-  if (!found) return false;
-  if (found.op === ts.SyntaxKind.LessThanToken && found.value >= maxExclusive) return true;
-  if (found.op === ts.SyntaxKind.LessThanEqualsToken && found.value >= maxExclusive - 1) return true;
-  return false;
+function evalGuard(node, evalAtom) {
+  const expr = unwrap(node);
+  if (!expr) return null;
+  if (ts.isBinaryExpression(expr)) {
+    const op = expr.operatorToken.kind;
+    if (op === ts.SyntaxKind.AmpersandAmpersandToken) {
+      const left = evalGuard(expr.left, evalAtom);
+      if (left === false) return false;
+      const right = evalGuard(expr.right, evalAtom);
+      if (right === false) return false;
+      return left === true && right === true ? true : null;
+    }
+    if (op === ts.SyntaxKind.BarBarToken) {
+      const left = evalGuard(expr.left, evalAtom);
+      if (left === true) return true;
+      const right = evalGuard(expr.right, evalAtom);
+      if (right === true) return true;
+      return left === false && right === false ? false : null;
+    }
+  }
+  if (ts.isPrefixUnaryExpression(expr) && expr.operator === ts.SyntaxKind.ExclamationToken) {
+    const inner = evalGuard(expr.operand, evalAtom);
+    return inner === null ? null : !inner;
+  }
+  if (ts.isCallExpression(expr) && isIdent(expr.expression, "Boolean") && expr.arguments.length === 1) {
+    return evalGuard(expr.arguments[0], evalAtom);
+  }
+  return evalAtom(expr);
 }
 
-function isNeqNum(node, matcher, target) {
-  const found = cmp(node, matcher);
-  return Boolean(
-    found &&
-      (found.op === ts.SyntaxKind.ExclamationEqualsEqualsToken || found.op === ts.SyntaxKind.ExclamationEqualsToken) &&
-      found.value === target,
+function rejectsScenario(throws, evalAtom) {
+  return throws.some(
+    ({ conds, negated }) =>
+      conds.every((cond) => evalGuard(cond, evalAtom) === true) &&
+      negated.every((cond) => evalGuard(cond, evalAtom) === false),
   );
-}
-
-function isRejectsUpper(node, matcher, exactOrMax) {
-  return isGreaterThan(node, matcher, exactOrMax) || isNeqNum(node, matcher, exactOrMax);
-}
-
-function isRejectsLower(node, matcher, min) {
-  return isLessThan(node, matcher, min) || isNeqNum(node, matcher, min);
-}
-
-function disjuncts(node, out = []) {
-  const expr = unwrap(node);
-  if (!expr) return out;
-  if (ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.BarBarToken) {
-    disjuncts(expr.left, out);
-    disjuncts(expr.right, out);
-  } else {
-    out.push(expr);
-  }
-  return out;
-}
-
-function conjuncts(node, out = []) {
-  const expr = unwrap(node);
-  if (!expr) return out;
-  if (ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) {
-    conjuncts(expr.left, out);
-    conjuncts(expr.right, out);
-  } else {
-    out.push(expr);
-  }
-  return out;
 }
 
 function sameSet(found, expected) {
@@ -276,27 +278,6 @@ function findOptionKeyAliases(fn, optionsName, workAt) {
   return aliases;
 }
 
-function isNonEmptyOptions(node, optionsName, keyAliases) {
-  if (isGreaterThan(node, (inner) => isObjectKeysLength(inner, optionsName), 0)) return true;
-  for (const alias of keyAliases) {
-    if (isGreaterThan(node, (inner) => isProp(inner, alias, "length"), 0)) return true;
-  }
-  return false;
-}
-
-function isCurlSetCheck(node, optionsName) {
-  const inner = unwrap(node);
-  if (!inner) return false;
-  if (isElemAccess(inner, optionsName, "curl")) return true;
-  if (ts.isBinaryExpression(inner) && (inner.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken || inner.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsToken)) {
-    return (
-      (isElemAccess(inner.left, optionsName, "curl") && isIdent(inner.right, "undefined")) ||
-      (isElemAccess(inner.right, optionsName, "curl") && isIdent(inner.left, "undefined"))
-    );
-  }
-  return false;
-}
-
 function isDisallowedCurlOptions(node, optionsName, keyAliases, stringSets) {
   const call = unwrap(node);
   if (!call || !ts.isCallExpression(call) || call.arguments.length !== 1) return false;
@@ -367,21 +348,32 @@ function checkCmdStorage(sf, problems) {
     return;
   }
   const throws = collectPreWorkThrows(sf, fn.body, workAt);
-  let hasClear = false;
-  let hasRemove = false;
-  let hasGet = false;
-  for (const { conds } of throws) {
-    const parts = conds.flatMap((cond) => conjuncts(cond));
-    const isClear = parts.some((part) => isEqStr(part, (node) => isIdent(node, "op"), "clear"));
-    const isRemove = parts.some((part) => isEqStr(part, (node) => isIdent(node, "op"), "remove"));
-    const isGet = parts.some((part) => isEqStr(part, (node) => isIdent(node, "op"), "get"));
-    if (isClear && parts.some((part) => disjuncts(part).some((term) => isGreaterThan(term, (node) => isProp(node, "rest", "length"), 0)))) hasClear = true;
-    if (isRemove && parts.some((part) => disjuncts(part).some((term) => isRejectsUpper(term, (node) => isProp(node, "rest", "length"), 1)))) hasRemove = true;
-    if (isGet && parts.some((part) => disjuncts(part).some((term) => isGreaterThan(term, (node) => isProp(node, "rest", "length"), 1)))) hasGet = true;
+  const evalStorage = ({ op, restLen }) => (expr) => {
+    const opResult = evalStrEq(expr, (node) => isIdent(node, "op"), op);
+    if (opResult !== null) return opResult;
+    return evalCmp(expr, (node) => isProp(node, "rest", "length"), restLen);
+  };
+  const mustReject = [
+    [{ op: "clear", restLen: 1 }, "cmdStorage must reject remaining args on clear before work"],
+    [{ op: "remove", restLen: 2 }, "cmdStorage must reject extra args on remove before work"],
+    [{ op: "get", restLen: 2 }, "cmdStorage must reject extra args on get before work"],
+  ];
+  for (const [scenario, message] of mustReject) {
+    if (!rejectsScenario(throws, evalStorage(scenario))) problems.push(message);
   }
-  if (!hasClear) problems.push("cmdStorage must reject remaining args on clear before work");
-  if (!hasRemove) problems.push("cmdStorage must reject extra args on remove before work");
-  if (!hasGet) problems.push("cmdStorage must reject extra args on get before work");
+  const mustAllow = [
+    { op: "clear", restLen: 0 },
+    { op: "remove", restLen: 1 },
+    { op: "get", restLen: 0 },
+    { op: "get", restLen: 1 },
+    { op: "set", restLen: 2 },
+    { op: "set", restLen: 3 },
+  ];
+  for (const scenario of mustAllow) {
+    if (rejectsScenario(throws, evalStorage(scenario))) {
+      problems.push(`cmdStorage must allow ${scenario.op} with ${scenario.restLen} arg(s)`);
+    }
+  }
 }
 
 function checkCmdCookies(sf, stringSets, problems) {
@@ -412,48 +404,48 @@ function checkCmdCookies(sf, stringSets, problems) {
   const keyAliases = findOptionKeyAliases(fn, optionsName, workAt);
   const throws = collectPreWorkThrows(sf, fn.body, workAt);
   const lenMatcher = (node) => isProp(node, argsName, "length");
-
-  let hasClearPos = false;
-  let hasClearOpt = false;
-  let hasGetPos = false;
-  let hasGetOpt = false;
-  let hasSetPosLower = false;
-  let hasSetPosUpper = false;
-  let hasCurlPos = false;
-  let hasCurlOpt = false;
-
-  for (const { conds, negated } of throws) {
-    const parts = conds.flatMap((cond) => conjuncts(cond));
-    const isClear = parts.some((part) => isEqStr(part, (node) => isIdent(node, "action"), "clear"));
-    const isGet = parts.some((part) => isEqStr(part, (node) => isIdent(node, "action"), "get"));
-    const isSet = parts.some((part) => isEqStr(part, (node) => isIdent(node, "action"), "set"));
-    const terms = parts.flatMap((part) => disjuncts(part));
-
-    if (isClear) {
-      if (terms.some((term) => isRejectsUpper(term, lenMatcher, 1))) hasClearPos = true;
-      if (terms.some((term) => isNonEmptyOptions(term, optionsName, keyAliases))) hasClearOpt = true;
-    }
-    if (isGet) {
-      if (terms.some((term) => isRejectsUpper(term, lenMatcher, 1))) hasGetPos = true;
-      if (terms.some((term) => isNonEmptyOptions(term, optionsName, keyAliases))) hasGetOpt = true;
-    }
-    if (isSet) {
-      const inCurl = parts.some((part) => isCurlSetCheck(part, optionsName));
-      const notCurl = negated.some((part) => isCurlSetCheck(part, optionsName));
-      if (inCurl) {
-        if (terms.some((term) => isRejectsUpper(term, lenMatcher, 1))) hasCurlPos = true;
-        if (terms.some((term) => isDisallowedCurlOptions(term, optionsName, keyAliases, stringSets))) hasCurlOpt = true;
-      } else if (notCurl) {
-        if (terms.some((term) => isRejectsLower(term, lenMatcher, 3))) hasSetPosLower = true;
-        if (terms.some((term) => isRejectsUpper(term, lenMatcher, 3))) hasSetPosUpper = true;
-      }
+  const optCountMatcher = (node) =>
+    isObjectKeysLength(node, optionsName) || [...keyAliases].some((alias) => isProp(node, alias, "length"));
+  const evalCookies = ({ action, argsLen, optCount, hasCurl, hasDisallowedCurlOpt }) => (expr) => {
+    const actionResult = evalStrEq(expr, (node) => isIdent(node, "action"), action);
+    if (actionResult !== null) return actionResult;
+    const argsResult = evalCmp(expr, lenMatcher, argsLen);
+    if (argsResult !== null) return argsResult;
+    const optResult = evalCmp(expr, optCountMatcher, optCount);
+    if (optResult !== null) return optResult;
+    const curlResult = evalCurlCheck(expr, optionsName, hasCurl);
+    if (curlResult !== null) return curlResult;
+    if (isDisallowedCurlOptions(expr, optionsName, keyAliases, stringSets)) return hasDisallowedCurlOpt;
+    return null;
+  };
+  const mustReject = [
+    [{ action: "clear", argsLen: 2, optCount: 0, hasCurl: false, hasDisallowedCurlOpt: false }, "cmdCookies must reject extra args on clear before work"],
+    [{ action: "clear", argsLen: 1, optCount: 1, hasCurl: false, hasDisallowedCurlOpt: false }, "cmdCookies must reject options on clear before work"],
+    [{ action: "get", argsLen: 2, optCount: 0, hasCurl: false, hasDisallowedCurlOpt: false }, "cmdCookies must reject extra args on get before work"],
+    [{ action: "get", argsLen: 1, optCount: 1, hasCurl: false, hasDisallowedCurlOpt: false }, "cmdCookies must reject options on get before work"],
+    [{ action: "get", argsLen: 0, optCount: 1, hasCurl: false, hasDisallowedCurlOpt: false }, "cmdCookies must reject options on bare cookies before work"],
+    [{ action: "set", argsLen: 2, optCount: 0, hasCurl: false, hasDisallowedCurlOpt: false }, "cmdCookies must reject missing args on set before work"],
+    [{ action: "set", argsLen: 4, optCount: 0, hasCurl: false, hasDisallowedCurlOpt: false }, "cmdCookies must reject extra args on set before work"],
+    [{ action: "set", argsLen: 2, optCount: 1, hasCurl: true, hasDisallowedCurlOpt: false }, "cmdCookies must reject extra args on set --curl before work"],
+    [{ action: "set", argsLen: 1, optCount: 2, hasCurl: true, hasDisallowedCurlOpt: true }, "cmdCookies must reject disallowed options on set --curl before work"],
+  ];
+  for (const [scenario, message] of mustReject) {
+    if (!rejectsScenario(throws, evalCookies(scenario))) problems.push(message);
+  }
+  const mustAllow = [
+    { action: "clear", argsLen: 1, optCount: 0, hasCurl: false, hasDisallowedCurlOpt: false },
+    { action: "get", argsLen: 0, optCount: 0, hasCurl: false, hasDisallowedCurlOpt: false },
+    { action: "get", argsLen: 1, optCount: 0, hasCurl: false, hasDisallowedCurlOpt: false },
+    { action: "set", argsLen: 3, optCount: 0, hasCurl: false, hasDisallowedCurlOpt: false },
+    { action: "set", argsLen: 3, optCount: 2, hasCurl: false, hasDisallowedCurlOpt: false },
+    { action: "set", argsLen: 1, optCount: 1, hasCurl: true, hasDisallowedCurlOpt: false },
+    { action: "set", argsLen: 1, optCount: 2, hasCurl: true, hasDisallowedCurlOpt: false },
+  ];
+  for (const scenario of mustAllow) {
+    if (rejectsScenario(throws, evalCookies(scenario))) {
+      problems.push(`cmdCookies must allow ${scenario.action} with argsLen=${scenario.argsLen} optCount=${scenario.optCount}`);
     }
   }
-
-  if (!hasClearPos || !hasClearOpt) problems.push("cmdCookies must reject extra args and options on clear before work");
-  if (!hasGetPos || !hasGetOpt) problems.push("cmdCookies must reject extra args and options on get before work");
-  if (!hasSetPosLower || !hasSetPosUpper) problems.push("cmdCookies must require exact args on set before work");
-  if (!hasCurlPos || !hasCurlOpt) problems.push("cmdCookies must reject extra args and disallowed options on set --curl before work");
 }
 
 function checkCmdState(sf, problems) {
@@ -476,22 +468,29 @@ function checkCmdState(sf, problems) {
   const lenMatcher = (node) => isProp(node, argsName, "length");
   const actionMatcher = (node) => isElemAccess(node, argsName, 0);
   const throws = collectPreWorkThrows(sf, fn.body, workAt);
-
-  let hasLower = false;
-  let hasUpper = false;
-  let rejectsNotSave = false;
-  let rejectsNotLoad = false;
-
-  for (const { conds } of throws) {
-    const terms = conds.flatMap((cond) => conjuncts(cond)).flatMap((part) => disjuncts(part));
-    if (terms.some((term) => isRejectsLower(term, lenMatcher, 2))) hasLower = true;
-    if (terms.some((term) => isRejectsUpper(term, lenMatcher, 2))) hasUpper = true;
-    if (terms.some((term) => conjuncts(term).some((item) => isNeqStr(item, actionMatcher, "save")))) rejectsNotSave = true;
-    if (terms.some((term) => conjuncts(term).some((item) => isNeqStr(item, actionMatcher, "load")))) rejectsNotLoad = true;
+  const evalState = ({ argsLen, action }) => (expr) => {
+    const argsResult = evalCmp(expr, lenMatcher, argsLen);
+    if (argsResult !== null) return argsResult;
+    return evalStrEq(expr, actionMatcher, action);
+  };
+  const mustReject = [
+    [{ argsLen: 1, action: "save" }, "cmdState must reject too few args before work"],
+    [{ argsLen: 3, action: "save" }, "cmdState must reject extra args on save before work"],
+    [{ argsLen: 3, action: "load" }, "cmdState must reject extra args on load before work"],
+    [{ argsLen: 2, action: "clear" }, "cmdState must reject unknown actions before work"],
+  ];
+  for (const [scenario, message] of mustReject) {
+    if (!rejectsScenario(throws, evalState(scenario))) problems.push(message);
   }
-
-  if (!hasLower || !hasUpper) problems.push("cmdState must require exact positional count before work");
-  if (!rejectsNotSave || !rejectsNotLoad) problems.push("cmdState must reject unknown actions before work");
+  const mustAllow = [
+    { argsLen: 2, action: "save" },
+    { argsLen: 2, action: "load" },
+  ];
+  for (const scenario of mustAllow) {
+    if (rejectsScenario(throws, evalState(scenario))) {
+      problems.push(`cmdState must allow ${scenario.action} with ${scenario.argsLen} args`);
+    }
+  }
 }
 
 function checkStorageCookiesGuards(source) {
@@ -523,6 +522,13 @@ test("storage.ts arg guard accepts equivalent forms and rejects weakened mutatio
   assert.notEqual(equivalent, source);
   assert.deepEqual(checkStorageCookiesGuards(equivalent), []);
 
+  const splitClear = source.replace(
+    '  if (action === "clear" && (args.length > 1 || optionKeys.length > 0)) {\n    throw new Usage("cookies clear takes no name or options, because it clears every cookie in the browser");\n  }',
+    '  if (action === "clear" && args.length > 1) {\n    throw new Usage("cookies clear takes no name or options, because it clears every cookie in the browser");\n  }\n  if (action === "clear" && optionKeys.length > 0) {\n    throw new Usage("cookies clear takes no name or options, because it clears every cookie in the browser");\n  }',
+  );
+  assert.notEqual(splitClear, source);
+  assert.deepEqual(checkStorageCookiesGuards(splitClear), []);
+
   const storageClear = '  if (op === "clear" && rest.length > 0) throw new Usage(`storage ${kind} clear takes no key, because it empties the whole store; use storage ${kind} remove <key> for one key`);';
   const storageRemove = '  if (op === "remove" && rest.length > 1) throw new Usage(`Usage: ardia browse storage ${kind} remove <key>`);';
   const storageGet = '  if (op === "get" && rest.length > 1) {\n    throw new Usage(\n      explicit\n        ? `Usage: ardia browse storage ${kind} get [key]`\n        : `Usage: ardia browse storage ${kind} [get [key] | set <key> <value> | clear | remove <key>]`,\n    );\n  }';
@@ -540,17 +546,22 @@ test("storage.ts arg guard accepts equivalent forms and rejects weakened mutatio
     ["removed cookies clear guard", `${cookiesClear}\n`, ""],
     ["cookies clear drops options check", 'action === "clear" && (args.length > 1 || optionKeys.length > 0)', 'action === "clear" && args.length > 1'],
     ["cookies clear drops positionals check", 'action === "clear" && (args.length > 1 || optionKeys.length > 0)', 'action === "clear" && optionKeys.length > 0'],
+    ["cookies clear weakens || to &&", 'action === "clear" && (args.length > 1 || optionKeys.length > 0)', 'action === "clear" && (args.length > 1 && optionKeys.length > 0)'],
     ["cookies clear guard after page", `${cookiesClear}\n${cookiesGet}\n${cookiesSetBlock}\n${storagePage}`, `${cookiesGet}\n${cookiesSetBlock}\n${storagePage}\n${cookiesClear}`],
     ["removed cookies get guard", `${cookiesGet}\n`, ""],
     ["cookies get drops options check", 'action === "get" && (args.length > 1 || optionKeys.length > 0)', 'action === "get" && args.length > 1'],
     ["cookies get drops positionals check", 'action === "get" && (args.length > 1 || optionKeys.length > 0)', 'action === "get" && optionKeys.length > 0'],
+    ["cookies get weakens || to &&", 'action === "get" && (args.length > 1 || optionKeys.length > 0)', 'action === "get" && (args.length > 1 && optionKeys.length > 0)'],
     ["cookies set drops upper bound", "else if (args.length !== 3)", "else if (args.length < 3)"],
     ["cookies set curl drops extra args check", 'optionKeys.some((key) => !CURL_COOKIE_OPTIONS.has(key)) || args.length > 1 ||', 'optionKeys.some((key) => !CURL_COOKIE_OPTIONS.has(key)) ||'],
     ["cookies set curl drops disallowed options check", 'optionKeys.some((key) => !CURL_COOKIE_OPTIONS.has(key)) || args.length > 1 ||', 'args.length > 1 ||'],
+    ["cookies set curl weakens || to &&", 'optionKeys.some((key) => !CURL_COOKIE_OPTIONS.has(key)) || args.length > 1 ||', 'optionKeys.some((key) => !CURL_COOKIE_OPTIONS.has(key)) && args.length > 1 ||'],
     ["cookies set curl widens allowed options", 'new Set(["curl", "domain"])', 'new Set(["curl", "domain", "path"])'],
     ["cookies post-page need reintroduced", 'const params: Record<string, unknown> = { name: args[1], value: args[2] };', 'need(args, 3, "cookies set");\n      const params: Record<string, unknown> = { name: args[1], value: args[2] };'],
     ["state drops upper bound", 'args.length !== 2 || (args[0] !== "save" && args[0] !== "load")', 'args.length < 2 || (args[0] !== "save" && args[0] !== "load")'],
     ["state drops action check", 'args.length !== 2 || (args[0] !== "save" && args[0] !== "load")', 'args.length !== 2'],
+    ["state weakens outer || to &&", 'args.length !== 2 || (args[0] !== "save" && args[0] !== "load")', 'args.length !== 2 && (args[0] !== "save" && args[0] !== "load")'],
+    ["state weakens action && to ||", 'args.length !== 2 || (args[0] !== "save" && args[0] !== "load")', 'args.length !== 2 || (args[0] !== "save" || args[0] !== "load")'],
     ["state guard after page", `${stateGuard}\n  const action = args[0];\n${storagePage}`, `  const action = args[0];\n${storagePage}\n${stateGuard}`],
     ["extra registered handler", 'register("state", cmdState);', 'register("state", cmdState);\nregister("extra", cmdExtra);'],
   ];

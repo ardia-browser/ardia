@@ -52,9 +52,9 @@ function checkCalcTokenizer(source) {
   );
   assert.match(tokenizeBody, /argument_lists\.pop\(\)\?/, "tokenize must pop argument_lists on closing parenthesis");
 
-  const evaluateBody = functionBody(code, "evaluate");
-  assert.ok(evaluateBody, "calc.rs must define evaluate");
-  assert.match(evaluateBody, /tokenize\(\s*expression\s*\)\?/, "evaluate must pass expression straight to tokenize");
+  const evaluateBody = functionBody(code, "evaluate_number");
+  assert.ok(evaluateBody, "calc.rs must define evaluate_number");
+  assert.match(evaluateBody, /tokenize\(\s*expression\s*\)\?/, "evaluate_number must pass expression straight to tokenize");
 }
 
 test("omnibox calculator handles thousands grouping inside the tokenizer (#20122, #20123, #20124)", () => {

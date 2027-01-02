@@ -142,6 +142,7 @@ const AUTOMATION: &[(&str, Decision)] = &[
     ("renameTab", Decision::NeedsPerson),
     ("changeTabIcon", Decision::NeedsPerson),
     ("returnToPinnedUrl", Decision::Run),
+    ("replacePinnedUrl", Decision::Run),
     ("tabSwitcher", Decision::NeedsPerson),
     ("share", Decision::NeedsPerson),
     ("reportProblem", Decision::NeedsPerson),

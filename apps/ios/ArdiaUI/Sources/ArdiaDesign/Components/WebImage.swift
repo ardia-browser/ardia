@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import UniformTypeIdentifiers
 
 private actor LargePictures {
   static let shared = LargePictures()
@@ -16,9 +17,13 @@ private actor LargePictures {
 nonisolated public enum WebImage {
   public static let largestPictureSide = 16_384
   static let mostPixels = 64_000_000
-  public static let mostDrawnPixels = 4096 * 4096
-  public static let mostDrawnPixelsInExtension = 2048 * 2048
+  static let mostDrawnPixels = 4096 * 4096
+  static let mostDrawnPixelsInExtension = 2048 * 2048
   static let mostPixelsDrawnAlongside = 1024 * 1024
+  static let mostFileBytesInExtension = 4 * 1024 * 1024
+  static let mostDecodedBytesInExtension = 64 * 1024 * 1024
+  static let largestSideInExtension = 32_768
+  static let largestTileSideInExtension = 1024
 
   @concurrent
   public static func decode(_ data: Data, shownSide: Int, largestSide: Int) async -> CGImage? {
@@ -37,7 +42,59 @@ nonisolated public enum WebImage {
     return shrink(source, index: largest.index, maxSide: shownSide)
   }
 
-  public static func shrink(_ source: CGImageSource, index: Int, maxSide: Int, mostDrawn: Int = mostDrawnPixels) -> CGImage? {
+  public static func extensionThumbnail(_ data: Data, maxSide: Int) -> CGImage? {
+    guard data.count <= mostFileBytesInExtension,
+      let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+      let type = (CGImageSourceGetType(source) as String?).flatMap({ UTType($0) }),
+      let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+      fitsInExtension(type, properties)
+    else { return nil }
+    return shrink(source, index: 0, maxSide: maxSide, mostDrawn: mostDrawnPixelsInExtension)
+  }
+
+  public static func extensionThumbnail(_ image: CGImage, maxSide: Int) -> CGImage? {
+    let isLight = (image.utType as String?).map { [UTType.png.identifier, UTType.jpeg.identifier].contains($0) } ?? true
+    let bytesPerPixel = max(image.bitsPerPixel / 8, isLight ? 4 : 8)
+    guard fitsInExtension(width: image.width, height: image.height, bytesPerPixel: bytesPerPixel) else { return nil }
+    return drawn(image, orientation: .up, maxSide: maxSide)
+  }
+
+  private static func fitsInExtension(width: Int, height: Int, bytesPerPixel: Int) -> Bool {
+    guard (1...largestSideInExtension).contains(width), (1...largestSideInExtension).contains(height) else { return false }
+    return width * height * bytesPerPixel <= mostDecodedBytesInExtension
+  }
+
+  static func fitsInExtension(_ type: UTType, _ properties: [CFString: Any]) -> Bool {
+    guard let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int else { return false }
+    let hasAlpha = properties[kCGImagePropertyHasAlpha] as? Bool ?? false
+    guard isReadInPieces(type, properties) else {
+      return fitsInExtension(width: width, height: height, bytesPerPixel: wholeBytesPerPixel(type, properties, hasAlpha: hasAlpha))
+    }
+    return min(width, height) > 0 && max(width, height) <= largestSideInExtension
+      && (!hasAlpha || sampling(width: width, height: height, mostDrawn: mostDrawnPixelsInExtension) != nil)
+  }
+
+  private static func isReadInPieces(_ type: UTType, _ properties: [CFString: Any]) -> Bool {
+    switch type {
+    case .jpeg: return true
+    case .png:
+      let png = properties[kCGImagePropertyPNGDictionary] as? [CFString: Any]
+      return properties[kCGImagePropertyIsIndexed] as? Bool != true && properties[kCGImagePropertyDepth] as? Int ?? 0 >= 8
+        && png?[kCGImagePropertyPNGInterlaceType] as? Int == 0
+    case .heic:
+      let tiff = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any]
+      guard let width = tiff?[kCGImagePropertyTIFFTileWidth] as? Int, let height = tiff?[kCGImagePropertyTIFFTileLength] as? Int else { return false }
+      return max(width, height) <= largestTileSideInExtension
+    default: return false
+    }
+  }
+
+  private static func wholeBytesPerPixel(_ type: UTType, _ properties: [CFString: Any], hasAlpha: Bool) -> Int {
+    guard type == .png || type == .webP, !hasAlpha, properties[kCGImagePropertyDepth] as? Int ?? 16 <= 8 else { return 8 }
+    return properties[kCGImagePropertyColorModel] as? String == kCGImagePropertyColorModelGray as String ? 1 : 4
+  }
+
+  static func shrink(_ source: CGImageSource, index: Int, maxSide: Int, mostDrawn: Int = mostDrawnPixels) -> CGImage? {
     let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
     let width = properties?[kCGImagePropertyPixelWidth] as? Int ?? 0
     let height = properties?[kCGImagePropertyPixelHeight] as? Int ?? 0
@@ -72,7 +129,7 @@ nonisolated public enum WebImage {
     let size = CGSize(width: max((Double(image.width) * scale).rounded(), 1), height: max((Double(image.height) * scale).rounded(), 1))
     let turn = turn(orientation)
     let upright = CGRect(origin: .zero, size: size).applying(turn).size
-    let own = image.colorSpace.flatMap { $0.model == .rgb && $0.supportsOutput ? $0 : nil }
+    let own = image.colorSpace.flatMap { $0.model == .rgb && $0.supportsOutput && !CGColorSpaceUsesExtendedRange($0) ? $0 : nil }
     guard let space = own ?? CGColorSpace(name: CGColorSpace.sRGB),
       let context = CGContext(
         data: nil, width: Int(upright.width), height: Int(upright.height), bitsPerComponent: 8, bytesPerRow: 0, space: space,

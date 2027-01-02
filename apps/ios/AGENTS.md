@@ -420,10 +420,13 @@ Security (every external input is untrusted)
   caps sizes. `FaviconLoaderTests` fails on `URLSession.shared`, `AsyncImage` or a new file that opens a `URLSession`.
 - ImageIO darkens soft edges when it shrinks an image with alpha, also through `kCGImageSourceSubsampleFactor`. Shrink
   pictures with `WebImage.shrink`, which draws those into a premultiplied bitmap. Above 4096 x 4096 pixels it still
-  subsamples first, and leaves what 8x can't bring under that to ImageIO. Extensions pass the lower
-  `mostDrawnPixelsInExtension`: a transparent 4096 px HEIC takes 160 MB drawn whole, more than a Share extension may
-  use (#21051). `WebImage.decode` takes transparent images above 1024 x 1024 one at a time, because a Reader page
-  loads all its images at once.
+  subsamples first, and leaves what 8x can't bring under that to ImageIO. `WebImage.decode` takes transparent images
+  above 1024 x 1024 one at a time, because a Reader page loads all its images at once (#21051).
+- An extension shrinks pictures only with `WebImage.extensionThumbnail`. iOS ends a Share extension at roughly 120 MB,
+  and ImageIO reads only some files in pieces: JPEG, tiled HEIC, and PNG that is not indexed, interlaced or below 8
+  bits. It decodes the rest whole at up to 8 bytes a pixel, so a 75 KB indexed PNG of 8000 px takes 250 MB. Those get
+  no preview above 64 MB decoded (#21103). `public.heif` counts as whole because it can hold AV1. Progressive JPEG is
+  read in pieces too (35 MB at 16,000 px). Never encode a shared `UIImage` to PNG first: a half-float one takes 350 MB.
 - Pasted and fetched sizes are capped. Research fetches check the resolved IP.
 - `ardiaMedia` and the password scripts run in isolated content worlds. Password fill is main frame only, https
   only, origin checked, fills on tap, and is off in private tabs.

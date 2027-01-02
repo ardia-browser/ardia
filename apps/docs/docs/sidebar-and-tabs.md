@@ -56,7 +56,7 @@ Pinned tabs are rows above your tab list that stay put when you clean up.
 
 - **Pin a tab:** right-click it and choose **Pin Tab**, or press <kbd>⌥⇧⌘D</kbd> (**Tabs › Move to Pinned**). The same shortcut unpins it.
 - **Back to the pinned address:** press <kbd>⌘↩</kbd>, or use the tab's hover card.
-- **Change the pinned address:** right-click the tab and choose **Replace Pinned URL with Current** or **Edit Pinned URL…**.
+- **Change the pinned address:** right-click the tab and choose **Replace Pinned URL with Current** or **Edit Pinned URL…**. While the tab is away from its pinned address, **Replace Pinned URL with Current** is in the command bar too.
 - **Collapse the section:** hover the divider above your tabs and click the arrow at its left end.
 
 ## Groups and folders

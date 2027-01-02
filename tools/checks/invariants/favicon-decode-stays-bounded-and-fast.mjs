@@ -103,9 +103,30 @@ function checkFaviconDecodePath(source) {
     "a page can show many large transparent pictures at once, so the iPhone must decode those one at a time",
   );
   assert.match(
-    source(IPHONE_SHARE_ICON),
-    /WebImage\.shrink\([^)]*mostDrawn:\s*WebImage\.mostDrawnPixelsInExtension\)/,
-    "the Share extension has little memory, so its preview must use the lower pixel limit",
+    iphone,
+    /fitsInExtension\(type,\s*properties\)\s*else\s*\{\s*return\s+nil\s*\}\s*return\s+shrink\([^)]*mostDrawn:\s*mostDrawnPixelsInExtension\)/,
+    "the Share extension has little memory, so its preview must check the decoded size first and use the lower pixel limit",
+  );
+  assert.doesNotMatch(
+    iphone,
+    /public\s+static\s+func\s+shrink\(/,
+    "other modules must not reach WebImage.shrink, which has no limit on the decoded size",
+  );
+  assert.equal(
+    source(IPHONE_SHARE_ICON).match(/\bWebImage\.extensionThumbnail\(/g)?.length,
+    2,
+    "the Share preview must shrink both files and bitmaps within the extension's memory limit",
+  );
+  assert.match(
+    iphone,
+    /guard\s+fitsInExtension\(width:\s*image\.width,\s*height:\s*image\.height,\s*bytesPerPixel:\s*bytesPerPixel\)\s*else\s*\{\s*return\s+nil\s*\}\s*return\s+drawn\(/,
+    "a bitmap must be measured before it is drawn, which can decode it whole",
+  );
+  assert.deepEqual(
+    allFiles("apps/ios/Extensions", (path) => path.endsWith(".swift"))
+      .filter((path) => /\bCGImageSourceCreate|\bUIImage\((?:data|contentsOfFile):|\.(?:png|jpeg|heic)Data\(/.test(source(path))),
+    [],
+    "an extension must shrink pictures with WebImage.extensionThumbnail; decoding or encoding one itself has no memory limit",
   );
   assert.deepEqual(
     ["apps/ios/App", "apps/ios/ArdiaRuntime/Sources", "apps/ios/ArdiaUI/Sources", "apps/ios/Extensions"]
@@ -196,14 +217,34 @@ test("favicon decode stays bounded to target size and avoids Rgba32FImage + Lanc
       "",
     ],
     [
-      IPHONE_SHARE_ICON,
-      ", mostDrawn: WebImage.mostDrawnPixelsInExtension",
-      "",
+      IPHONE_WEB_IMAGE,
+      ", mostDrawn: mostDrawnPixelsInExtension)\n  }\n\n  public",
+      ")\n  }\n\n  public",
+    ],
+    [
+      IPHONE_WEB_IMAGE,
+      "      fitsInExtension(type, properties)\n",
+      "      true\n",
+    ],
+    [
+      IPHONE_WEB_IMAGE,
+      "  static func shrink(",
+      "  public static func shrink(",
     ],
     [
       IPHONE_SHARE_ICON,
-      "WebImage.shrink(source, index: 0, maxSide: pixelSide, mostDrawn: WebImage.mostDrawnPixelsInExtension)",
-      "CGImageSourceCreateThumbnailAtIndex(source, 0, options)",
+      "WebImage.extensionThumbnail(data, maxSide: pixelSide)",
+      "UIImage(data: data)?.cgImage",
+    ],
+    [
+      IPHONE_SHARE_ICON,
+      "shared.cgImage.flatMap { WebImage.extensionThumbnail($0, maxSide: pixelSide) }",
+      "shared.pngData().flatMap { WebImage.extensionThumbnail($0, maxSide: pixelSide) }",
+    ],
+    [
+      IPHONE_WEB_IMAGE,
+      "guard fitsInExtension(width: image.width, height: image.height, bytesPerPixel: bytesPerPixel) else { return nil }",
+      "",
     ],
   ]) {
     assert.ok(read(path).includes(now), `${path}: ${now}`);

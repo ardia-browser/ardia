@@ -385,8 +385,8 @@ Each area is its own file in `control_ops`: `pins.rs`, `favicons.rs`, `shared_fo
   - `pins.createFolder` and `pins.addToFolder` for a member (`into_folder_checks` in `control_ops/pins.rs`);
   - `tabs.navigate`, `tabs.back`, `tabs.forward` and `run` `back`/`forward` on a member with no pinned home
     (`shared_link_refusal` in `control_tabs.rs`);
-  - `run` `closeTab` and `closeTabGroup` when the tab or its group is in a shared folder's tree (`shared_run_refusal`,
-    counted in `cli_run_shared_folder_refusals`);
+  - `run` `closeTab`, `closeTabGroup` and `replacePinnedUrl` when the tab or its group is in a shared folder's tree
+    (`shared_run_refusal`, counted in `cli_run_shared_folder_refusals`);
   - `profiles.delete` of a profile that has a shared folder (`control_ops/profiles.rs`);
   - `airTraffic.addRule`, `updateRule` and `setFallback` for a group in a shared folder's tree
     (`control_ops/air_traffic.rs`).

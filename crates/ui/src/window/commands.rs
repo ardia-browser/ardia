@@ -1422,6 +1422,14 @@ impl BrowserWindowView {
                     self.dispatch(Action::ReturnToPinnedUrl { tab }, window, cx);
                 }
             }
+            Command::ReplacePinnedUrl => {
+                if let Some(page) = active
+                    && state::actions::can_replace_pinned_url(&self.state, &page)
+                {
+                    let tab = page.id.clone();
+                    self.dispatch(Action::SetPinnedUrl { tab, url: None }, window, cx);
+                }
+            }
             Command::MoveTabDown => self.move_tab_by(1, window, cx),
             Command::MoveTabUp => self.move_tab_by(-1, window, cx),
             Command::OpenProfileMenu => {

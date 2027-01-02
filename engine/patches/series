@@ -28,6 +28,7 @@ chromium chromium-initial-document-access.patch
 chromium chromium-hidden-window-current-window.patch
 chromium chromium-devtools-redock-display.patch mac
 chromium chromium-devtools-window-title.patch
+chromium chromium-stack-protector-strong.patch mac,linux
 chromium chromium-global-trace-id-64bit.patch
 chromium chromium-drag-start-event-id.patch
 chromium chromium-devtools-control-token.patch

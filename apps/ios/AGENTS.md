@@ -336,7 +336,7 @@ UI
   `ArdiaDesign` for app glass. Reduce Transparency disables the slider and drops both shade and veil.
 - Match Bar to Page picks light or dark bar icons from `theme-color`, then the page's background. When the two disagree,
   `PageSurfaceScript` reads what the page paints, and that wins: a shop can declare a black `theme-color` over a white page, where
-  white icons disappear on Clear glass. A page that paints nothing itself keeps its `theme-color` (#21335).
+  white icons disappear on Clear glass. A page that paints nothing itself, or a gradient, keeps its `theme-color` (#21335).
 - Search never offers what is on the clipboard and never reads it, so no paste banner appears from search.
 - Settings search finds single settings as well as pages. `SettingsItem` (`ArdiaSettings/Model`) declares each one
   once: its page, title, tile, search keywords and when it is shown. Pages draw them with `SettingToggle`,

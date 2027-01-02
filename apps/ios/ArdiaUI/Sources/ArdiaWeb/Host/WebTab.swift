@@ -965,6 +965,7 @@ public final class WebTab: NSObject {
     navigationCounter &+= 1
     lastCommittedURL = url
     session?.commitNavigation(self, navigationId: navigationCounter, transition: .link)
+    measureSurface()
   }
 
   private func saveMoveOnceOnPage(to url: URL, in webView: WKWebView) {
@@ -1027,16 +1028,17 @@ public final class WebTab: NSObject {
   }
 
   private func measureSurface() {
-    guard navigationCounter > 0, let webView = loadedView, let theme = state.themeColor, let background = state.backgroundColor,
-      PageTone.of(theme) != PageTone.of(background) else {
-      state.surfaceColor = nil
-      return
-    }
-    let navigation = navigationCounter
+    guard committedGeneration > 0, let webView = loadedView, let theme = state.themeColor, let background = state.backgroundColor,
+      PageTone.of(theme) != PageTone.of(background) else { return showSurface(nil) }
+    let generation = committedGeneration
     webView.callAsyncJavaScript(PageSurfaceScript.source, arguments: [:], in: nil, in: .defaultClient) { [weak self, weak webView] result in
-      guard let self, let webView, self.webView === webView, self.navigationCounter == navigation else { return }
-      self.state.surfaceColor = PageSurfaceScript.color(try? result.get())
+      guard let self, let webView, self.webView === webView, self.committedGeneration == generation, let answer = try? result.get() else { return }
+      self.showSurface(PageSurfaceScript.color(answer))
     }
+  }
+
+  private func showSurface(_ color: RGB?) {
+    if state.surfaceColor != color { state.surfaceColor = color }
   }
 
   private func receiveMedia(_ message: WKScriptMessage) {
@@ -1301,7 +1303,7 @@ extension WebTab: WKNavigationDelegate {
     movedStep.left()
     navigationCounter &+= 1
     lastCommittedURL = webView.committedURL
-    state.surfaceColor = nil
+    measureSurface()
     if stoppedLoad.committed() { followWebView(webView) }
     finishHistoryStep(navigation, in: webView)
     state.title = Self.title(of: webView)
@@ -1352,6 +1354,7 @@ extension WebTab: WKNavigationDelegate {
     if !webView.isLoading { movedStep.left() }
     if provisional { stoppedLoad.settled() } else if stoppedLoad.finished(stillLoading: webView.isLoading) { loadingChanged(false) }
     loadEnded()
+    if !provisional { measureSurface() }
     let failingURL = (error.userInfo[NSURLErrorFailingURLErrorKey] as? URL) ?? (provisional ? nil : pageURL)
     let certificate = Self.leafCertificate(of: Self.trust(in: error.userInfo[NSURLErrorFailingURLPeerTrustErrorKey]))
     guard let failure = PageFailure.from(domain: error.domain, code: error.code, failingURL: failingURL, hasCertificate: certificate != nil) else { return }
@@ -1605,6 +1608,15 @@ extension WebTab: UIScrollViewDelegate {
     }
     let velocity = scrollView.isTracking ? -Double(scrollView.panGestureRecognizer.velocity(in: scrollView).y) : 0
     updateScrollDirection(in: scrollView, velocity: velocity)
+  }
+
+  public func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+    if !decelerate { scrollViewDidEndDecelerating(scrollView) }
+  }
+
+  public func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+    guard scrollView === webView?.scrollView else { return }
+    measureSurface()
   }
 
   public func scrollViewDidChangeAdjustedContentInset(_ scrollView: UIScrollView) {

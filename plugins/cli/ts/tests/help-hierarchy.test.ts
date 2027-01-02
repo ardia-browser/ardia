@@ -4,6 +4,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import "../src/browse/commands/all.ts";
 import { commandName, hasHelpFlag } from "../src/browse/args.ts";
 import { Ctx } from "../src/browse/commands/ctx.ts";
 import { asksHelp, dispatch } from "../src/browse/commands/index.ts";
@@ -134,6 +135,22 @@ describe("layered CLI --help hierarchy", () => {
     }
     expect(together("-e '<code>'", "-f file.js")).not.toThrow();
     expect(commandHelp(name)).toContain("With both -e and -f, -e wins");
+  });
+
+  test.each([
+    { name: "addinitscript", usage: "<js> | --stdin", args: ["1", "--stdin"], error: "as an argument or with --stdin, not both" },
+    { name: "batch", usage: "[--bail | --parallel]", args: ["--bail", "--parallel", "get url"], error: "--parallel can't be combined with --bail" },
+    { name: "select", usage: "<sel> (<value...> | --index n,...)", args: ["#a", "x", "--index", "1"], error: "option values or --index, not both" },
+    ...["--new-tab", "--touch"].map((flag) => ({
+      name: "click", usage: "<sel> [--position x,y | [--new-tab] [--touch]]", args: ["#a", "--position", "1,1", flag], error: "--position can't be combined",
+    })),
+  ])("browse $name usage separates conflicting inputs $args", async ({ name, usage, args, error }) => {
+    await expect(dispatch(minimalCtx(), name, args)).rejects.toThrow(error);
+    const line = commandHelp(name).split("\n")[0];
+    expect(line).toStartWith(`ardia browse ${name} ${usage}`);
+    if (name === "select" || name === "click") {
+      await expect(dispatch(minimalCtx(), name, [])).rejects.toThrow(usage.replace("<sel>", "<selector>"));
+    }
   });
 
   test("ardia browse --help leads with the 3-layer mental model and stays concise", () => {

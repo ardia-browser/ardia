@@ -124,7 +124,7 @@ function arms(body) {
   });
 }
 
-const POSTFIX_CALL = /^\.\s*(or|or_else|xor|and|and_then|unwrap_or\w*|map_or\w*|map|is_\w+|filter)\b/;
+const POSTFIX_CALL = /^\.\s*(or|or_else|xor|and|and_then|unwrap_or\w*|map_or\w*|map|flatten|is_\w+|filter)\b/;
 
 const UNKNOWN = { some: true, none: true };
 
@@ -176,6 +176,15 @@ function withPostfix(paths, suffix) {
     }
     if (method === "filter") {
       paths = paths.map((path) => path.exits ? path : { ...path, none: true });
+      continue;
+    }
+    if (method === "flatten") {
+      paths = paths.map((path) => path.exits ? path : {
+        ...path,
+        some: path.some && (path.payload ?? UNKNOWN).some,
+        none: path.none || (path.some && (path.payload ?? UNKNOWN).none),
+        payload: undefined,
+      });
       continue;
     }
     const b = argInfo(suffix, at);
@@ -390,18 +399,26 @@ function patternCanMatch(head, name) {
   return true;
 }
 
-function bindingReachesReturn(ident, rest, hasTail, inReturnPos) {
-  if (!ident || ident.startsWith("_")) return false;
+function bindingReachesReturn(ident, rest, hasTail, inReturnPos, allowEarlyReturn) {
+  if (!ident || ident === "_") return { reaches: false, beforeLock: false };
+  let lockedAfter = false;
   for (const [j, stmt] of rest.entries()) {
     const code = maskLiterals(stmt);
     const isTail = j === rest.length - 1 && hasTail && inReturnPos;
-    const returned = isTail || /^return\b/.test(code);
-    if (returned && [...code.matchAll(/(?<![.\w$])([A-Za-z_]\w*)\b/g)].some((m) => m[1] === ident)) {
-      if (outcomes(stmt).some((path) => path.some)) return true;
+    const isReturn = /^return\b/.test(code);
+    if ((isTail || isReturn) && [...code.matchAll(/(?<![.\w$])([A-Za-z_]\w*)\b/g)].some((m) => m[1] === ident)) {
+      if (outcomes(stmt).some((path) => path.some)) {
+        return { reaches: true, beforeLock: !lockedAfter && !STATE_LOCK.test(code) && (isReturn || allowEarlyReturn) };
+      }
     }
-    if (/^let\s+(?:mut\s+)?([A-Za-z_]\w*)\b/.exec(code)?.[1] === ident) return false;
+    if (/^let\s+(?:mut\s+)?([A-Za-z_]\w*)\b/.exec(code)?.[1] === ident) return { reaches: false, beforeLock: false };
+    lockedAfter ||= STATE_LOCK.test(code);
   }
-  return false;
+  return { reaches: false, beforeLock: false };
+}
+
+function postfixKeepsAnswer(suffix, start = { exits: false, some: true, none: true }) {
+  return !suffix.trim() || withPostfix([start], suffix).some((path) => path.some);
 }
 
 function handlers(body) {
@@ -411,9 +428,10 @@ function handlers(body) {
     const open = header?.open ?? -1;
     if (open < 0) return;
     const close = closingBrace(code, open);
+    const suffix = code.slice(close + 1);
     const lock = code.search(STATE_LOCK);
     const beforeLock = !lockedBefore && (lock < 0 || lock > open);
-    const returned = allowEarlyReturn && !STATE_LOCK.test(code.slice(close + 1));
+    const returned = allowEarlyReturn && !STATE_LOCK.test(suffix);
     const lockedGuards = [];
     for (const { pattern, value } of arms(stmt.slice(open + 1, close))) {
       const { head, guard } = splitGuard(pattern);
@@ -424,7 +442,8 @@ function handlers(body) {
       const names = matches(head, /"(\w+)"/g);
       if (!names.length) continue;
       const paths = outcomes(value);
-      const refuses = !paths.some((path) => path.some && (valueReachesReturn || path.exits));
+      const armPaths = suffix.trim() ? withPostfix(paths, suffix) : paths;
+      const refuses = !armPaths.some((path) => path.some && (valueReachesReturn || path.exits));
       const exits = returned || paths.every((path) => path.exits);
       const valueLocks = STATE_LOCK.test(maskLiterals(value));
       for (const name of names) {
@@ -445,7 +464,9 @@ function handlers(body) {
     if (some) {
       const close = findTopLevel(code, ")", some[0].length - 1);
       if (close >= 0) {
-        scanExpr(expr.slice(some[0].length, close), lockedBefore, inReturnPos, allowEarlyReturn && !STATE_LOCK.test(code.slice(close + 1)), conditional);
+        const suffix = code.slice(close + 1);
+        const keeps = postfixKeepsAnswer(suffix, { exits: false, some: true, none: false });
+        scanExpr(expr.slice(some[0].length, close), lockedBefore, inReturnPos && keeps, allowEarlyReturn && keeps && !STATE_LOCK.test(suffix), conditional);
         return;
       }
     }
@@ -455,7 +476,9 @@ function handlers(body) {
     }
     if (code.startsWith("{")) {
       const close = closingBrace(code, 0);
-      scanBlock(expr.slice(0, close + 1), lockedBefore, inReturnPos, allowEarlyReturn && !STATE_LOCK.test(code.slice(close + 1)), conditional);
+      const suffix = code.slice(close + 1);
+      const keeps = postfixKeepsAnswer(suffix);
+      scanBlock(expr.slice(0, close + 1), lockedBefore, inReturnPos && keeps, allowEarlyReturn && keeps && !STATE_LOCK.test(suffix), conditional);
       return;
     }
     if (/^match\b/.test(code)) {
@@ -483,8 +506,8 @@ function handlers(body) {
         const parts = splitLet(stmt);
         if (parts) {
           const ident = /^let\s+(?:mut\s+)?([A-Za-z_]\w*)\b/.exec(code)?.[1] ?? null;
-          const reached = bindingReachesReturn(ident, statements.slice(i + 1), hasTail, inReturnPos);
-          scanExpr(parts.init, locked, reached, false, conditional);
+          const { reaches, beforeLock } = bindingReachesReturn(ident, statements.slice(i + 1), hasTail, inReturnPos, allowEarlyReturn);
+          scanExpr(parts.init, locked, reaches, beforeLock, conditional);
           if (parts.diverge) scanExpr(parts.diverge, locked || STATE_LOCK.test(maskLiterals(parts.init)), false, false, true);
         }
       } else {
@@ -567,6 +590,9 @@ test("the question check notices one that is refused or unknown, wherever it wou
   assert.notEqual(blockDecide, decideFn);
   assert.deepEqual(unanswered(["handleKey", "preHandleKey", "swipeBack"], { ...code, policy: code.policy.replace(decideFn, blockDecide) }), []);
   assert.deepEqual(unanswered(["handleKey"], { policy: 'fn decide() { { match name { "handleKey" => Some(false), _ => None } } }', desktop: "" }), []);
+  assert.deepEqual(unanswered(["handleKey"], { policy: 'fn decide() { { match name { "handleKey" => Some(false), _ => None } }.and(None) }', desktop: "" }), ["handleKey"]);
+  assert.deepEqual(unanswered(["handleKey"], { policy: 'fn decide() { { match name { "handleKey" => Some(false), _ => None } }.map(Value::Bool) }', desktop: "" }), []);
+  assert.deepEqual(unanswered(["handleKey"], { policy: 'fn decide() { let _decision = match name { "handleKey" => Some(false), _ => None }; Some(_decision) }', desktop: "" }), []);
   assert.deepEqual(unanswered(["handleKey"], { policy: 'fn decide() { let _decision = match name { "handleKey" => Some(false), _ => None }; None }', desktop: "" }), ["handleKey"]);
   assert.deepEqual(unanswered(["handleKey"], { policy: 'fn decide() { let decision = match name { "handleKey" => Some(false), _ => None }; None }', desktop: "" }), ["handleKey"]);
 });
@@ -580,6 +606,7 @@ test("a question is refused only when every match arm refuses, including braced 
     "match listening() { true => None, false => None }.or(None)?",
     "match listening() { true => None, false => None }.or_else(|| { None })?",
     "None.or(Some(None::<bool>))?",
+    "None.or(Some(None::<Value>)).flatten()",
     "{ None.or_else(|| { return Some(false); }); return None; }",
     "{ None.or_else(|| { return None; })?; return Some(true); }",
     "{ None }.xor(Option::None)?",
@@ -618,6 +645,7 @@ test("a question is refused only when every match arm refuses, including braced 
     "{ None }.or(None).unwrap_or(false)",
     "None.or(Some(false))?",
     "None.or(Some(Some(false)))?",
+    "None.or(Some(Some(false))).flatten()",
     "Some(false).xor({ if ready { return Some(true); } Some(true) })",
     "None.or(Some(false)).xor(None)?",
     "None.xor(Some(false))?",
@@ -690,6 +718,8 @@ test("holdsTerminate must return before the desktop tries to lock state (#18793)
     'match { name } { Some("holdsTerminate") => return Some(held()), _ => None }',
     'match name { Some("dialogParent") if self.state.try_lock().is_none() => return None, Some("holdsTerminate") => return Some(held()), _ => {} }',
     'match name { Some("holdsTerminate") => return Some(held()), _ if self.state.try_lock().is_none() => return None, _ => {} }',
+    'let decision = match name { Some("holdsTerminate") => Some(held()), _ => None }; decision',
+    'let decision = match name { Some("holdsTerminate") => Some(held()), _ => None }; return decision;',
   ]) assert.deepEqual(check(early), [], early);
   for (const late of [
     `${wrapped}; ${lock}`,

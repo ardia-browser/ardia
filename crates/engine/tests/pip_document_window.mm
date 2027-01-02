@@ -179,6 +179,75 @@ static void CheckAttachedDialog() {
   for (NSWindow *window in @[ chooser, menu, panel, little, browser ]) [window close];
 }
 
+@interface ACMenuStandIn : NSWindow
+@property(nonatomic) BOOL tracking;
+@end
+
+@implementation ACMenuStandIn
+- (BOOL)isVisible {
+  return self.tracking;
+}
+@end
+
+static void CheckLittleMenu(NSWindow *preview, NSWindow *main) {
+  if (@available(macOS 27.0, *)) {
+    auto makeWindow = ^ACMenuStandIn *(NSWindowLevel level) {
+      ACMenuStandIn *window = [[ACMenuStandIn alloc] initWithContentRect:NSMakeRect(0, 0, 350, 120)
+                                                              styleMask:NSWindowStyleMaskBorderless
+                                                                backing:NSBackingStoreBuffered
+                                                                  defer:NO];
+      window.releasedWhenClosed = NO;
+      window.level = level;
+      return window;
+    };
+    ACMenuStandIn *popup = makeWindow(NSPopUpMenuWindowLevel);
+    ACMenuStandIn *surface = makeWindow(NSPopUpMenuWindowLevel);
+    ACMenuStandIn *other = makeWindow(NSFloatingWindowLevel);
+    popup.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorIgnoresCycle;
+    surface.collectionBehavior = NSWindowCollectionBehaviorIgnoresCycle;
+    const auto original = popup.collectionBehavior;
+    NSMenu *menu = [NSMenu new];
+    Method key = class_getInstanceMethod(NSApp.class, @selector(keyWindow));
+    __block NSWindow *opener = main;
+    IMP standIn = imp_implementationWithBlock(^NSWindow *(NSApplication *app) { return opener; });
+    IMP previous = method_setImplementation(key, standIn);
+    auto post = ^(NSNotificationName name) { [NSNotificationCenter.defaultCenter postNotificationName:name object:menu]; };
+    auto drain = ^{
+      [NSRunLoop.mainRunLoop performInModes:@[ NSEventTrackingRunLoopMode ] block:^{ CFRunLoopStop(CFRunLoopGetMain()); }];
+      CFRunLoopRunInMode((__bridge CFStringRef)NSEventTrackingRunLoopMode, 1, false);
+    };
+    for (NSWindow *window in @[ main, preview ]) {
+      opener = window;
+      post(NSMenuDidBeginTrackingNotification);
+      popup.tracking = surface.tracking = other.tracking = YES;
+      drain();
+      for (NSWindow *part in @[ popup, surface ]) {
+        Expect([part _isNonactivatingPanel] == (window == preview), "only Little menus inherit nonactivation");
+        Expect(bool(part.collectionBehavior & NSWindowCollectionBehaviorFullScreenAuxiliary) == (window == preview),
+               "both menu windows follow the full-screen preview");
+        Expect(bool(part.collectionBehavior & NSWindowCollectionBehaviorCanJoinAllApplications) == (window == preview),
+               "only Little menus can join all applications");
+      }
+      Expect(![other _isNonactivatingPanel], "non-menu windows remain unchanged");
+      post(NSMenuDidEndTrackingNotification);
+      Expect(popup.collectionBehavior == original && surface.collectionBehavior == NSWindowCollectionBehaviorIgnoresCycle &&
+                 ![popup _isNonactivatingPanel] && ![surface _isNonactivatingPanel], "AppKit can reuse both windows after tracking");
+      popup.tracking = surface.tracking = other.tracking = NO;
+    }
+    post(NSMenuDidBeginTrackingNotification);
+    post(NSMenuDidEndTrackingNotification);
+    surface.tracking = YES;
+    drain();
+    Expect(![surface _isNonactivatingPanel], "cancelled tracking cannot change a later menu");
+    surface.tracking = NO;
+    method_setImplementation(key, previous);
+    imp_removeBlock(standIn);
+    [popup close];
+    [surface close];
+    [other close];
+  }
+}
+
 static void CheckLittleLinkWindow() {
   ACMainWindowStandIn *main = [[ACMainWindowStandIn alloc] initWithContentRect:NSMakeRect(0, 0, 800, 600)
                                                                     styleMask:NSWindowStyleMaskTitled
@@ -201,6 +270,7 @@ static void CheckLittleLinkWindow() {
          "only the active Space gets the preview");
   Expect(preview.level == NSNormalWindowLevel && !ardia_pip::PreventsActivation(preview), "normal stacking and click activation remain");
   Expect(![main _isNonactivatingPanel], "the main browser window is unchanged");
+  CheckLittleMenu(preview, main);
   Class chrome = NSClassFromString(@"NativeWidgetMacNSWindow");
   auto popout = ^NSWindow *{
     NSWindow *window = [[chrome alloc] initWithContentRect:NSMakeRect(0, 0, 380, 630)

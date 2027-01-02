@@ -66,6 +66,70 @@ import Testing
     }
   }
 
+  enum Turn: CaseIterable {
+    case started, progressFilled, committed, finished, failed, failureShown, stopStillLoading, stopEnded, loadAsked, pageAsked, loadingEnded
+  }
+
+  struct Debt {
+    var isUnreached = false
+    var isFilled = false
+    var isDropped = false
+    var isOwed = false
+
+    mutating func see(_ turn: Turn) -> Bool {
+      let owed = isOwed
+      switch turn {
+      case .started: self = Debt(isUnreached: true)
+      case .progressFilled: isFilled = isFilled || isUnreached
+      case .committed, .failureShown: self = Debt()
+      case .failed: self = Debt(isOwed: owed)
+      case .finished: break
+      case .stopStillLoading:
+        isOwed = owed || isUnreached
+        isDropped = isDropped || isUnreached && isFilled
+      case .stopEnded: self = isDropped ? Debt(isUnreached: true, isFilled: isFilled, isDropped: true) : Debt()
+      case .loadAsked, .pageAsked, .loadingEnded: isOwed = false
+      }
+      return turn == .loadingEnded && owed
+    }
+  }
+
+  static func take(_ turn: Turn, _ load: inout StoppedLoad) -> Bool {
+    switch turn {
+    case .started: _ = load.started()
+    case .progressFilled: _ = load.progressFilled()
+    case .committed: _ = load.committed()
+    case .finished: _ = load.finished(stillLoading: false)
+    case .failed: load.failed()
+    case .failureShown: load.settled()
+    case .stopStillLoading: _ = stop(&load, stillLoading: true)
+    case .stopEnded: _ = stop(&load, stillLoading: false)
+    case .loadAsked: load.loadAsked()
+    case .pageAsked: load.pageAsked()
+    case .loadingEnded: return load.loadingEnded()
+    }
+    return false
+  }
+
+  static func walkDebt(_ load: StoppedLoad, _ debt: Debt, _ history: [Turn], left: Int, seen: inout Int, repairs: inout Int) {
+    seen += 1
+    guard left > 0 else { return }
+    for turn in Turn.allCases {
+      var next = load, expected = debt
+      let repaired = take(turn, &next), due = expected.see(turn)
+      if repaired != due || next.owesRepair != expected.isOwed { Issue.record("wrong repair at \(turn) after \(history)") }
+      if repaired { repairs += 1 }
+      walkDebt(next, expected, history + [turn], left: left - 1, seen: &seen, repairs: &repairs)
+    }
+  }
+
+  @Test func `history is repaired once when a stopped load that showed no page ends, and never over anything newer`() {
+    var seen = 0, repairs = 0
+    Self.walkDebt(StoppedLoad(), Debt(), [], left: 5, seen: &seen, repairs: &repairs)
+    #expect(seen == 177_156)
+    #expect(repairs == 305)
+  }
+
   static func asksForLoad(_ load: inout StoppedLoad) -> Bool {
     load.loadAsked()
     return load.isDropped

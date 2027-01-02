@@ -277,7 +277,11 @@ UI
   stopped redirect gets the current-item marker on save (#16075).
 - After Stop ends a Back or Forward to another site, WebKit's history stays on the page never reached. `WebTab` asks for
   that page again and refuses it, which puts history back without a reload; until then it shows the page's own address
-  and holds the next Back, Forward, Reload or typed address (#15800).
+  and holds the next Back, Forward, Reload or typed address (#15800). `stopLoading()` can return with `isLoading` still
+  true and end the load a few milliseconds later, so `StoppedLoad.owesRepair` keeps the repair until then. Anything newer
+  drops it: it must never hold or stop another load, because WebKit may never end the stopped one. A page's script can ask
+  for its next page just before the repair or the reopened redirect would replace it, so both wait for the page's timers,
+  and a load WebKit already dropped gets no second `stopLoading()` (#20493).
 - WebKit can lose a Back or Forward that asks the server and is now redirected to another site: the address returns to
   the history page's and the load never ends. `HistoryStep` spots that and `WebTab` opens the redirect itself, once. A
   healthy load can show the same sign, so it counts only when the page on screen is from the history page's site, the

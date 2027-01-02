@@ -271,6 +271,7 @@ public final class WebTab: NSObject {
   }
 
   private func pressStop() {
+    movedStep.stop()
     stoppedLoad.stopPressed()
     sendStop()
   }
@@ -289,11 +290,11 @@ public final class WebTab: NSObject {
 
   private func sendStop() {
     guard let webView else { return }
-    let wasLoading = webView.isLoading
+    let mayNeedRepair = webView.isLoading || stoppedLoad.owesRepair
     webView.stopLoading()
     if stoppedLoad.stopSent(stillLoading: webView.isLoading) {
       showDroppedLoad()
-    } else if wasLoading {
+    } else if mayNeedRepair {
       repairHistory(in: webView)
     }
   }
@@ -301,6 +302,10 @@ public final class WebTab: NSObject {
   private func handedOver() {
     guard stoppedLoad.progressFilled() else { return }
     Task { if stoppedLoad.owesStop { sendStop() } }
+  }
+
+  private func stepDropped() {
+    if stoppedLoad.progressFilled(), stoppedLoad.stopSent(stillLoading: true) { showDroppedLoad() }
   }
 
   private func showDroppedLoad() {
@@ -329,8 +334,14 @@ public final class WebTab: NSObject {
     if webView.go(to: unreached) == nil { historyRepair = nil }
   }
 
+  private func repairOwedHistory() {
+    guard let webView, !webView.isLoading, historyRepair == nil, stoppedLoad.loadingEnded() else { return }
+    repairHistory(in: webView)
+  }
+
   func afterHistoryRepair(_ step: @escaping (WKWebView) -> Void) {
     guard let webView else { return }
+    repairOwedHistory()
     lostStep.replaced()
     movedStep.ended()
     stoppedLoad.loadAsked()
@@ -813,7 +824,10 @@ public final class WebTab: NSObject {
         }
       })
     }
-    watch(\.isLoading) { tab, view in tab.loadingChanged(view.isLoading && !tab.stoppedLoad.isDropped) }
+    watch(\.isLoading) { tab, view in
+      tab.loadingChanged(view.isLoading && !tab.stoppedLoad.isDropped)
+      if !view.isLoading, tab.stoppedLoad.owesRepair { tab.afterPageTimers(in: view) { _ in tab.repairOwedHistory() } }
+    }
     watch(\.estimatedProgress) { tab, view in
       tab.lostStep.progressed(to: view.estimatedProgress)
       tab.progressChanged(view.estimatedProgress)
@@ -826,7 +840,7 @@ public final class WebTab: NSObject {
     watch(\.url) { tab, view in
       tab.urlChanged(tab.pageURL)
       if view.isLoading, let url = view.url, tab.movedStep.returned(to: url) {
-        tab.handedOver()
+        tab.stepDropped()
         tab.askIfLost(in: view)
       }
     }
@@ -926,12 +940,17 @@ public final class WebTab: NSObject {
     securityChanged()
   }
 
-  private func askIfLost(in view: WKWebView) {
+  private func afterPageTimers(in view: WKWebView, _ run: @escaping @MainActor (Result<Any, any Error>) -> Void) {
+    view.callAsyncJavaScript("await new Promise(done => setTimeout(done))", arguments: [:], in: nil, in: .defaultClient, completionHandler: run)
+  }
+
+  private func askIfLost(in view: WKWebView, waitsForPage: Bool = false) {
     let redirect = movedStep.redirect
-    view.evaluateJavaScript("1", in: nil, in: .defaultClient) { [weak self, weak view] answer in
+    let answered: @MainActor (Result<Any, any Error>) -> Void = { [weak self, weak view] answer in
       guard case .success = answer, let self, let view, self.webView === view,
         let lost = self.movedStep.redirect, lost == redirect else { return }
       let isStopped = self.movedStep.isStopped
+      if isStopped, !waitsForPage { return self.askIfLost(in: view, waitsForPage: true) }
       guard lost.httpMethod == "GET", let url = lost.url else {
         self.movedStep.ended()
         return self.stopLoading()
@@ -941,6 +960,11 @@ public final class WebTab: NSObject {
         self?.movedStep.reopened(url, isStopped: isStopped)
         self?.reopenedLoad = self?.requested($0.load(URLRequest(url: url)), traversalTarget: url)
       }
+    }
+    if waitsForPage {
+      afterPageTimers(in: view, answered)
+    } else {
+      view.evaluateJavaScript("1", in: nil, in: .defaultClient, completionHandler: answered)
     }
   }
 
@@ -1152,7 +1176,10 @@ extension WebTab: WKNavigationDelegate {
     _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, preferences: WKWebpagePreferences,
     decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy, WKWebpagePreferences) -> Void
   ) {
-    if webView === self.webView, navigationAction.targetFrame?.isMainFrame ?? true { movedStep.pageAsked() }
+    if webView === self.webView, navigationAction.targetFrame?.isMainFrame ?? true {
+      movedStep.pageAsked()
+      if !isProvisional || navigationAction.request.url != webView.url { stoppedLoad.pageAsked() }
+    }
     Task {
       let (policy, preferences) = await decide(navigationAction, preferences: preferences, in: webView)
       decisionHandler(policy, preferences)
@@ -1288,9 +1315,11 @@ extension WebTab: WKNavigationDelegate {
     state.failure = nil
     refusedSite = nil
     snapshotTask?.cancel()
-    if stoppedLoad.started() { followWebView(webView) }
+    let hadCommitted = stoppedLoad.started()
+    let startsStopped = loadStart.startsStopped(navigation) || isReopenStopped
+    if hadCommitted, !startsStopped { followWebView(webView) }
     endHistoryRepair()
-    if loadStart.startsStopped(navigation) || isReopenStopped {
+    if startsStopped {
       pressStop()
     } else if !loadStart.holdsStop {
       showLoading()
@@ -1354,12 +1383,13 @@ extension WebTab: WKNavigationDelegate {
     guard webView === self.webView else { return }
     let error = error as NSError
     if !webView.isLoading { movedStep.left() }
-    if provisional { stoppedLoad.settled() } else if stoppedLoad.finished(stillLoading: webView.isLoading) { loadingChanged(false) }
+    if provisional { stoppedLoad.failed() } else if stoppedLoad.finished(stillLoading: webView.isLoading) { loadingChanged(false) }
     loadEnded()
     measureSurface()
     let failingURL = (error.userInfo[NSURLErrorFailingURLErrorKey] as? URL) ?? (provisional ? nil : pageURL)
     let certificate = Self.leafCertificate(of: Self.trust(in: error.userInfo[NSURLErrorFailingURLPeerTrustErrorKey]))
     guard let failure = PageFailure.from(domain: error.domain, code: error.code, failingURL: failingURL, hasCertificate: certificate != nil) else { return }
+    if provisional { stoppedLoad.settled() }
     showFailure(failure, certificate: certificate)
   }
 

@@ -1302,9 +1302,10 @@
     {
       "id": "import:chromium-bookmarks-rust",
       "source": "import",
-      "guard": "Rust Chromium bookmarks parser behind import-core and libardia_import: a Bookmarks file over 64 MiB is refused before it is read, RFC JSON only with at most 200 nested containers, 64 folder levels and 250,000 nodes; titles and URLs reach the tree verbatim and scheme policy stays with import:bookmarks; the shared hostile list runs through the Rust crate",
+      "guard": "Rust Chromium bookmarks parser behind import-core and libardia_import: a Bookmarks file over 64 MiB is refused before it is read, RFC JSON only with at most 200 nested containers, 64 folder levels and 250,000 nodes, counting only those the tree keeps; titles and URLs reach the tree verbatim and scheme policy stays with import:bookmarks; the shared hostile list runs through the Rust crate",
       "checks": [
         "crates/import-core/src/chromium_bookmarks.rs",
+        "crates/import-core/tests/chromium_bookmarks.rs#fn a_node_budget_the_size_of_the_tree_imports_all_of_every_shared_vector",
         "crates/import-core/tests/input_boundaries.rs#fn damaged_bookmark_exports_preserve_import_contracts",
         "crates/import-core/tests/import-bookmarks/test_import_bookmarks.py"
       ],

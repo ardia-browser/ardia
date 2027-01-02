@@ -318,3 +318,16 @@ fn skipped_links_flush_a_pending_folder_heading() {
         );
     }
 }
+
+#[test]
+fn a_node_budget_the_size_of_the_tree_imports_all_of_every_shared_vector() {
+    for case in support::netscape_cases() {
+        let data = support::netscape_file(&case["file"]);
+        let Ok(whole) = netscape_bookmarks(ProfileFile::Bytes(&data)) else {
+            continue;
+        };
+        let limits = limited(support::node_count(&tree(&whole)), MAX_FOLDER_DEPTH);
+        let exact = netscape_bookmarks_with(ProfileFile::Bytes(&data), &limits).unwrap();
+        assert!(exact == whole, "{}", case["name"]);
+    }
+}

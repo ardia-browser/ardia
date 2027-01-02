@@ -14,7 +14,8 @@ reattaches, or closes, and guards missing seat/pointer handles so touch or mouse
 Hyprland is the one compositor that moves pointer focus to the surface whose constraint activates, and its wl_pointer.leave
 releases every held button first, so a host lock asked for mid-press ended the press for good (#21275). It is recognized by
 its hyprland_* globals. There, a lock asked for with a button down goes to the page surface alone, relative motion starts
-at once in place of wl_pointer.motion, and the host lock follows on the first pointer frame with no button down. Once
+at once in place of wl_pointer.motion, and the host lock follows on the first pointer frame with no button down. The
+cursor travels meanwhile, so that lock's position hint puts it back where the hold began. Once
 the host lock has pulled the pointer onto host_surface, WaylandPointer keeps the owning page as the focused window, so
 relative motion and buttons still reach it. Sway and KWin lock only through host_surface and keep the pointer where it
 is, so they get both locks at once, held button or not.
@@ -83,24 +84,32 @@ back to the location the compositor last gave.
    if (!entered_page_ || !g_ardia_wayland_pointer_target ||
        connection_->IsDragInProgress() || HasPressedButton()) {
      return;
-@@ -132,6 +136,55 @@ void WaylandPointer::RefreshHostedPointer() {
+@@ -132,6 +136,63 @@ void WaylandPointer::RefreshHostedPointer() {
    }
  }
  
-+void WaylandPointer::FocusPageLockedOnHost(WaylandHostedWindow& page) {
++std::optional<gfx::PointF> WaylandPointer::FocusPageLockedOnHost(
++    WaylandHostedWindow& page,
++    std::optional<gfx::PointF> held_location) {
 +  if (!entered_surface_ || entered_surface_ != page.host_surface()) {
-+    return;
++    return std::nullopt;
 +  }
 +  auto weak_page = page.AsWeakPtr();
 +  delegate_->OnPointerFrameEvent();
 +  if (!weak_page) {
-+    return;
++    return std::nullopt;
 +  }
 +  on_locked_host_ = true;
 +  delegate_->OnPointerFocusChanged(weak_page.get(),
 +                                   delegate_->GetPointerLocation(),
 +                                   EventTimeForNow(),
 +                                   wl::EventDispatchPolicy::kImmediate);
++  if (!held_location) {
++    return std::nullopt;
++  }
++  host_location_ += *held_location - entered_location_;
++  entered_location_ = *held_location;
++  return host_location_;
 +}
 +
 +void WaylandPointer::RefreshPageLockedOnHost(bool moved) {
@@ -129,7 +138,7 @@ back to the location the compositor last gave.
 +      (constraints && constraints->has_owner())) {
 +    return;
 +  }
-+  const gfx::PointF location = entered_location_ + page_offset_;
++  const gfx::PointF location = page_location();
 +  if (delegate_->GetPointerLocation() != location) {
 +    delegate_->OnPointerMotionEvent(location, EventTimeForNow(),
 +                                    wl::EventDispatchPolicy::kImmediate, true);
@@ -139,7 +148,16 @@ back to the location the compositor last gave.
  WaylandPointer::~WaylandPointer() {
    // If a cursor already exists, we need to reset it first before
    // destroying the pointer to prevent dangling references.
-@@ -190,6 +243,7 @@ void WaylandPointer::OnLeave(void* data,
+@@ -166,6 +227,8 @@ void WaylandPointer::OnEnter(void* data,
+   TRACE_EVENT_INSTANT("wayland.debug", "WaylandPointer::OnEnter", "window",
+                       window ? window->GetBoundsInDIP().ToString() : "null");
+   if (!window) {
++    self->host_location_ = gfx::PointF(wl_fixed_to_double(surface_x),
++                                       wl_fixed_to_double(surface_y));
+     return;
+   }
+   if (window->AsWaylandHostedWindow() && window->root_surface() &&
+@@ -190,6 +253,7 @@ void WaylandPointer::OnLeave(void* data,
    self->entered_surface_ = nullptr;
    self->entered_page_.reset();
    self->press_serial_.reset();
@@ -147,7 +165,7 @@ back to the location the compositor last gave.
    self->page_offset_ = {};
    self->routed_page_.reset();
  
-@@ -198,6 +252,13 @@ void WaylandPointer::OnLeave(void* data,
+@@ -198,6 +262,13 @@ void WaylandPointer::OnLeave(void* data,
                        window ? window->GetBoundsInDIP().ToString() : "null");
  
    self->connection_->serial_tracker().ResetSerial(wl::SerialType::kMouseEnter);
@@ -161,7 +179,7 @@ back to the location the compositor last gave.
    self->delegate_->OnPointerFocusChanged(nullptr,
                                           self->delegate_->GetPointerLocation(),
                                           timestamp, GetEventDispatchPolicy());
-@@ -215,6 +276,12 @@ void WaylandPointer::OnMotion(void* data,
+@@ -215,6 +286,12 @@ void WaylandPointer::OnMotion(void* data,
  
    self->entered_location_ =
        gfx::PointF(wl_fixed_to_double(surface_x), wl_fixed_to_double(surface_y));
@@ -174,7 +192,7 @@ back to the location the compositor last gave.
    if (self->routed_page_.get() != self->entered_page_.get()) {
      self->RefreshHostedPointer();
    }
-@@ -303,6 +370,9 @@ void WaylandPointer::OnFrame(void* data, wl_pointer* pointer) {
+@@ -303,6 +380,9 @@ void WaylandPointer::OnFrame(void* data, wl_pointer* pointer) {
    // next frame will set it when necessary.
    self->axis_source_received_ = false;
    self->delegate_->OnPointerFrameEvent();
@@ -194,16 +212,19 @@ back to the location the compositor last gave.
  class WaylandWindow;
  
  // Wraps the wl_pointer object and injects event data through
-@@ -53,6 +54,8 @@ class WaylandPointer {
+@@ -53,6 +54,11 @@ class WaylandPointer {
    wl_pointer* wl_object() const { return obj_.get(); }
    wl_surface* entered_surface() const { return entered_surface_; }
    bool RoutedPress(const WaylandWindow& origin, uint32_t serial) const;
 +  bool HasPressedButton() const;
-+  void FocusPageLockedOnHost(WaylandHostedWindow& page);
++  gfx::PointF page_location() const { return entered_location_ + page_offset_; }
++  std::optional<gfx::PointF> FocusPageLockedOnHost(
++      WaylandHostedWindow& page,
++      std::optional<gfx::PointF> held_location);
  
   private:
    // wl_pointer_listener callbacks:
-@@ -107,14 +110,16 @@ class WaylandPointer {
+@@ -107,14 +113,17 @@ class WaylandPointer {
                                        uint32_t axis,
                                        uint32_t direction);
  
@@ -218,6 +239,7 @@ back to the location the compositor last gave.
    gfx::Vector2dF page_offset_;
    base::WeakPtr<WaylandWindow> routed_page_;
 +  bool on_locked_host_ = false;
++  gfx::PointF host_location_;
    wl::Object<wl_pointer> obj_;
    raw_ptr<wl_surface> entered_surface_ = nullptr;
    const raw_ptr<WaylandConnection> connection_;
@@ -353,7 +375,7 @@ back to the location the compositor last gave.
  }
  
  // static
-@@ -57,23 +72,116 @@ WaylandZwpPointerConstraints::WaylandZwpPointerConstraints(
+@@ -57,23 +72,119 @@ WaylandZwpPointerConstraints::WaylandZwpPointerConstraints(
  
  WaylandZwpPointerConstraints::~WaylandZwpPointerConstraints() = default;
  
@@ -390,6 +412,7 @@ back to the location the compositor last gave.
 +      host_lock_deferred_ = true;
 +      if (entered == surface->surface()) {
 +        relative_motion_only_ = true;
++        held_location_ = connection_->seat()->pointer()->page_location();
 +        EnableRelativeMotion();
 +      }
 +    } else {
@@ -406,6 +429,7 @@ back to the location the compositor last gave.
 +  hosted_page_.reset();
 +  host_lock_deferred_ = false;
 +  relative_motion_only_ = false;
++  held_location_.reset();
 +  locked_pointer_.reset();
 +  host_locked_pointer_.reset();
 +  if (auto* rel = connection_->zwp_relative_pointer_manager()) {
@@ -434,6 +458,7 @@ back to the location the compositor last gave.
 +  const bool on_locked_host =
 +      host_locked_pointer_ && page->host_surface() == entered;
 +  if (!on_page && !on_locked_host) {
++    held_location_.reset();
 +    if (relative_motion_only_) {
 +      relative_motion_only_ = false;
 +      connection_->zwp_relative_pointer_manager()->DisableRelativePointer();
@@ -478,7 +503,7 @@ back to the location the compositor last gave.
  }
  
  // static
-@@ -81,7 +189,24 @@ void WaylandZwpPointerConstraints::OnLocked(
+@@ -81,7 +192,31 @@ void WaylandZwpPointerConstraints::OnLocked(
      void* data,
      struct zwp_locked_pointer_v1* locked_pointer) {
    auto* self = static_cast<WaylandZwpPointerConstraints*>(data);
@@ -496,8 +521,15 @@ back to the location the compositor last gave.
 +    }
 +    if (self->host_locked_pointer_ && self->hosted_page_ &&
 +        LockMovesPointerFocus(*self->connection_)) {
-+      seat->pointer()->FocusPageLockedOnHost(
-+          *self->hosted_page_->AsWaylandHostedWindow());
++      const auto held_location = std::exchange(self->held_location_, {});
++      const auto on_host = seat->pointer()->FocusPageLockedOnHost(
++          *self->hosted_page_->AsWaylandHostedWindow(), held_location);
++      if (on_host && self->host_locked_pointer_) {
++        zwp_locked_pointer_v1_set_cursor_position_hint(
++            self->host_locked_pointer_.get(),
++            wl_fixed_from_double(on_host->x()),
++            wl_fixed_from_double(on_host->y()));
++      }
 +    }
 +  }
 +  self->connection_->Flush();
@@ -506,14 +538,16 @@ back to the location the compositor last gave.
  // static
 --- a/ui/ozone/platform/wayland/host/wayland_zwp_pointer_constraints.h
 +++ b/ui/ozone/platform/wayland/host/wayland_zwp_pointer_constraints.h
-@@ -5,13 +5,19 @@
+@@ -5,13 +5,21 @@
  #ifndef UI_OZONE_PLATFORM_WAYLAND_HOST_WAYLAND_ZWP_POINTER_CONSTRAINTS_H_
  #define UI_OZONE_PLATFORM_WAYLAND_HOST_WAYLAND_ZWP_POINTER_CONSTRAINTS_H_
  
 +#include <cstdint>
++#include <optional>
 +
  #include "base/memory/raw_ptr.h"
 +#include "base/memory/weak_ptr.h"
++#include "ui/gfx/geometry/point_f.h"
  #include "ui/ozone/platform/wayland/common/wayland_object.h"
  
 +struct wl_surface;
@@ -526,7 +560,7 @@ back to the location the compositor last gave.
  
  // Wraps the zwp_pointer_constraints_v1 object.
  class WaylandZwpPointerConstraints
-@@ -33,8 +39,15 @@ class WaylandZwpPointerConstraints
+@@ -33,8 +41,15 @@ class WaylandZwpPointerConstraints
        delete;
    ~WaylandZwpPointerConstraints();
  
@@ -543,7 +577,7 @@ back to the location the compositor last gave.
  
   private:
    // zwp_locked_pointer_v1_listener callbacks:
-@@ -43,8 +56,18 @@ class WaylandZwpPointerConstraints
+@@ -43,8 +58,19 @@ class WaylandZwpPointerConstraints
    static void OnUnlocked(void* data,
                           struct zwp_locked_pointer_v1* locked_pointer);
  
@@ -559,6 +593,7 @@ back to the location the compositor last gave.
 +  base::WeakPtr<WaylandWindow> hosted_page_;
 +  bool host_lock_deferred_ = false;
 +  bool relative_motion_only_ = false;
++  std::optional<gfx::PointF> held_location_;
    const raw_ptr<WaylandConnection> connection_;
  };
  

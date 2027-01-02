@@ -60,7 +60,7 @@ def after(text, marker):
 
 def functions(files, path, prefix):
     text = ''.join(hunk.text('after') for hunk in files.get(path, []))
-    found = re.findall(rf'^(?:void|bool) {prefix}\w*\([^;{{]*\) {{\n.*?^}}\n', text, re.M | re.S)
+    found = re.findall(rf'^(?:void|bool|std::optional<gfx::PointF>) {prefix}\w*\([^;{{]*\) {{\n.*?^}}\n', text, re.M | re.S)
     return '\n'.join(found)
 
 

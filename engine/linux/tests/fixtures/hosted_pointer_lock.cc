@@ -34,6 +34,7 @@ std::deque<std::function<void()>> g_events;
 
 void LockRequested(zwp_locked_pointer_v1* lock);
 void LockDestroyed(zwp_locked_pointer_v1* lock);
+void CursorHinted(zwp_locked_pointer_v1* lock);
 
 zwp_locked_pointer_v1* zwp_pointer_constraints_v1_lock_pointer(zwp_pointer_constraints_v1*, wl_surface* surface,
                                                                wl_pointer*, std::nullptr_t, uint32_t) {
@@ -46,6 +47,12 @@ void zwp_locked_pointer_v1_add_listener(zwp_locked_pointer_v1* lock, const zwp_l
                                         void* data) {
   lock->listener = listener;
   lock->data = data;
+}
+
+using wl_fixed_t = double;
+double wl_fixed_from_double(double value) { return value; }
+void zwp_locked_pointer_v1_set_cursor_position_hint(zwp_locked_pointer_v1* lock, wl_fixed_t, wl_fixed_t) {
+  g_requests.push_back([lock] { CursorHinted(lock); });
 }
 
 namespace wl {
@@ -81,6 +88,10 @@ struct PointF {
   bool drifted = false;
   bool operator==(const PointF&) const = default;
   PointF operator+(Vector2dF) const { return *this; }
+  Vector2dF operator-(PointF) const { return {}; }
+  PointF& operator+=(Vector2dF) { return *this; }
+  double x() const { return 0; }
+  double y() const { return 0; }
 };
 }
 
@@ -167,6 +178,7 @@ struct WaylandZwpPointerConstraints {
   base::WeakPtr<WaylandWindow> hosted_page_;
   bool host_lock_deferred_ = false;
   bool relative_motion_only_ = false;
+  std::optional<gfx::PointF> held_location_;
   struct {
     zwp_pointer_constraints_v1* get() { return nullptr; }
   } obj_;
@@ -195,6 +207,7 @@ struct WaylandPointer {
   base::WeakPtr<WaylandWindow> entered_page_;
   gfx::PointF entered_location_;
   gfx::Vector2dF page_offset_;
+  gfx::PointF host_location_;
   WaylandConnection* connection_ = nullptr;
   EventSource* delegate_ = nullptr;
   wl::EventDispatchPolicy policy = wl::EventDispatchPolicy::kImmediate;
@@ -202,7 +215,9 @@ struct WaylandPointer {
   wl_pointer* wl_object() { return &own; }
   wl_surface* entered_surface() const { return entered_surface_; }
   bool HasPressedButton() const { return delegate_->IsPointerButtonPressed(31); }
-  void FocusPageLockedOnHost(WaylandHostedWindow& page);
+  gfx::PointF page_location() const { return entered_location_ + page_offset_; }
+  std::optional<gfx::PointF> FocusPageLockedOnHost(WaylandHostedWindow& page,
+                                                  std::optional<gfx::PointF> held_location);
   void RefreshPageLockedOnHost(bool moved);
   void RestoreUnlockedLocation();
   wl::EventDispatchPolicy GetEventDispatchPolicy() const { return policy; }
@@ -285,6 +300,7 @@ struct World {
   int pressed = 0;
   int expected = 0;
   bool owns = false;
+  bool strayed = false;
 
   World(Kind which, wl::EventDispatchPolicy policy) : kind(which) {
     g_world = this;
@@ -367,6 +383,7 @@ struct World {
         });
       }
       if (!active) {
+        strayed = owns;
         if (!pressed) Focus(Page());
         Send([](auto& p) { p.OnMotion(); });
         Send([](auto& p) { p.OnFrame(); });
@@ -375,6 +392,7 @@ struct World {
     } else if (operation == kLock) {
       if (owns || !page->host || !focus) return false;
       owns = true;
+      strayed = false;
       connection.constraints.LockPointer(&page->root, page->host);
     } else if (operation == kUnlock || operation == kDetach) {
       if (operation == kDetach ? !page->host : !owns) return false;
@@ -390,6 +408,7 @@ struct World {
       if (!focus || active || (physical && !Hyprland())) return false;
       Focus(nullptr);
       expected = 0;
+      strayed = false;
     } else {
       if (focus || physical) return false;
       Focus(Page());
@@ -410,6 +429,7 @@ struct World {
     Check(!client.source.missed, "a press lands where the cursor is");
     if (!owns) Check(g_locks.empty() && !client.source.relative && !active, "nothing stays locked after the page lets go");
     if (owns && focus && !(held && kind == kHyprlandHostFocus)) Check(active, "the compositor holds the pointer");
+    Check(!owns || !active || !strayed, "a lock that had to wait puts the cursor back");
     if (owns && focus) Check(client.source.relative, "a page with the lock gets relative motion");
     if (owns && !focus) Check(!client.source.relative, "no relative motion is asked for while the pointer is elsewhere");
   }
@@ -421,7 +441,8 @@ struct World {
                       connection.source.relative, connection.source.flags, connection.source.page_buttons,
                       !!connection.source.focused, connection.pointer_.on_locked_host_,
                       slot(connection.pointer_.entered_surface_), connection.source.frames.size(),
-                      connection.source.location.drifted);
+                      connection.source.location.drifted,
+                      strayed, !!c.held_location_);
   }
   const char* broken = nullptr;
 };
@@ -433,6 +454,10 @@ void LockDestroyed(zwp_locked_pointer_v1* lock) {
   std::erase(g_locks, lock);
   if (g_world->active == lock) g_world->active = nullptr;
   delete lock;
+}
+
+void CursorHinted(zwp_locked_pointer_v1* lock) {
+  if (std::ranges::count(g_locks, lock) && g_world->active == lock) g_world->strayed = false;
 }
 
 int main() {

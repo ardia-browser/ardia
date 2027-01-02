@@ -80,6 +80,17 @@ async fn every_order_of_mac_changes_and_picks_copies_once_and_keeps_the_pick() {
     core.close().await.unwrap();
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_mac_engine_saved_with_a_bang_mark_still_comes_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(config(dir.path(), None)).await.unwrap();
+    let mut search = mac("c1", "");
+    search.custom_engines[0].keyword = "docs!".to_owned();
+    core.inner.take_mac_engine(Some(&search)).unwrap();
+    assert_eq!(core.omnibox().current_engine().host, "docs.example");
+    core.close().await.unwrap();
+}
+
 fn publish(shared: &Path, entropy: &[u8], seq: u8, engine: &str) {
     use mobile_sync::SyncFolder as _;
     let keys = mobile_sync::SyncKeys::from_entropy(entropy).unwrap();

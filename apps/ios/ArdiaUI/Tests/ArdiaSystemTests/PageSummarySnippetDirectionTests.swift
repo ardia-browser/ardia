@@ -37,7 +37,7 @@ import Testing
       var rowMax = -1
       for x in 0..<w {
         let offset = y * bpr + x * 4
-        if ptr[offset] < 200 || ptr[offset + 1] < 200 || ptr[offset + 2] < 200 {
+        if ptr[offset + 3] > 128 && (ptr[offset] < 200 || ptr[offset + 1] < 200 || ptr[offset + 2] < 200) {
           if x < rowMin { rowMin = x }
           if x > rowMax { rowMax = x }
         }
@@ -61,7 +61,7 @@ import Testing
     if inBand {
       bands.append((curMin, curMax))
     }
-    #expect(bands.count == 3)
+    try #require(bands.count == 3)
     let titleBand = bands[0]
     let hebrewBullet = bands[1]
     let englishBullet = bands[2]

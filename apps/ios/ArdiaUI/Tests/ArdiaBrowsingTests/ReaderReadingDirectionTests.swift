@@ -1,3 +1,6 @@
+#if canImport(AppKit)
+import AppKit
+#endif
 import ArdiaDesign
 import ArdiaWeb
 import CoreFoundation
@@ -28,6 +31,10 @@ import Testing
     let renderer = ImageRenderer(content: view)
     renderer.scale = 1
     let image = try #require(renderer.cgImage)
+    return try extractBands(from: image, threshold: 220)
+  }
+
+  private func extractBands(from image: CGImage, threshold: UInt8) throws -> [Band] {
     let w = image.width
     let h = image.height
     let bpr = image.bytesPerRow
@@ -43,7 +50,7 @@ import Testing
       var rowMax = -1
       for x in 0..<w {
         let offset = y * bpr + x * 4
-        if ptr[offset + 3] > 128 && (ptr[offset] < 220 || ptr[offset + 1] < 220 || ptr[offset + 2] < 220) {
+        if ptr[offset + 3] > 128 && (ptr[offset] < threshold || ptr[offset + 1] < threshold || ptr[offset + 2] < threshold) {
           if x < rowMin { rowMin = x }
           if x > rowMax { rowMax = x }
         }
@@ -92,15 +99,49 @@ import Testing
         .quote(arabic),
         .listItem(hebrew, ordered: false),
         .paragraph("2027"),
-        .code("let x = 1"),
       ]
     )
     let rows = try bands(for: article, phone: .leftToRight)
-    #expect(rows.count == 8)
+    try #require(rows.count == 8)
     for row in rows {
       expectRight(row)
     }
   }
+
+  #if canImport(AppKit)
+  @Test @MainActor func `code blocks stay on the left inside a right to left article`() throws {
+    let _ = NSApplication.shared
+    let article = ReaderArticle(
+      title: "חדשות היום",
+      byline: "",
+      site: "",
+      leadImage: nil,
+      blocks: [
+        .paragraph(hebrew),
+        .code("let x = 1"),
+      ]
+    )
+    let view = ReaderArticleView(article: article, preferences: ReaderPreferences(), ink: .black)
+      .frame(width: width, alignment: .leading)
+      .padding(8)
+      .background(.white)
+      .environment(\.layoutDirection, .leftToRight)
+    let host = NSHostingView(rootView: view)
+    host.frame = CGRect(origin: .zero, size: host.fittingSize)
+    host.layoutSubtreeIfNeeded()
+    let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+    host.cacheDisplay(in: host.bounds, to: rep)
+    let image = try #require(rep.cgImage)
+    let rows = try extractBands(from: image, threshold: 160)
+    try #require(rows.count == 4)
+    for index in 0..<3 {
+      #expect(rows[index].maxX > image.width * 85 / 100)
+      #expect(rows[index].minX > image.width / 3)
+    }
+    #expect(rows[3].minX < image.width * 15 / 100)
+    #expect(rows[3].maxX < image.width * 70 / 100)
+  }
+  #endif
 
   @Test @MainActor func `an english article stays on the left whatever the phones language`() throws {
     let article = ReaderArticle(
@@ -115,7 +156,7 @@ import Testing
     )
     for phone in [LayoutDirection.leftToRight, .rightToLeft] {
       let rows = try bands(for: article, phone: phone)
-      #expect(rows.count == 5)
+      try #require(rows.count == 5)
       for row in rows {
         expectLeft(row)
       }
@@ -135,7 +176,7 @@ import Testing
       ]
     )
     let rows = try bands(for: article, phone: .leftToRight)
-    #expect(rows.count == 6)
+    try #require(rows.count == 6)
     expectLeft(rows[3])
     expectRight(rows[4])
     expectLeft(rows[5])

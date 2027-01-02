@@ -167,11 +167,17 @@ impl Adapter for TileFoldersAdapter {
     ) -> bool {
         let host = self.cx.host.clone();
         host.update_state(|s| {
-            let touched: HashSet<&str> = changed
-                .iter()
-                .filter(|k| !k.starts_with(FOLDER_NAME))
-                .map(|k| key_of(TILE_FOLDER, k))
-                .collect();
+            let mut touched = HashSet::new();
+            let mut removed_names = HashSet::new();
+            for k in changed {
+                if let Some(id) = k.strip_prefix(FOLDER_NAME) {
+                    if !visible.contains_key(k) {
+                        removed_names.insert(id);
+                    }
+                } else {
+                    touched.insert(key_of(TILE_FOLDER, k));
+                }
+            }
             let names: HashMap<String, String> = visible
                 .iter()
                 .filter_map(|(k, v)| {
@@ -188,17 +194,13 @@ impl Adapter for TileFoldersAdapter {
                 let name = names.get(&id);
                 if let Some(current) = current
                     && current.id == id
+                    && !removed_names.contains(id.as_str())
                     && name.is_none_or(|n| *n == current.name)
                 {
                     return Some(current.clone());
                 }
                 Some(TileFolder {
-                    name: name.cloned().unwrap_or_else(|| {
-                        current
-                            .filter(|c| c.id == id)
-                            .map(|c| c.name.clone())
-                            .unwrap_or_default()
-                    }),
+                    name: name.cloned().unwrap_or_default(),
                     id,
                     renamed_at: None,
                 })

@@ -1522,6 +1522,99 @@ int main() {
 }
 """)
 
+    @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
+    def test_a_windows_offer_is_hidden_until_shown_so_its_early_dialog_appears(self):
+        host = (WIN / 'host.cc').read_text()
+        start = host.index('void Host::NoteOpened(')
+        note = host[start:host.index('\n}', start) + 2]
+        self.compile_and_run(r"""
+#include <cassert>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+using HWND = void*;
+struct Browser {};
+struct TabStripModel {};
+struct Profile {
+  static Profile* FromBrowserContext(Profile* profile) { return profile; }
+};
+namespace content {
+enum class Visibility { HIDDEN, VISIBLE };
+struct WebContents {
+  Profile profile;
+  Visibility visibility = Visibility::VISIBLE;
+  bool on_screen = false, dialog = false, dialog_shown = false;
+  Profile* GetBrowserContext() { return &profile; }
+  WebContents* GetWeakPtr() { return this; }
+  void Update(Visibility next) {
+    if (dialog && visibility != next) dialog_shown = next == Visibility::VISIBLE;
+    visibility = next;
+  }
+  void WasHidden() { Update(Visibility::HIDDEN); }
+  void Print() { dialog = true; dialog_shown = on_screen; }
+  void Reveal() { on_screen = true; Update(Visibility::VISIBLE); }
+};
+}
+struct PrivateSessions {
+  static PrivateSessions* Get() { static PrivateSessions sessions; return &sessions; }
+  std::optional<std::string> NameForOffer(Profile*, std::string name) { return name; }
+};
+struct OpenRequest {
+  static OpenRequest* FromWebContents(content::WebContents*) { return nullptr; }
+};
+namespace base {
+struct SingleThreadTaskRunner { static int GetCurrentDefault() { return 0; } };
+}
+namespace ardiacore { bool TestInstance() { return false; } }
+namespace ardia::desktop {
+struct DesktopOpenedTab {
+  bool popup = false, foreground = true, foreign = false;
+  std::string opener_key = "opener";
+  int payload = 0;
+};
+}
+constexpr int kTestOfferDeadline = 4, kOfferDeadline = 30;
+uint64_t ParentId(HWND) { return 1; }
+struct Core {
+  int offers = 0;
+  ardia::desktop::DesktopOpenedTab BuildOpenedTab(Browser*, TabStripModel*, content::WebContents*,
+                                                  int, bool, uint64_t, const std::string&) { return {}; }
+  void NoteOffer(content::WebContents*, uint64_t, int, int, const std::string&) { ++offers; }
+};
+struct Hosted { HWND parent = nullptr; };
+struct ExtensionWindows { void DescribeOffer(int, content::WebContents*) {} };
+struct Host {
+  std::map<Browser*, Hosted> hosted_;
+  Core core_;
+  ExtensionWindows extension_windows_;
+  int emitted = 0;
+  std::string NameOf(Browser*, TabStripModel*, int) { return "default"; }
+  void Emit(const char*, int) { ++emitted; }
+  void EmitOpened(int, content::WebContents*, std::string, int) { ++emitted; }
+  void NoteOpened(Browser*, TabStripModel*, content::WebContents*, int, bool);
+};
+""" + note + r"""
+int main() {
+  Host host;
+  Browser browser;
+  TabStripModel model;
+  content::WebContents offered;
+  host.NoteOpened(&browser, &model, &offered, 1, false);
+  assert(host.core_.offers == 1 && host.emitted == 1);
+  assert(offered.visibility == content::Visibility::HIDDEN);
+  offered.Print();
+  assert(!offered.dialog_shown);
+  offered.Reveal();
+  assert(offered.dialog_shown);
+  content::WebContents active;
+  host.NoteOpened(&browser, &model, &active, 0, true);
+  assert(active.visibility == content::Visibility::VISIBLE);
+}
+""")
+
     def test_web_modals_follow_the_live_host_before_navigation_commits(self):
         source = (REPO / 'engine/chromium/src/chrome/browser/ardia/ac_page_commands.cc').read_text()
         start = source.index('void RefreshWebModalDialogs(')

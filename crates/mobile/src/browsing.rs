@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use browsing::adaptive_dark::SiteChoice;
 use browsing::air_traffic::LinkCondition;
+use browsing::settings::stored_entries;
 use browsing::tab_sort::{TabSort, TabSortKey};
 use mobile_store::hidden_elements::HiddenElement;
 use mobile_store::now_ms;
@@ -91,6 +92,19 @@ pub fn match_air_traffic_rule(rules: Vec<LinkRule>, href: String) -> Option<Stri
 #[must_use]
 pub fn link_rule_problem(condition: LinkRuleCondition) -> Option<String> {
     LinkCondition::from(condition).problem().map(str::to_owned)
+}
+
+#[uniffi::export]
+#[must_use]
+pub fn stored_list_entries(text: String) -> Vec<String> {
+    if text.trim().is_empty() {
+        return Vec::new();
+    }
+    stored_entries(&text)
+        .unwrap_or_default()
+        .iter()
+        .map(|entry| entry.get().to_owned())
+        .collect()
 }
 
 #[uniffi::export]

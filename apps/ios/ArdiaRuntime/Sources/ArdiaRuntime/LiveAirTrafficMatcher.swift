@@ -13,6 +13,10 @@ public nonisolated struct LiveAirTrafficMatcher: AirTrafficMatching {
     linkRuleProblem(condition: Self.condition(condition))
   }
 
+  public func storedEntries(in text: String) -> [String] {
+    storedListEntries(text: text)
+  }
+
   static func rule(_ rule: AirTrafficRule) -> LinkRule {
     LinkRule(id: rule.id, enabled: rule.enabled, condition: condition(rule.condition))
   }

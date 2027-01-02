@@ -8,7 +8,7 @@ use crate::archive::AutoArchiveInterval;
 mod kept_entries;
 mod site_searches;
 use kept_entries::{EntryList, KeptEntries};
-pub use site_searches::StoredSiteSearches;
+pub use site_searches::{StoredSiteSearches, stored_entries};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SettingValue {

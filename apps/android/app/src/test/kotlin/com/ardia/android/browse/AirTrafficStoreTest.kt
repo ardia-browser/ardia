@@ -4,6 +4,7 @@ import com.ardia.android.testing.MemorySharedPreferences
 import com.ardia.android.ui.AirTrafficWords
 import com.ardia.android.ui.RuleDraft
 import com.ardia.mobile.LinkRuleCondition
+import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -105,6 +106,76 @@ class AirTrafficStoreTest {
         assertTrue(store.isFull)
         assertNull(store.add(LinkRuleCondition.Any, spaceId = null, incognito = true))
         assertEquals(AirTrafficRules.MOST_RULES, store().rules.value.size)
+    }
+
+    private fun site(id: String) = """{"id":"$id","enabled":true,"kind":"site","text":"$id.example","spaceId":null,"incognito":true}"""
+
+    private fun seed(vararg entries: String) = preferences.edit().putString(AirTrafficStore.KEY, entries.joinToString(",", "[", "]")).apply()
+
+    private fun saved() = checkNotNull(preferences.getString(AirTrafficStore.KEY, null))
+
+    private fun storedOrder() = JSONArray(saved()).let { list -> (0 until list.length()).map { list.optJSONObject(it)?.optString("id") ?: list.get(it).toString() } }
+
+    @Test
+    fun anUnreadableRuleHidesOnlyItselfAndKeepsItsPlaceThroughEveryEdit() {
+        val future = """{ "id" : "future", "kind" : "header", "text" : "X-Team", "ratio" : 0.10, "big" : 1e999 }"""
+        seed(site("a"), future, site("b"), "7")
+        val store = store()
+        assertEquals(listOf("a", "b"), store.rules.value.map { it.id })
+        assertEquals(AirTrafficRoute.Incognito, store.route("https://b.example/"))
+        assertNotNull(store.add(LinkRuleCondition.Any, spaceId = "home", incognito = false))
+        assertTrue(store.update(store.rules.value[1].copy(condition = LinkRuleCondition.Site("gitlab.com"))))
+        store.setEnabled("a", false)
+        assertEquals(listOf("a", "future", "b", "7", "rule-1"), storedOrder())
+        store.delete("a")
+        assertEquals(listOf("future", "b", "7", "rule-1"), storedOrder())
+        assertEquals(store.rules.value, store().rules.value)
+        store.delete("b")
+        store.delete("rule-1")
+        assertTrue(store.rules.value.isEmpty())
+        assertEquals("[$future,7]", saved())
+    }
+
+    @Test
+    fun aRuleWithAFieldOfAnotherTypeIsUnreadable() {
+        val odd = listOf(
+            """{"id":1,"kind":"any","incognito":true}""",
+            """{"id":"a","kind":["any"],"incognito":true}""",
+            """{"id":"b","kind":"site","text":["a.com"],"incognito":true}""",
+            """{"id":"c","kind":"any","spaceId":{"id":"work"}}""",
+            """{"id":"d","kind":"any","enabled":"no","incognito":true}""",
+            """{"id":"e","kind":"any","incognito":"yes"}""",
+        )
+        seed(*odd.toTypedArray(), """{"id":"ok","kind":"any","text":null,"enabled":null,"incognito":true}""")
+        val store = store()
+        assertEquals(listOf("ok"), store.rules.value.map { it.id })
+        store.delete("ok")
+        assertEquals(odd.joinToString(",", "[", "]"), saved())
+    }
+
+    @Test
+    fun textThatIsNotAListIsKeptWhenARuleIsAdded() {
+        for (raw in listOf("nope", "{broken", """{"id":"a"}""", "\"text\"")) {
+            preferences.edit().putString(AirTrafficStore.KEY, raw).apply()
+            val store = store()
+            assertTrue(store.rules.value.isEmpty())
+            val rule = checkNotNull(store.add(LinkRuleCondition.Any, spaceId = null, incognito = true))
+            store.setEnabled(rule.id, false)
+            assertEquals(listOf(raw, rule.id), storedOrder())
+            assertEquals(store.rules.value, store().rules.value)
+        }
+    }
+
+    @Test
+    fun rulesPastTheLimitStayStoredAndRepeatedIdsDoNot() {
+        val count = AirTrafficRules.MOST_RULES + 2
+        seed(*Array(count) { site("r$it") }, site("r1"))
+        val store = store()
+        assertEquals(AirTrafficRules.MOST_RULES, store.rules.value.size)
+        store.delete("r0")
+        assertTrue(store.isFull)
+        assertEquals("r100", store.rules.value.last().id)
+        assertEquals((1 until count).map { "r$it" }, storedOrder())
     }
 
     @Test

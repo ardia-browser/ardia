@@ -648,6 +648,29 @@ fn air_traffic_rules_match_like_the_mac_and_skip_bad_rules() {
 }
 
 #[test]
+fn stored_list_entries_keep_their_text_and_order() {
+    let entries = [
+        r#"{"id":"a","ratio":0.1,"big":12345678901234567890123}"#,
+        "null",
+        "1e999",
+        r#""\ud800""#,
+        r#"{ "z" : 1, "a" : [1.0, {}] }"#,
+    ];
+    assert_eq!(
+        stored_list_entries(format!("[{}]", entries.join(" , "))),
+        entries
+    );
+    for empty in ["", " \n", "[]"] {
+        assert!(stored_list_entries(empty.into()).is_empty(), "{empty:?}");
+    }
+    for text in ["nope", "{broken", r#"{"id":"a"}"#, r#""text""#, "[1] 2"] {
+        let kept = stored_list_entries(text.into());
+        assert_eq!(kept, [serde_json::to_string(text).unwrap()]);
+        assert_eq!(stored_list_entries(format!("[{}]", kept[0])), kept);
+    }
+}
+
+#[test]
 fn equivalent_ipv6_spellings_match_the_same_air_traffic_rule() {
     let rule = LinkRule {
         id: "docs".into(),

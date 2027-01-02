@@ -68,7 +68,7 @@ pub use crate::appearance::{
 };
 pub use crate::browsing::{
     AdaptiveDarkChoice, AdaptiveDarkSite, HiddenElements, LinkRule, LinkRuleCondition, ReadingList,
-    link_rule_problem, match_air_traffic_rule,
+    link_rule_problem, match_air_traffic_rule, stored_list_entries,
 };
 pub use crate::cancel::CancelToken;
 pub use crate::capabilities::{

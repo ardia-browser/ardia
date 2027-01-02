@@ -4,11 +4,12 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { STUCK } from "../lib/stuck.mjs";
 import { testFolder } from "../lib/test-folder.mjs";
 
 const SCRIPT_PATH = fileURLToPath(new URL("./core-smoke.sh", import.meta.url));
 const bash = { skip: process.platform === "win32" && "drives bash scripts" };
-const REAL_PYTHON = process.platform === "win32" ? "" : spawnSync("/bin/bash", ["--norc", "-c", "command -v python3"], { encoding: "utf8" }).stdout.trim();
+const REAL_PYTHON = process.platform === "win32" ? "" : spawnSync("/bin/bash", ["--norc", "-c", "command -v python3"], { encoding: "utf8", timeout: STUCK }).stdout.trim();
 
 function writeStub(dir, name, code) {
   const path = join(dir, name);
@@ -50,11 +51,7 @@ else:
     sys.exit(0)
 marker = state / f"started-{label}"
 marker.write_text("1")
-deadline = time.monotonic() + 5.0
-while time.monotonic() < deadline:
-    started = list(state.glob("started-*"))
-    if len(started) >= 7:
-        break
+while state.is_dir() and len(list(state.glob("started-*"))) < 7:
     time.sleep(0.01)
 count = len(list(state.glob("started-*")))
 (state / f"overlap-{label}").write_text(str(count))
@@ -82,6 +79,7 @@ test("core-smoke runs all seven post-build checks concurrently after cargo build
       HARNESS_FAIL: "",
     },
     encoding: "utf8",
+    timeout: STUCK,
   });
   assert.equal(res.status, 0, res.stdout + res.stderr);
   assert.equal(readFileSync(join(state, "cargo-args"), "utf8"), "build --locked --release -p engine-ffi -p import-ffi");
@@ -114,6 +112,7 @@ test("core-smoke waits for every job, prints failing output, and exits non-zero"
       HARNESS_FAIL: "test_linux_sync.py",
     },
     encoding: "utf8",
+    timeout: STUCK,
   });
   assert.equal(res.status, 7, res.stdout + res.stderr);
   assert.match(res.stdout, /boom=test_linux_sync\.py/);
@@ -145,12 +144,12 @@ orig_cases = mod.cases
 try:
     if kind == "bookmarks":
         mod.cases = lambda: [
-            {"name": "case-timeout", "files": {"Bookmarks": {"text": "timeout"}}, "expect": {"ok": []}},
+            {"name": "case-hung", "files": {"Bookmarks": {"text": "hung"}}, "expect": {"ok": []}},
             {"name": "case-mismatch", "files": {"Bookmarks": {"text": "mismatch"}}, "expect": {"ok": []}},
         ]
     else:
         mod.cases = lambda: [
-            {"name": "case-timeout", "file": {"text": "timeout"}, "expect": {"ok": []}},
+            {"name": "case-hung", "file": {"text": "hung"}, "expect": {"ok": []}},
             {"name": "case-mismatch", "file": {"text": "mismatch"}, "expect": {"ok": []}},
         ]
 
@@ -158,14 +157,14 @@ try:
         platform = "rust"
         def _run_case(self, payload):
             text = payload.get("Bookmarks", {}).get("text") if kind == "bookmarks" else payload.get("text")
-            if text == "timeout":
+            if text == "hung":
                 raise subprocess.TimeoutExpired(["fake"], 600)
             return (0, b'{"error": "mismatch"}', b"")
 
     vec_res = unittest.TestResult()
     FakeVector("test_every_vector_matches_this_platforms_recorded_answer").run(vec_res)
     assert len(vec_res.errors) == 1, vec_res.errors
-    assert "case-timeout" in str(vec_res.errors[0][0]), vec_res.errors[0][0]
+    assert "case-hung" in str(vec_res.errors[0][0]), vec_res.errors[0][0]
     assert "TimeoutExpired" in vec_res.errors[0][1], vec_res.errors[0][1]
     assert len(vec_res.failures) == 1, vec_res.failures
     assert "case-mismatch" in str(vec_res.failures[0][0]), vec_res.failures[0][0]
@@ -174,7 +173,7 @@ finally:
 
 class FakeHostile(mod.HostileInputsThroughTheCAbi):
     def _run_hostile(self, entry):
-        if entry["id"] == "hostile-timeout":
+        if entry["id"] == "hostile-hung":
             raise subprocess.TimeoutExpired(["fake"], 120)
         if entry["id"] == "hostile-mismatch":
             out = b'{"ok": {"type": "folder", "title": "wrong", "children": []}}'
@@ -185,20 +184,20 @@ class FakeHostile(mod.HostileInputsThroughTheCAbi):
 tc = FakeHostile("test_every_hostile_value_reaches_the_tree_verbatim_or_not_at_all")
 if kind == "bookmarks":
     tc.values = [
-        {"id": "hostile-timeout", "json": '"a"'},
+        {"id": "hostile-hung", "json": '"a"'},
         {"id": "hostile-mismatch", "json": '"a"'},
         *[{"id": f"hostile-ok-{i}", "json": '"a"'} for i in range(79)],
     ]
 else:
     tc.values = [
-        {"id": "hostile-timeout", "text": "a"},
+        {"id": "hostile-hung", "text": "a"},
         {"id": "hostile-mismatch", "text": "a"},
         *[{"id": f"hostile-ok-{i}", "text": "a"} for i in range(79)],
     ]
 hostile_res = unittest.TestResult()
 tc.run(hostile_res)
 assert len(hostile_res.errors) == 1, hostile_res.errors
-assert "hostile-timeout" in str(hostile_res.errors[0][0]), hostile_res.errors[0][0]
+assert "hostile-hung" in str(hostile_res.errors[0][0]), hostile_res.errors[0][0]
 assert "TimeoutExpired" in hostile_res.errors[0][1], hostile_res.errors[0][1]
 assert len(hostile_res.failures) == 1, hostile_res.failures
 assert "hostile-mismatch" in str(hostile_res.failures[0][0]), hostile_res.failures[0][0]
@@ -210,7 +209,7 @@ assert "hostile-mismatch" in str(hostile_res.failures[0][0]), hostile_res.failur
   ];
 
   for (const [modulePath, kind] of modules) {
-    const res = spawnSync(REAL_PYTHON, ["-I", "-c", pyScript, modulePath, kind], { encoding: "utf8" });
+    const res = spawnSync(REAL_PYTHON, ["-I", "-c", pyScript, modulePath, kind], { encoding: "utf8", timeout: STUCK });
     assert.equal(res.status, 0, `${kind}: ${res.stdout}${res.stderr}`);
   }
 });

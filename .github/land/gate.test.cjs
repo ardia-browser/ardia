@@ -1328,7 +1328,7 @@ const METADATA_SCRIPTS = {
     cla: [[metadataScript("cla", "cla/cla", "run")]], "cla-comment": [[metadataScript("cla", "cla/cla", "run")]],
     stale: [[metadataScript("stale", "stale/stale", "run")]],
     vouch: [[metadataScript("vouch", "vouch/vouch", "run")]],
-    manage: [[metadataScript("vouch", "vouch/vouch", "listChanged")]],
+    "vouch-sweep": [[metadataScript("vouch", "vouch/vouch", "listChanged")]],
     engine: [[metadataScript("engine", "vouch/engine", "engineCommand")]],
     store: [
       [metadataScript("engine", "vouch/engine", "engineStoreTarget")],
@@ -1440,7 +1440,8 @@ test("every job an event from a pull request, comment, issue, check or another r
       cla: { contents: "write", "pull-requests": "write" }, "cla-comment": { actions: "write", contents: "write", "pull-requests": "write" },
       stale: { contents: "read", issues: "write", "pull-requests": "write" },
       vouch: vouchRules,
-      manage: { ...vouchRules, contents: "write" },
+      manage: { contents: "write", issues: "write", "pull-requests": "write" },
+      "vouch-sweep": vouchRules,
       engine: { contents: "read", issues: "write", "pull-requests": "write", actions: "write", statuses: "write" },
       store: { contents: "read", actions: "write", "pull-requests": "write", statuses: "read" },
     },

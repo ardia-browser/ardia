@@ -1166,23 +1166,31 @@ function planRetiredCleanup(session, facts, tier) {
 }
 
 async function planReadinessNote(session, facts, reasons, overLimitNote) {
+  const matches = [];
   let page = facts.comments;
-  let existing;
   while (page) {
-    existing = nodesOf(page).find((comment) =>
-      actorLogin(comment.author) === WORKFLOW_BOT &&
-      (comment.body.startsWith(READINESS_MARKER) || comment.body.trim() === overLimitNote),
-    );
-    if (existing || !page.pageInfo.hasNextPage) break;
+    for (const comment of nodesOf(page)) {
+      if (
+        actorLogin(comment.author) === WORKFLOW_BOT &&
+        (comment.body.startsWith(READINESS_MARKER) || comment.body.trim() === overLimitNote)
+      ) {
+        matches.push(comment);
+      }
+    }
+    if (!page.pageInfo.hasNextPage) break;
     const data = await session.github.graphql(RULE_NOTES_QUERY, { ids: [facts.id], after: page.pageInfo.endCursor });
     page = data.nodes[0]?.comments;
   }
-  if (!existing && !reasons.length) return null;
+  if (!matches.length && !reasons.length) return null;
   const message = reasons.length
     ? `Vouch marked this PR \`incomplete\`.\n\n- ${reasons.join("\n- ")}\n\nComment \`/recheck\` to refresh this list.`
     : "Vouch marked this PR `ready`.";
   const body = `${READINESS_MARKER}\n${message}`;
-  return existing?.body === body ? null : { id: existing?.fullDatabaseId, body };
+  const keep = matches[0];
+  const remove = matches.slice(1).map((comment) => comment.fullDatabaseId).filter((id) => id !== keep.fullDatabaseId);
+  const writeBody = !keep || keep.body !== body ? body : null;
+  if (!writeBody && !remove.length) return null;
+  return { id: keep?.fullDatabaseId, body: writeBody, remove };
 }
 
 async function planRules(session, facts, around) {
@@ -1246,11 +1254,18 @@ async function applyRules(session, given, { dryRun = false, around = {}, readAga
     );
   }
   if (note) {
-    await write(session, () =>
-      note.id
-        ? github.rest.issues.updateComment({ ...repo, comment_id: note.id, body: note.body })
-        : github.rest.issues.createComment({ ...repo, issue_number: facts.number, body: note.body }),
-    );
+    if (note.body) {
+      await write(session, () =>
+        note.id
+          ? github.rest.issues.updateComment({ ...repo, comment_id: note.id, body: note.body })
+          : github.rest.issues.createComment({ ...repo, issue_number: facts.number, body: note.body }),
+      );
+    }
+    for (const commentId of note.remove || []) {
+      await write(session, () =>
+        github.rest.issues.deleteComment({ ...repo, comment_id: commentId }).catch(ignoreStatus(404)),
+      );
+    }
   }
   return change;
 }

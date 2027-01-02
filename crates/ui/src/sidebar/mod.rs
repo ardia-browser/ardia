@@ -52,6 +52,7 @@ pub mod strip_layout;
 pub mod strip_modes;
 pub mod strip_motion;
 pub mod tab_badge_motion;
+mod tab_media;
 pub mod tab_row;
 pub mod tab_strip;
 pub mod tab_switcher;

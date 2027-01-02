@@ -130,6 +130,91 @@ pub(super) fn shoot_tab_speakers() {
     }
 }
 
+struct MediaReel {
+    shot: Shot,
+    name: String,
+    frame: usize,
+}
+
+impl MediaReel {
+    fn run(&mut self, frames: usize) {
+        for _ in 0..frames {
+            self.shot.film_frame(&self.name, self.frame, 260, 300);
+            self.frame += 1;
+            ui::sidebar::motion_clock::advance(FRAME);
+        }
+    }
+
+    fn press(&mut self, at: Point<Pixels>) {
+        self.shot.pointer(at);
+        self.run(20);
+        click(&mut self.shot, at, 1);
+        self.run(35);
+    }
+}
+
+pub(super) fn film_sound_and_pip_on_one_tab() {
+    for (look, surface) in [
+        ("light", "row"),
+        ("dark", "row"),
+        ("light", "tile"),
+        ("dark", "tile"),
+    ] {
+        let mut tabs: Vec<TabId> = Vec::new();
+        let mut shot = Shot::open(|host, window| {
+            tabs = titled_tabs(host, window, 4);
+            host.dispatch(Action::UpdateSettings {
+                patch: SettingsPatch::new()
+                    .set("appearance", look)
+                    .set("showTopAppBadges", true),
+                from_sync: false,
+            });
+            for tab in &tabs[..if surface == "tile" { 3 } else { 0 }] {
+                host.dispatch(Action::SetPin {
+                    tab: tab.clone(),
+                    pin: Some(state::model::TabPin::TILE),
+                });
+            }
+        });
+        let tab = tabs[1].clone();
+        shot.settle();
+        let mut reel = MediaReel {
+            shot,
+            name: format!("media-{surface}-{look}"),
+            frame: 0,
+        };
+        reel.run(20);
+        reel.shot.host.dispatch(Action::UpdatePage {
+            tab: tab.clone(),
+            update: state::actions::PageUpdate {
+                audible: Some(true),
+                ..Default::default()
+            },
+        });
+        reel.run(40);
+        reel.shot.host.set_media_pip_open(&tab, true);
+        reel.run(50);
+        let mute = format!("{surface}-mute:{tab}");
+        let speaker = bounds_of(&mut reel.shot, &mute).center();
+        reel.press(speaker);
+        let muted = |reel: &MediaReel| {
+            let state = reel.shot.host.store().snapshot();
+            state.tab(tab.as_str()).is_some_and(|t| t.muted)
+        };
+        assert!(muted(&reel), "{}: the speaker mutes", reel.name);
+        reel.press(speaker);
+        assert!(!muted(&reel), "{}: the speaker unmutes", reel.name);
+        if surface == "row" {
+            let left = bounds_of(&mut reel.shot, &mute).left();
+            reel.press(gpui::point(left - gpui::px(12.0), speaker.y));
+            let calls = reel.shot.host.calls();
+            assert!(calls.contains(&ui::mock::HostCall::Pip(tab.clone())));
+        }
+        reel.shot.host.set_media_pip_open(&tab, false);
+        reel.run(40);
+    }
+}
+
 fn pick_and_reopen(shot: &mut Shot, name: &str, item: &str, reopen_at: Point<Pixels>) {
     let Some(bounds) = drawn(shot, item) else {
         eprintln!("{name}: {item} is not in the menu");

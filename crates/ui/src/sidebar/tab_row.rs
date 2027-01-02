@@ -31,6 +31,7 @@ use crate::sidebar::drag_motion;
 use crate::sidebar::hover_card;
 use crate::sidebar::list_motion;
 use crate::sidebar::row_look::{self, RowFill};
+use crate::sidebar::tab_media;
 use crate::window::chrome::{Chrome, TabDrag, tab_title};
 
 pub const ROW_GROUP: &str = "tab-row";
@@ -499,53 +500,6 @@ fn icon_face(
         .into_any_element()
 }
 
-fn pip_button(c: &Chrome, tab: &Tab) -> Option<AnyElement> {
-    let open = c.media_pip_open(&tab.id);
-    let frame = crate::sidebar::tab_badge_motion::pip(c.window.id.as_str(), &tab.id, open);
-    if !frame.visible() {
-        return None;
-    }
-    let (w, h) = STATUS_GLYPH_FRAME;
-    let host = std::sync::Arc::clone(c.host);
-    let id = tab.id.clone();
-    let button = TabControl::action(
-        row_id("pip", tab.id.as_str()),
-        "Exit Picture in Picture",
-        c.look.icon_points(h),
-        0.,
-    );
-    Some(
-        button
-            .flex_none()
-            .ml(px(-TITLE_GAP + STATUS_GAP * frame.presence))
-            .w(px(c.points(w) * frame.presence))
-            .overflow_hidden()
-            .justify_center()
-            .when(open, |this| {
-                this.tooltip(tooltip("Exit Picture in Picture".into(), c.p))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(move |_, _, _| {
-                        host.send(crate::HostCommand::ToggleMediaPip(id.clone()))
-                    })
-            })
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .opacity(frame.presence)
-                    .scale(frame.scale())
-                    .child(icon(
-                        Icon::PictureInPicture,
-                        c.points(icon_size::L),
-                        c.p.text_tab,
-                    )),
-            )
-            .when(frame.moving, |this| this.child(frame_pump()))
-            .into_any_element(),
-    )
-}
-
 pub fn toggle_mute_press(
     c: &Chrome,
     tab: &Tab,
@@ -626,73 +580,6 @@ pub fn animated_speaker_glyph(
                 .child(icon(incoming, size, color)),
         )
         .into_any_element()
-}
-
-fn speaker(c: &Chrome, tab: &Tab) -> Option<AnyElement> {
-    let mute = state::mute::mute_state(c.state, tab);
-    let shown = tab.live.audible || mute.is_some();
-    let frame = crate::sidebar::tab_badge_motion::speaker(
-        c.window.id.as_str(),
-        &tab.id,
-        shown,
-        mute.is_some(),
-    );
-    if !frame.visible() {
-        return None;
-    }
-    let (w, h) = STATUS_GLYPH_FRAME;
-    let slot_w = c.points(if shown { row_look::CLOSE_BOX } else { w });
-    let slot_h = if shown {
-        c.points(row_look::CLOSE_BOX)
-    } else {
-        c.look.icon_points(h)
-    };
-    let glyph = animated_speaker_glyph(frame, c.points(icon_size::L), c.p.text_tab);
-    let content = if shown {
-        speaker_badge(
-            c,
-            tab,
-            SpeakerBadge {
-                id: "row-mute",
-                size: (row_look::CLOSE_BOX, row_look::CLOSE_BOX),
-                radius: row_look::close_radius(),
-                backing: None,
-            },
-            glyph,
-        )
-        .relative()
-        .flex_none()
-        .opacity(frame.presence)
-        .scale(frame.scale())
-        .active(|s| pressed_scale(s, crate::primitives::tokens::press_scale::ICON))
-        .into_any_element()
-    } else {
-        div()
-            .flex_none()
-            .w(px(slot_w))
-            .h(px(slot_h))
-            .flex()
-            .items_center()
-            .justify_center()
-            .opacity(frame.presence)
-            .scale(frame.scale())
-            .child(glyph)
-            .into_any_element()
-    };
-    Some(
-        div()
-            .flex_none()
-            .ml(px(-TITLE_GAP + STATUS_GAP * frame.presence))
-            .w(px(slot_w * frame.presence))
-            .h(px(slot_h))
-            .when(!shown, |this| this.overflow_hidden())
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(content)
-            .when(frame.moving, |this| this.child(frame_pump()))
-            .into_any_element(),
-    )
 }
 
 pub struct CloseControl {
@@ -1118,8 +1005,7 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
     let row = hover_card::attach(row, c, tab).map(|this| match split_half {
         None => this
             .child(icon_slot(c, tab, active, &favicon, marks, lift))
-            .children(pip_button(c, tab))
-            .children(speaker(c, tab))
+            .children(tab_media::media_status(c, tab))
             .child(title_element_with(c, tab, active, title.clone(), marks))
             .child(close_slot(c, tab, active, renaming, hovered)),
         Some(look) => this
@@ -1133,8 +1019,7 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
                     .gap(px(TITLE_GAP))
                     .opacity(1.0 - look.shown)
                     .child(icon_slot(c, tab, active, &favicon, marks, lift))
-                    .children(pip_button(c, tab))
-                    .children(speaker(c, tab))
+                    .children(tab_media::media_status(c, tab))
                     .child(title_element_with(c, tab, active, title, marks))
                     .child(close_slot(c, tab, active, renaming, hovered)),
             )

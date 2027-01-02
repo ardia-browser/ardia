@@ -323,7 +323,7 @@ fn pinned_tile(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
     browser.set_pin(cx, tab, Some(TabPin::TILE));
 }
 
-fn quiet(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
+pub(super) fn quiet(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
     browser.update_page(
         cx,
         tab,

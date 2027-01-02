@@ -319,10 +319,36 @@ fn status(
     if !pip_frame.visible() && !speaker_shown && !unread_frame.visible() {
         return None;
     }
+    let seat = row_look::speaker_seat(pip_frame.presence);
+    let joined = seat.joined && speaker_shown;
+    let shift = speaker_frame.presence;
+    let speaker_presence = speaker_frame.presence * seat.presence;
+    let place_speaker = |badge: gpui::Stateful<gpui::Div>| {
+        if joined {
+            row_look::joined_tile_half(badge.absolute(), corners.pip, shift, 1)
+        } else {
+            row_look::at_tile_corner(badge.absolute(), corners.speaker)
+        }
+    };
     Some(
         div()
             .absolute()
             .inset_0()
+            .when(joined, |this| {
+                let selector = row_key("tile-media", tab.id.as_str());
+                this.child(
+                    row_look::joined_tile_wash(
+                        crate::sidebar::tab_media::joined_wash(
+                            row_look::TILE_STATUS_RADIUS,
+                            speaker_presence,
+                            c.p,
+                        ),
+                        corners.pip,
+                        shift,
+                    )
+                    .debug_selector(move || selector.to_string()),
+                )
+            })
             .when(pip_frame.visible(), |this| {
                 let selector = row_key("tile-pip", tab.id.as_str());
                 let title = "Show Picture in Picture";
@@ -344,7 +370,7 @@ fn status(
                         })
                 });
                 this.child(
-                    row_look::at_tile_corner(badge.absolute(), corners.pip)
+                    row_look::joined_tile_half(badge.absolute(), corners.pip, shift, 0)
                         .w(px(box_w))
                         .justify_center()
                         .opacity(pip_frame.presence)
@@ -363,36 +389,28 @@ fn status(
                     c.p.text_secondary,
                 );
                 let badge = if playing {
-                    row_look::at_tile_corner(
-                        crate::sidebar::tab_row::speaker_badge(
-                            c,
-                            tab,
-                            crate::sidebar::tab_row::SpeakerBadge {
-                                id: "tile-mute",
-                                size: (box_w, box_h),
-                                radius: row_look::TILE_STATUS_RADIUS,
-                                backing: None,
-                            },
-                            glyph,
-                        )
-                        .absolute(),
-                        corners.speaker,
-                    )
-                    .opacity(speaker_frame.presence)
-                    .scale(speaker_frame.scale())
-                    .into_any_element()
+                    place_speaker(crate::sidebar::tab_row::speaker_badge(
+                        c,
+                        tab,
+                        crate::sidebar::tab_row::SpeakerBadge {
+                            id: "tile-mute",
+                            size: (box_w, box_h),
+                            radius: row_look::TILE_STATUS_RADIUS,
+                            backing: None,
+                        },
+                        glyph,
+                    ))
                 } else {
-                    row_look::at_tile_corner(div().absolute(), corners.speaker)
+                    place_speaker(div().id("tile-speaker-leaving"))
                         .w(px(box_w))
                         .h(px(box_h))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .opacity(speaker_frame.presence)
-                        .scale(speaker_frame.scale())
                         .child(glyph)
-                        .into_any_element()
-                };
+                }
+                .opacity(speaker_presence)
+                .scale(speaker_frame.scale());
                 this.child(badge)
             })
             .when_some(

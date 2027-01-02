@@ -7,7 +7,6 @@ mod fast_rounded_clip_shader;
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/fast/rounded_clip_shader.rs");
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
     if matches!(
         std::env::var("CARGO_CFG_TARGET_OS").as_deref(),
         Ok("macos" | "ios")
@@ -16,7 +15,6 @@ fn main() {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod apple_build {
     #[cfg(not(feature = "runtime_shaders"))]
     use std::ffi::OsString;

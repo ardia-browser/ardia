@@ -188,8 +188,10 @@ mod tests {
     #[test]
     fn a_changed_button_or_panel_wakes_its_window_and_a_changed_list_wakes_all() {
         let _scope = crate::control_scope::ControlScope::isolated();
+        crate::calendar::keep_off_unless_running();
         let world = crate::tab_lifecycle::tests::World::new(0);
         let (app, engine) = (&world.app, &world.engine);
+        assert!(!crate::calendar::watches(app.store()));
         app.dispatch_quietly(Action::OpenWindow {
             kind: state::windows::WindowKind::Incognito,
             profile: None,

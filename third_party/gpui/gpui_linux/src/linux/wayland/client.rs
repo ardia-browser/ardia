@@ -136,14 +136,19 @@ struct ImeCursorRectangle {
     height: i32,
 }
 
-impl From<Bounds<Pixels>> for ImeCursorRectangle {
-    fn from(bounds: Bounds<Pixels>) -> Self {
+impl ImeCursorRectangle {
+    fn in_surface(bounds: Bounds<Pixels>, surface_origin: Point<Pixels>) -> Self {
+        let origin = bounds.origin - surface_origin;
         Self {
-            x: bounds.origin.x.as_f32() as i32,
-            y: bounds.origin.y.as_f32() as i32,
+            x: origin.x.as_f32().floor() as i32,
+            y: origin.y.as_f32().floor() as i32,
             width: bounds.size.width.as_f32() as i32,
             height: bounds.size.height.as_f32() as i32,
         }
+    }
+
+    fn send(self, input: &impl ImeCursorRectangleSink) {
+        input.set_ime_cursor_rectangle(self.x, self.y, self.width, self.height);
     }
 }
 
@@ -162,44 +167,88 @@ impl ImeCursorRectangleSink for zwp_text_input_v3::ZwpTextInputV3 {
     }
 }
 
-fn set_ime_cursor_rectangle(
-    text_input: &impl ImeCursorRectangleSink,
-    cursor_rectangle: ImeCursorRectangle,
-) {
-    text_input.set_ime_cursor_rectangle(
-        cursor_rectangle.x,
-        cursor_rectangle.y,
-        cursor_rectangle.width,
-        cursor_rectangle.height,
-    );
+#[derive(Default)]
+struct ImeState {
+    entered_surface: Option<ObjectId>,
+    enabled: Option<bool>,
+    cursor: Option<ImeCursorRectangle>,
+    surface_origin: Option<Point<Pixels>>,
 }
 
-fn update_ime_cursor_rectangle(
-    text_input: &impl ImeCursorRectangleSink,
-    last_ime_cursor_rectangle: &mut Option<ImeCursorRectangle>,
-    bounds: Bounds<Pixels>,
-) {
-    let cursor_rectangle = ImeCursorRectangle::from(bounds);
-    if *last_ime_cursor_rectangle == Some(cursor_rectangle) {
-        return;
+impl ImeState {
+    fn enter(&mut self, entered_surface: Option<ObjectId>) {
+        *self = Self {
+            entered_surface,
+            ..Self::default()
+        };
     }
 
-    *last_ime_cursor_rectangle = Some(cursor_rectangle);
-    set_ime_cursor_rectangle(text_input, cursor_rectangle);
-    text_input.commit_ime_state();
+    fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = Some(enabled);
+        self.cursor = None;
+        self.surface_origin = None;
+    }
+
+    fn enable_cursor(
+        &mut self,
+        input: &impl ImeCursorRectangleSink,
+        bounds: Bounds<Pixels>,
+        origin: Point<Pixels>,
+    ) {
+        let cursor = ImeCursorRectangle::in_surface(bounds, origin);
+        cursor.send(input);
+        self.cursor = Some(cursor);
+        self.surface_origin = Some(origin);
+    }
+
+    fn update_cursor(
+        &mut self,
+        input: &impl ImeCursorRectangleSink,
+        bounds: Bounds<Pixels>,
+        origin: Point<Pixels>,
+    ) -> bool {
+        let cursor = ImeCursorRectangle::in_surface(bounds, origin);
+        self.surface_origin = Some(origin);
+        if self.cursor == Some(cursor) {
+            return false;
+        }
+        self.cursor = Some(cursor);
+        cursor.send(input);
+        input.commit_ime_state();
+        true
+    }
+
+    fn cursor_after_done(
+        &mut self,
+        input: &impl ImeCursorRectangleSink,
+        bounds: Bounds<Pixels>,
+        origin: Point<Pixels>,
+        should_commit: bool,
+    ) {
+        if should_commit {
+            self.update_cursor(input, bounds, origin);
+        } else {
+            ImeCursorRectangle::in_surface(bounds, origin).send(input);
+        }
+    }
 }
 
-fn set_ime_cursor_rectangle_after_done(
-    text_input: &impl ImeCursorRectangleSink,
-    last_ime_cursor_rectangle: &mut Option<ImeCursorRectangle>,
-    bounds: Bounds<Pixels>,
-    should_commit: bool,
-) {
-    if should_commit {
-        update_ime_cursor_rectangle(text_input, last_ime_cursor_rectangle, bounds);
-    } else {
-        set_ime_cursor_rectangle(text_input, ImeCursorRectangle::from(bounds));
+fn page_surface_origin(surface: &ObjectId, parent: &ObjectId) -> Option<Point<Pixels>> {
+    let (views, id) = super::native_view_of_surface(surface)?;
+    if views.parent_surface() != *parent {
+        return None;
     }
+    views.window_position(id, Point::default())
+}
+
+fn text_input_surface_origin(state: &WaylandClientState) -> Option<Point<Pixels>> {
+    let surface = state.ime.entered_surface.as_ref()?;
+    let window = state.keyboard_focused_window.as_ref()?;
+    if let Some(owner) = state.windows.get(surface) {
+        return owner.ptr_eq(window).then(Point::default);
+    }
+    crate::fast::composition::wayland::surface_origin(state, surface, window)
+        .or_else(|| page_surface_origin(surface, &window.surface().id()))
 }
 
 /// Pacing for retry ticks: a fixed 60Hz interval. Retries only occur for throttled or
@@ -402,7 +451,7 @@ pub(crate) struct WaylandClientState {
     pre_edit_text: Option<String>,
     ime_pre_edit: Option<String>,
     composing: bool,
-    last_ime_cursor_rectangle: Option<ImeCursorRectangle>,
+    ime: ImeState,
     // Surface to Window mapping
     windows: HashMap<ObjectId, WaylandWindowStatePtr>,
     pub(crate) fast_composition_input_surfaces: crate::fast::composition::wayland::InputSurfaces,
@@ -455,9 +504,6 @@ pub(crate) struct WaylandClientState {
     /// Long-lived sources this client registered on the loop, removed when it drops.
     registrations: Vec<RegistrationToken>,
     pub common: Rc<RefCell<LinuxCommon>>,
-    ime_enabled: Option<bool>,
-    text_input_entered: bool,
-    text_input_entered_surface: Option<ObjectId>,
     ime_release_wait_generation: u64,
     ime_waiting_for_host_release: bool,
     keyboard_moved_in_batch: bool,
@@ -1159,10 +1205,7 @@ impl WaylandClientState {
         }
         self.ime_pre_edit = None;
         self.composing = false;
-        self.ime_enabled = None;
-        self.text_input_entered = false;
-        self.text_input_entered_surface = None;
-        self.last_ime_cursor_rectangle = None;
+        self.ime = ImeState::default();
         if let Some(keyboard) = self.wl_keyboard.take() {
             keyboard.release();
         }
@@ -1513,26 +1556,22 @@ impl WaylandClientStatePtr {
     pub fn enable_ime(&self) {
         let client = self.get_client();
         let mut state = client.borrow_mut();
-        state.ime_enabled = Some(true);
-        state.last_ime_cursor_rectangle = None;
+        state.ime.set_enabled(true);
         let Some(text_input) = state.text_input.take() else {
             return;
         };
 
         text_input.enable();
         text_input.set_content_type(ContentHint::None, ContentPurpose::Normal);
-        let mut cursor_rectangle = None;
         if let Some(window) = state.keyboard_focused_window.clone() {
             drop(state);
-            if let Some(area) = window.get_ime_area() {
-                let area = ImeCursorRectangle::from(area);
-                set_ime_cursor_rectangle(&text_input, area);
-                cursor_rectangle = Some(area);
-            }
+            let area = window.get_ime_area();
             state = client.borrow_mut();
+            if let (Some(area), Some(origin)) = (area, text_input_surface_origin(&state)) {
+                state.ime.enable_cursor(&text_input, area, origin);
+            }
         }
         text_input.commit();
-        state.last_ime_cursor_rectangle = cursor_rectangle;
         state.text_input = Some(text_input);
         flush_state_host(&state);
     }
@@ -1540,8 +1579,8 @@ impl WaylandClientStatePtr {
     pub fn disable_ime(&self) {
         let client = self.get_client();
         let mut state = client.borrow_mut();
-        let was_enabled = state.ime_enabled == Some(true);
-        state.ime_enabled = Some(false);
+        let was_enabled = state.ime.enabled == Some(true);
+        state.ime.set_enabled(false);
         state.composing = false;
         if was_enabled && let Some(text_input) = &state.text_input {
             text_input.disable();
@@ -1567,8 +1606,8 @@ impl WaylandClientStatePtr {
         state.pre_edit_text = None;
         state.ime_pre_edit = None;
         state.composing = false;
-        if state.ime_enabled == Some(true) {
-            state.ime_enabled = Some(false);
+        if state.ime.enabled == Some(true) {
+            state.ime.set_enabled(false);
             if let Some(text_input) = &state.text_input {
                 text_input.disable();
                 text_input.commit();
@@ -2004,31 +2043,37 @@ impl WaylandClientStatePtr {
                 client
                     .try_borrow()
                     .ok()
-                    .map(|state| state.text_input_entered)
+                    .map(|state| state.ime.entered_surface.is_some())
             })
             .unwrap_or(false)
     }
 
     pub fn ime_enabled(&self) -> Option<bool> {
         let client = self.get_client();
-        client.borrow().ime_enabled
+        client.borrow().ime.enabled
+    }
+
+    pub(crate) fn ime_surface_origin_changed(&self) -> bool {
+        let client = self.get_client();
+        let state = client.borrow();
+        state.ime.enabled == Some(true)
+            && text_input_surface_origin(&state)
+                .is_some_and(|origin| Some(origin) != state.ime.surface_origin)
     }
 
     pub fn update_ime_position(&self, bounds: Bounds<Pixels>) {
         let client = self.get_client();
         let mut state = client.borrow_mut();
         if state.pre_edit_text.is_some()
-            || state.ime_enabled != Some(true)
+            || state.ime.enabled != Some(true)
             || state.ime_waiting_for_host_release
         {
             return;
         }
-        let Some(text_input) = state.text_input.clone() else {
-            return;
-        };
-        let before = state.last_ime_cursor_rectangle;
-        update_ime_cursor_rectangle(&text_input, &mut state.last_ime_cursor_rectangle, bounds);
-        if state.last_ime_cursor_rectangle != before {
+        if let Some(text_input) = state.text_input.clone()
+            && let Some(origin) = text_input_surface_origin(&state)
+            && state.ime.update_cursor(&text_input, bounds, origin)
+        {
             flush_state_host(&state);
         }
     }
@@ -2494,7 +2539,7 @@ impl WaylandConnection {
             pre_edit_text: None,
             ime_pre_edit: None,
             composing: false,
-            last_ime_cursor_rectangle: None,
+            ime: ImeState::default(),
             outputs: HashMap::default(),
             in_progress_outputs,
             output_globals,
@@ -2566,9 +2611,6 @@ impl WaylandConnection {
                 ..environment.clone()
             },
             registrations: Vec::new(),
-            ime_enabled: None,
-            text_input_entered: false,
-            text_input_entered_surface: None,
             ime_release_wait_generation: 0,
             ime_waiting_for_host_release: false,
             keyboard_moved_in_batch: false,
@@ -3923,8 +3965,9 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for WaylandClientStatePtr {
             zwp_text_input_v3::Event::Enter { surface } => {
                 let surface_id = surface.id();
                 let entered_window = get_keyboard_window(&mut state, &surface_id);
-                state.text_input_entered = entered_window.is_some();
-                state.text_input_entered_surface = entered_window.is_some().then_some(surface_id);
+                state
+                    .ime
+                    .enter(entered_window.is_some().then_some(surface_id));
                 drop(state);
                 if let Some(window) = entered_window {
                     window.update_ime_enabled();
@@ -3933,13 +3976,12 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for WaylandClientStatePtr {
             zwp_text_input_v3::Event::Leave { surface } => {
                 let leaving_surface = surface.is_alive().then(|| surface.id());
                 if !text_input_leave_matches(
-                    state.text_input_entered_surface.as_ref(),
+                    state.ime.entered_surface.as_ref(),
                     leaving_surface.as_ref(),
                 ) {
                     return;
                 }
-                state.text_input_entered = false;
-                state.text_input_entered_surface = None;
+                state.ime.entered_surface = None;
                 drop(state);
                 this.disable_ime();
             }
@@ -3993,12 +4035,16 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for WaylandClientStatePtr {
                     window.handle_ime(ImeInput::Preedit(text));
                     if let Some(area) = window.get_ime_area() {
                         let mut state = client.borrow_mut();
-                        set_ime_cursor_rectangle_after_done(
-                            text_input,
-                            &mut state.last_ime_cursor_rectangle,
-                            area,
-                            last_serial.as_raw() == serial,
-                        );
+                        if state.ime.enabled == Some(true)
+                            && let Some(origin) = text_input_surface_origin(&state)
+                        {
+                            state.ime.cursor_after_done(
+                                text_input,
+                                area,
+                                origin,
+                                last_serial.as_raw() == serial,
+                            );
+                        }
                     }
                 } else {
                     state.composing = false;
@@ -6416,18 +6462,13 @@ mod tests {
     #[test]
     fn caches_cursor_rectangle_committed_after_done() {
         let text_input = FakeImeCursorRectangleSink::default();
-        let mut last_ime_cursor_rectangle = None;
+        let mut ime = ImeState::default();
         let initial_bounds = ime_cursor_bounds(10.0);
         let updated_bounds = ime_cursor_bounds(20.0);
 
-        update_ime_cursor_rectangle(&text_input, &mut last_ime_cursor_rectangle, initial_bounds);
-        set_ime_cursor_rectangle_after_done(
-            &text_input,
-            &mut last_ime_cursor_rectangle,
-            updated_bounds,
-            true,
-        );
-        update_ime_cursor_rectangle(&text_input, &mut last_ime_cursor_rectangle, updated_bounds);
+        ime.update_cursor(&text_input, initial_bounds, Point::default());
+        ime.cursor_after_done(&text_input, updated_bounds, Point::default(), true);
+        ime.update_cursor(&text_input, updated_bounds, Point::default());
 
         assert_eq!(text_input.commit_count.get(), 2);
         assert_eq!(text_input.cursor_rectangles.borrow().len(), 2);
@@ -6436,16 +6477,11 @@ mod tests {
     #[test]
     fn skips_unchanged_cursor_rectangle_after_done() {
         let text_input = FakeImeCursorRectangleSink::default();
-        let mut last_ime_cursor_rectangle = None;
+        let mut ime = ImeState::default();
         let bounds = ime_cursor_bounds(10.0);
 
-        update_ime_cursor_rectangle(&text_input, &mut last_ime_cursor_rectangle, bounds);
-        set_ime_cursor_rectangle_after_done(
-            &text_input,
-            &mut last_ime_cursor_rectangle,
-            bounds,
-            true,
-        );
+        ime.update_cursor(&text_input, bounds, Point::default());
+        ime.cursor_after_done(&text_input, bounds, Point::default(), true);
 
         assert_eq!(text_input.commit_count.get(), 1);
         assert_eq!(text_input.cursor_rectangles.borrow().len(), 1);
@@ -6454,23 +6490,150 @@ mod tests {
     #[test]
     fn skips_cursor_rectangles_with_unchanged_protocol_coordinates() {
         let text_input = FakeImeCursorRectangleSink::default();
-        let mut last_ime_cursor_rectangle = None;
+        let mut ime = ImeState::default();
 
-        update_ime_cursor_rectangle(
-            &text_input,
-            &mut last_ime_cursor_rectangle,
-            ime_cursor_bounds(10.25),
-        );
-        update_ime_cursor_rectangle(
-            &text_input,
-            &mut last_ime_cursor_rectangle,
-            ime_cursor_bounds(10.75),
-        );
+        ime.update_cursor(&text_input, ime_cursor_bounds(10.25), Point::default());
+        ime.update_cursor(&text_input, ime_cursor_bounds(10.75), Point::default());
 
         assert_eq!(text_input.commit_count.get(), 1);
         assert_eq!(
             text_input.cursor_rectangles.borrow().as_slice(),
             &[(10, 20, 1, 18)]
         );
+    }
+
+    #[test]
+    fn cursor_rectangle_converts_window_coordinates_into_entered_surface_coordinates() {
+        let text_input = FakeImeCursorRectangleSink::default();
+        let page_origin = point(px(260.0), px(48.0));
+        let command_bar_caret = Bounds::new(point(px(500.25), px(180.75)), size(px(1.0), px(20.0)));
+
+        let mut ime = ImeState::default();
+        ime.enable_cursor(&text_input, command_bar_caret, page_origin);
+        assert_eq!(text_input.cursor_rectangles.borrow()[0], (240, 132, 1, 20));
+        assert!(!ime.update_cursor(&text_input, command_bar_caret, page_origin));
+        assert_eq!(text_input.commit_count.get(), 0);
+
+        let moved = point(px(0.0), px(48.0));
+        assert!(ime.update_cursor(&text_input, command_bar_caret, moved));
+        assert_eq!(text_input.commit_count.get(), 1);
+
+        let sidebar = Bounds::new(point(px(40.25), px(12.75)), size(px(1.0), px(20.0)));
+        ime.cursor_after_done(&text_input, sidebar, page_origin, true);
+        let shifted = Bounds::new(point(px(40.75), px(12.25)), sidebar.size);
+        ime.cursor_after_done(&text_input, shifted, page_origin, true);
+        assert_eq!(text_input.commit_count.get(), 2);
+        assert_eq!(
+            text_input.cursor_rectangles.borrow().as_slice(),
+            &[(240, 132, 1, 20), (500, 132, 1, 20), (-220, -36, 1, 20)]
+        );
+
+        ime.cursor_after_done(&text_input, command_bar_caret, moved, false);
+        assert_eq!(text_input.commit_count.get(), 2);
+        assert_eq!(text_input.cursor_rectangles.borrow()[3], (500, 132, 1, 20));
+        assert_eq!(ime.surface_origin, Some(page_origin));
+        assert!(ime.update_cursor(&text_input, command_bar_caret, moved));
+    }
+
+    #[test]
+    fn entered_page_subsurface_resolves_its_placed_origin_and_tracks_moves() {
+        let (client, mut server) = UnixStream::pair().unwrap();
+        let connection = Connection::from_socket(client).unwrap();
+        let probe_queue = connection.new_event_queue::<SeatProbe>();
+        let registry = connection.display().get_registry(&probe_queue.handle(), ());
+        let gpui_queue = connection.new_event_queue::<WaylandClientStatePtr>();
+        let qh = gpui_queue.handle();
+        let compositor: wl_compositor::WlCompositor = registry.bind(1, 4, &qh, ());
+        let subcompositor: wl_subcompositor::WlSubcompositor = registry.bind(2, 1, &qh, ());
+        let parent = compositor.create_surface(&qh, ());
+        let page = compositor.create_surface(&qh, ());
+        let views = crate::linux::WaylandNativeViews::new(
+            connection.clone(),
+            parent.clone(),
+            Some(subcompositor),
+            qh.clone(),
+            None,
+            None,
+        );
+        let id = gpui::NativeViewId::for_test(99);
+        let raw_page = std::ptr::NonNull::new(page.id().as_ptr().cast()).unwrap();
+        let _attachment = views.attach(id, raw_page).expect("page attaches");
+
+        let origin = || page_surface_origin(&page.id(), &parent.id());
+        assert_eq!(origin(), None);
+
+        let place_page = |origin_x: f32, origin_y: f32| {
+            let mut scene = gpui::Scene::default();
+            let bounds =
+                Bounds::new(point(origin_x, origin_y), size(800., 600.)).map(gpui::ScaledPixels);
+            scene.insert_primitive(gpui::PaintNativeView::new(
+                id,
+                gpui::HitboxId::placeholder(),
+                bounds,
+                gpui::ContentMask { bounds },
+                gpui::Hsla::default(),
+            ));
+            scene.finish();
+            views.place_pages(views.page_placements(&scene));
+            views.after_commit();
+        };
+
+        place_page(260.0, 48.0);
+        assert_eq!(origin(), Some(point(px(260.0), px(48.0))));
+        assert_eq!(page_surface_origin(&page.id(), &page.id()), None);
+
+        let seat: wl_seat::WlSeat = registry.bind(3, 5, &qh, ());
+        let manager: zwp_text_input_manager_v3::ZwpTextInputManagerV3 =
+            registry.bind(4, 1, &qh, ());
+        let text_input = manager.get_text_input(&seat, &qh, ());
+        connection.flush().unwrap();
+        request_bytes(&mut server);
+
+        let mut ime = ImeState::default();
+        ime.enable_cursor(&text_input, ime_cursor_bounds(500.25), origin().unwrap());
+        ime.update_cursor(&text_input, ime_cursor_bounds(40.25), origin().unwrap());
+        connection.flush().unwrap();
+        let bytes = request_bytes(&mut server);
+        let (words, tail) = bytes.as_chunks::<4>();
+        assert!(tail.is_empty());
+        let words: Vec<_> = words.iter().map(|word| i32::from_ne_bytes(*word)).collect();
+        let object = text_input.id().protocol_id() as i32;
+        let set = (24 << 16) | i32::from(zwp_text_input_v3::REQ_SET_CURSOR_RECTANGLE_OPCODE);
+        let commit = (8 << 16) | i32::from(zwp_text_input_v3::REQ_COMMIT_OPCODE);
+        assert_eq!(
+            words,
+            [
+                object, set, 240, -28, 1, 18, object, set, -220, -28, 1, 18, object, commit
+            ]
+        );
+
+        views.set_scale(2.0);
+        place_page(520.0, 96.0);
+        assert_eq!(origin(), Some(point(px(260.0), px(48.0))));
+        place_page(0.0, 96.0);
+        assert_eq!(origin(), Some(point(px(0.0), px(48.0))));
+        views.place_pages(Vec::new());
+        assert_eq!(origin(), None);
+
+        assert_enter_resets_ime(parent.id(), page.id());
+    }
+
+    fn assert_enter_resets_ime(parent: ObjectId, page: ObjectId) {
+        let input = FakeImeCursorRectangleSink::default();
+        for enabled in [None, Some(false), Some(true)] {
+            for entered in [None, Some(page.clone()), Some(parent.clone())] {
+                let mut ime = ImeState {
+                    enabled,
+                    entered_surface: Some(parent.clone()),
+                    ..ImeState::default()
+                };
+                ime.enable_cursor(&input, ime_cursor_bounds(10.0), Point::default());
+                ime.enter(entered.clone());
+                assert_eq!(ime.entered_surface, entered);
+                assert_eq!(ime.enabled, None);
+                assert_eq!(ime.cursor, None);
+                assert_eq!(ime.surface_origin, None);
+            }
+        }
     }
 }

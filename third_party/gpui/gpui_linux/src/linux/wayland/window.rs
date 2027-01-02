@@ -2049,6 +2049,7 @@ impl WaylandWindowStatePtr {
             held.resizes_a_page
         };
         self.frame_loop.set(FrameLoop::AwaitingCallback);
+        self.update_ime_enabled();
         if !self.frame_hold.wanted.replace(false) {
             return;
         }
@@ -2195,6 +2196,12 @@ impl WaylandWindowStatePtr {
             false
         };
         if Some(ime_enabled) == client.ime_enabled() {
+            if ime_enabled
+                && client.ime_surface_origin_changed()
+                && let Some(area) = self.get_ime_area()
+            {
+                client.update_ime_position(area);
+            }
             return;
         }
 

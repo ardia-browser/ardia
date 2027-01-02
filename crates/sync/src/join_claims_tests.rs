@@ -505,14 +505,40 @@ fn a_saved_address_and_a_page_both_claim_a_folder_pin_whenever_they_can() {
             let found = order.map(|r| claimant(r.0));
             let claims = found.map(|l| l.is_some());
             let case = format!("local {local}, remotes {order:?}");
-            assert_eq!(claims[0], fits(x), "{case}");
-            if x.2.is_some() {
-                assert_eq!(claims[1], both || (!fits(x) && fits(y)), "{case}");
-            }
+            let expected = [fits(x), both || (!fits(x) && fits(y))];
+            assert_eq!(claims, expected, "{case}");
             for (l, r) in found.into_iter().zip(order) {
                 assert!(l.is_none_or(|l| same(l, r)), "{case}");
             }
         }
+    }
+}
+
+#[test]
+fn pairing_keeps_every_earlier_match_and_adds_each_later_one_that_fits() {
+    fn fit(remotes: &[usize], free: u32, same: &dyn Fn(&usize, &usize) -> bool) -> bool {
+        let Some((r, rest)) = remotes.split_first() else {
+            return true;
+        };
+        (0..3).any(|l| free >> l & 1 == 1 && same(&l, r) && fit(rest, free & !(1 << l), same))
+    }
+
+    for links in 0u32..1 << 12 {
+        let same = |l: &usize, r: &usize| links >> (l * 4 + r) & 1 == 1;
+        let pairs = super::adapters::pinned::claims::pair_most(&[0, 1, 2], &[0, 1, 2, 3], same);
+        let mut expected = Vec::new();
+        for r in 0..4 {
+            expected.push(r);
+            if !fit(&expected, 0b111, &same) {
+                expected.pop();
+            }
+        }
+        let locals: BTreeSet<usize> = pairs.iter().map(|pair| pair.0).collect();
+        let mut remotes: Vec<usize> = pairs.iter().map(|pair| pair.1).collect();
+        remotes.sort();
+        assert_eq!(remotes, expected, "links {links:012b}");
+        assert_eq!(locals.len(), pairs.len(), "links {links:012b}");
+        assert!(pairs.iter().all(|(l, r)| same(l, r)), "links {links:012b}");
     }
 }
 

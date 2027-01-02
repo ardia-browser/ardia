@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -33,6 +33,38 @@ pub fn pair_up<L, R>(
         }
     }
     pairs
+}
+
+pub fn pair_most<L, R>(
+    locals: &[L],
+    remotes: &[R],
+    same: impl Fn(&L, &R) -> bool,
+) -> Vec<(usize, usize)> {
+    let mut owner: Vec<Option<usize>> = vec![None; locals.len()];
+    for newcomer in 0..remotes.len() {
+        let mut asked_by: Vec<Option<usize>> = vec![None; locals.len()];
+        let mut asking = VecDeque::from([newcomer]);
+        let mut free = None;
+        while let (None, Some(r)) = (free, asking.pop_front()) {
+            for (l, local) in locals.iter().enumerate() {
+                if asked_by[l].is_some() || !same(local, &remotes[r]) {
+                    continue;
+                }
+                asked_by[l] = Some(r);
+                let Some(held_by) = owner[l] else {
+                    free = Some(l);
+                    break;
+                };
+                asking.push_back(held_by);
+            }
+        }
+        while let Some(l) = free {
+            free = owner.iter().position(|held_by| *held_by == asked_by[l]);
+            owner[l] = asked_by[l];
+        }
+    }
+    let pairs = owner.into_iter().enumerate();
+    pairs.filter_map(|(l, r)| Some((l, r?))).collect()
 }
 
 struct LocalPin {
@@ -486,11 +518,7 @@ fn claim_pins(
         let page_counts = local.group.is_some() && !super::homes::is_local_file(&local.home);
         matches(&local.home) || (page_counts && matches(&local.url))
     };
-    locals.sort_by_cached_key(|local| {
-        let mut by_page = remotes.iter().filter(|remote| remote.home.is_none());
-        by_page.any(|remote| same(local, remote))
-    });
-    pair_up(&locals, &remotes, same)
+    pair_most(&locals, &remotes, same)
         .into_iter()
         .map(|(l, r)| (locals[l].key.clone(), remotes[r].key.to_owned()))
         .collect()

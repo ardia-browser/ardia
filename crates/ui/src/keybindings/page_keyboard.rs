@@ -35,6 +35,10 @@ pub(super) fn end_chord_of_left_page(cx: &mut App) {
     }
 }
 
+pub(crate) fn page_has_keyboard_in(window: WindowId) -> bool {
+    PAGE_KEYBOARD_OWNER.get()() == Some(window)
+}
+
 pub(super) fn keyboard_window(cx: &mut App) -> Option<WindowId> {
     end_chord_of_left_page(cx);
     window_with_keyboard(cx)

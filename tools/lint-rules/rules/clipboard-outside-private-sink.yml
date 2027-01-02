@@ -54,7 +54,7 @@ rule:
         - kind: match_arm
           has:
             field: pattern
-            regex: ^ShellEffect::Copy(Image)?\s*\(
+            regex: ^ShellEffect::Copy(Image|Link)?\s*\(
           not:
             has:
               field: value

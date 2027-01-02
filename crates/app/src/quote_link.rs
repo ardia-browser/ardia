@@ -1,3 +1,5 @@
+use std::sync::Weak;
+
 use serde_json::Value;
 use state::text_fragment::{
     HAS_SELECTION_SCRIPT, SELECTION_CONTEXT_SCRIPT, SelectionContext, link_to_selection,
@@ -11,6 +13,48 @@ use crate::coordinator::AppCoordinator;
 pub const QUOTE_OFFER: &str = "Share a link directly to this text instead?";
 pub const QUOTE_COPIED: &str = "Copied Quote Link";
 pub const QUOTE_COPIED_DETAIL: &str = "Links directly to the selected text.";
+
+#[derive(Debug)]
+pub struct LinkCopy {
+    pub(crate) text: String,
+    pub(crate) message: &'static str,
+    pub(crate) tab: TabId,
+    pub(crate) url: String,
+    pub(crate) window: WindowId,
+    pub(crate) app: Weak<AppCoordinator>,
+}
+
+impl PartialEq for LinkCopy {
+    fn eq(&self, other: &Self) -> bool {
+        self.text == other.text && self.tab == other.tab
+    }
+}
+
+impl LinkCopy {
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub fn write(self, write: impl FnOnce(gpui::ClipboardItem, Box<dyn FnOnce(bool)>)) {
+        let Self {
+            text,
+            message,
+            tab,
+            url,
+            window,
+            app,
+        } = self;
+        write(
+            gpui::ClipboardItem::new_string(text),
+            Box::new(move |written| {
+                if written && let Some(app) = app.upgrade() {
+                    let me = app.clone();
+                    app.spawn(async move { me.toast_copied_link(tab, url, window, message) });
+                }
+            }),
+        );
+    }
+}
 
 fn on_the_web(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
@@ -72,6 +116,16 @@ impl AppCoordinator {
         let state = self.store().snapshot();
         let t = state.tab(tab.as_str())?;
         (on_the_web(&t.url) && self.reads_page(tab)).then(|| (t.url.clone(), t.window_id.clone()))
+    }
+
+    fn toast_copied_link(&self, tab: TabId, url: String, window: WindowId, message: &str) {
+        let same_page = self.web_tab(&tab) == Some((url, window.clone()));
+        if !(same_page && self.toast_copied_url_of(tab, message.to_owned())) {
+            let _ = self.dispatch_quietly(Action::PushToast {
+                window,
+                toast: ui::popovers::toast::copied(message, state::store::now_ms()),
+            });
+        }
     }
 
     pub(crate) fn toast_copied_url_of(&self, tab: TabId, message: String) -> bool {
@@ -258,6 +312,37 @@ mod tests {
         assert_eq!(plain.message, "Copied Current URL");
         assert_eq!(plain.action, None);
         assert!(!app.toast_copied_url_of(TabId::new("missing"), "x".into()));
+    }
+
+    #[test]
+    fn a_link_copied_before_the_page_changed_offers_no_quote_link() {
+        for (navigates, offers) in [(false, true), (true, false)] {
+            let (app, mock, tab) = app();
+            mock.set_evaluator(|_, _| Ok(Some(Value::Bool(true))));
+            app.run_command("copyUrl", None).unwrap();
+            let copy = app
+                .take_effects()
+                .into_iter()
+                .find_map(|effect| match effect {
+                    crate::coordinator::ShellEffect::CopyLink(copy) => Some(copy),
+                    _ => None,
+                })
+                .expect("a link to copy");
+            if navigates {
+                app.dispatch_quietly(Action::UpdatePage {
+                    tab: tab.clone(),
+                    update: state::actions::PageUpdate {
+                        url: Some("https://b.example/next".into()),
+                        ..Default::default()
+                    },
+                });
+            }
+            copy.write(|_, done| done(true));
+            settle(&app);
+            let shown = toasts(&app, &tab);
+            assert_eq!(shown.len(), 1, "navigates: {navigates}");
+            assert_eq!(shown[0].action.is_some(), offers, "navigates: {navigates}");
+        }
     }
 
     fn window_toasts(app: &AppCoordinator, window: &WindowId) -> Vec<Toast> {

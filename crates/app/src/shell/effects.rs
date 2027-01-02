@@ -208,6 +208,9 @@ impl Shell {
             ShellEffect::Copy(text) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
             }
+            ShellEffect::CopyLink(copy) => {
+                copy.write(|item, done| cx.write_to_clipboard_with_result(item, done))
+            }
             ShellEffect::CopyDiagnostics(text) => {
                 let graphics = crate::graphics_report::lines(cx);
                 cx.write_to_clipboard(ClipboardItem::new_string(format!("{text}\n{graphics}")));

@@ -1106,6 +1106,56 @@ fn a_dock_click_reaches_the_shell_and_brings_back_a_minimized_browser_window() {
 }
 
 #[test]
+fn copying_a_link_with_no_window_view_says_so() {
+    for (url, copied, message) in [
+        (
+            "https://shop.example/item?utm_source=mail&id=7",
+            "https://shop.example/item?id=7",
+            "Copied a clean link without trackers",
+        ),
+        (
+            "https://shop.example/item?id=8",
+            "https://shop.example/item?id=8",
+            "Copied Current URL",
+        ),
+        ("ardia://history", "ardia://history", "Copied Current URL"),
+    ] {
+        let h = Harness::new();
+        let window = h.window();
+        h.open(&window, url);
+        h.app.run_command("copyUrlAsMarkdown", None).unwrap();
+        assert!(
+            h.state()
+                .window(window.as_str())
+                .unwrap()
+                .chrome
+                .toasts
+                .is_empty()
+        );
+        h.effects();
+
+        for (written, shown) in [(false, vec![]), (true, vec![message])] {
+            h.app.run_command("copyUrl", None).unwrap();
+            let copy = h
+                .effects()
+                .into_iter()
+                .find_map(|effect| match effect {
+                    ShellEffect::CopyLink(copy) => Some(copy),
+                    _ => None,
+                })
+                .expect("a link to copy");
+            assert_eq!(copy.text(), copied);
+            copy.write(|_, done| done(written));
+            h.pump();
+            let state = h.state();
+            let toasts = &state.window(window.as_str()).unwrap().chrome.toasts;
+            let toasts: Vec<&str> = toasts.iter().map(|toast| toast.message.as_str()).collect();
+            assert_eq!(toasts, shown, "{url}, written: {written}");
+        }
+    }
+}
+
+#[test]
 fn menu_commands_platform_focus_window_close_and_dock_profiles() {
     let h = Harness::new();
     let work = h.create_profile("Work");
@@ -1144,7 +1194,9 @@ fn menu_commands_platform_focus_window_close_and_dock_profiles() {
     h.app.run_command("copyUrlAsMarkdown", None).unwrap();
     h.app.run_command("openSettings", None).unwrap();
     let effects = h.effects();
-    assert!(effects.contains(&ShellEffect::Copy("https://menu.example/".into())));
+    assert!(effects.iter().any(
+        |effect| matches!(effect, ShellEffect::CopyLink(copy) if copy.text() == "https://menu.example/")
+    ));
     assert!(effects.contains(&ShellEffect::Copy(
         "[menu.example](https://menu.example/)".into()
     )));

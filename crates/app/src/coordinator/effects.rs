@@ -67,6 +67,7 @@ pub enum ShellEffect {
     PluginPageMenu(TabId),
     InstallMenu,
     Copy(String),
+    CopyLink(crate::quote_link::LinkCopy),
     CopyDiagnostics(String),
     CopyImage(crate::capture::ImageCopy),
     Quit,

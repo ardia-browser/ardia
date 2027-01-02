@@ -6,6 +6,7 @@ use state::omnibox::copied_link::copied_links;
 use state::splits::{PaneDirection, SplitSide};
 use state::windows::{Popover, WindowKind};
 use ui::pages::PageKind;
+use ui::popovers::menu_items::copied_link_message;
 use ui::{HostCommand, PageCommand, UiHost};
 
 use super::CommandTarget;
@@ -13,6 +14,7 @@ use crate::coordinator::{AppCoordinator, ShellEffect};
 use crate::menu_bridge::{
     CommandOutcome, IDC_CARET_BROWSING_TOGGLE, IDC_TASK_MANAGER, REPORT_PROBLEM_URL,
 };
+use crate::quote_link::LinkCopy;
 use crate::webkit::page_file::InspectorPanel;
 
 impl AppCoordinator {
@@ -306,10 +308,22 @@ impl AppCoordinator {
                 if listed.url.is_empty() {
                     return Err("the tab has no address".into());
                 }
-                self.copy_text(copied_links(
+                let text = copied_links(
                     [(listed.display_title().as_str(), listed.url.as_str())],
                     cmd == Command::CopyUrlAsMarkdown,
-                ));
+                );
+                if cmd == Command::CopyUrl {
+                    self.effect(ShellEffect::CopyLink(LinkCopy {
+                        text,
+                        message: copied_link_message(&listed.url),
+                        tab,
+                        url: listed.url.clone(),
+                        window: listed.window_id.clone(),
+                        app: self.weak(),
+                    }));
+                } else {
+                    self.copy_text(text);
+                }
                 ran
             }
             Command::CopyDiagnostics => {

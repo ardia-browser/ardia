@@ -1,9 +1,10 @@
 use gpui::TestAppContext;
 use state::model::Orientation;
-use state::platform::Platform;
 use state::settings::SettingsPatch;
+use state::shortcuts::Platform;
 use state::{Action, PageUpdate};
 
+use super::corner_plate_overlays::Drawn;
 use super::support::{Browser, SteppedClock};
 
 fn told(browser: &Browser) -> [f64; 2] {
@@ -83,8 +84,10 @@ fn a_split_that_hides_the_bookmarks_bar_leaves_its_room_out_of_the_other_tabs(
 fn a_split_in_a_narrow_window_leaves_the_row_of_window_buttons_to_the_other_tabs(
     cx: &mut TestAppContext,
 ) {
+    let _drawn = Drawn::on(Platform::Linux, None);
     let _clock = SteppedClock::start();
-    let browser = Browser::open_on_with(cx, Platform::Windows, |host| host.enable_page_slots());
+    let browser = Browser::open_with(cx, |host| host.enable_page_slots());
+    browser.patch(cx, SettingsPatch::new().set("windowButtons", "native"));
     let left = browser.new_tab(cx, "https://left.test/");
     let right = browser.new_tab(cx, "https://right.test/");
     let mut tried = Vec::new();

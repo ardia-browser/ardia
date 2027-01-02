@@ -1644,6 +1644,17 @@ impl MacWindowState {
         )
     }
 
+    pub(super) fn can_draw_target(&mut self, target: &frame_drawable::FrameTarget) -> bool {
+        match target {
+            frame_drawable::FrameTarget::Drawable(drawable) => self.can_draw_acquired(drawable),
+            frame_drawable::FrameTarget::Chrome(_) => {
+                !self.keeps_drawables_parked()
+                    && self.pending_drawable_size.is_none()
+                    && self.renderer.can_draw_chrome_target(target)
+            }
+        }
+    }
+
     fn note_frame_activity(&mut self) {
         self.last_frame_at = std::time::Instant::now();
         if self.drawable_parking.is_idle_parked() {
@@ -2621,22 +2632,13 @@ impl MacWindow {
                 return Vec::new();
             };
             let frame_format = frame_size
-                .map(|acquired| {
-                    let texture = objc2_quartz_core::CAMetalDrawable::texture(&**acquired);
-                    objc2_metal::MTLTexture::pixelFormat(&*texture)
-                })
+                .map(frame_drawable::FrameTarget::pixel_format)
                 .or_else(|| this.renderer.supplied_drawable_format());
             if frame_format.is_some_and(|format| format != main.pixelFormat()) {
                 return Vec::new();
             }
             let window = frame_size
-                .map(|acquired| {
-                    let texture = objc2_quartz_core::CAMetalDrawable::texture(&**acquired);
-                    size(
-                        DevicePixels(objc2_metal::MTLTexture::width(&*texture) as i32),
-                        DevicePixels(objc2_metal::MTLTexture::height(&*texture) as i32),
-                    )
-                })
+                .map(frame_drawable::FrameTarget::size)
                 .or_else(|| this.renderer.supplied_drawable_size())
                 .unwrap_or_else(|| {
                     let drawable_size = main.drawableSize();
@@ -2659,7 +2661,7 @@ impl MacWindow {
         let frame_drawable::FrameDrawable::Acquired(acquired) = drawable else {
             return drawable;
         };
-        if self.0.lock().can_draw_acquired(&acquired) {
+        if self.0.lock().can_draw_target(&acquired) {
             frame_drawable::FrameDrawable::Acquired(acquired)
         } else {
             frame_drawable::FrameDrawable::Unavailable
@@ -2692,12 +2694,14 @@ impl MacWindow {
                 }
             };
         let drew = match drawable {
-            frame_drawable::FrameDrawable::Acquired(drawable)
+            frame_drawable::FrameDrawable::Acquired(target)
                 if !this.renderer.is_display_link_attached() =>
             {
-                if this.can_draw_acquired(&drawable) {
-                    watch(&this, &drawable);
-                    frame_drawable::draw_into(&mut this.renderer, drawable, scene)
+                if this.can_draw_target(&target) {
+                    if let frame_drawable::FrameTarget::Drawable(drawable) = &target {
+                        watch(&this, drawable);
+                    }
+                    frame_drawable::draw_into(&mut this.renderer, target, scene)
                 } else {
                     log::warn!("skipped a frame: acquired a parked-size drawable");
                     false

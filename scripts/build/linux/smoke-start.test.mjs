@@ -58,6 +58,28 @@ test("an Ardia that never draws or never answers fails at the limit", async () =
   await assert.rejects(clocked([{ status: "?" }]).waiting, /named no windows/);
 });
 
+test("first-frame polls and sleeps share the deadline, including late replies", async () => {
+  for (const limitMs of [1, 99, 100, 101, 250]) {
+    for (const latency of [0, 1, 99, 100, 101, 250]) {
+      let time = 0;
+      const waiting = waitForFirstFrame({
+        launchedAt: 0,
+        limitMs,
+        now: () => time,
+        wait: async (ms) => { time += ms; },
+        request: async (method, params, timeoutMs) => {
+          assert.ok(time < limitMs);
+          assert.equal(timeoutMs, limitMs - time);
+          time += latency;
+          return drawn(time >= limitMs);
+        },
+      });
+      await assert.rejects(waiting, FirstFrameTimeout);
+      assert.ok(time < limitMs + Math.max(1, latency));
+    }
+  }
+});
+
 test("only a request that ran out of time asks for a stack", () => {
   class Late extends Error {}
   assert.ok(ranOutOfTime(notInTime()) && ranOutOfTime(new FirstFrameTimeout("x")) && ranOutOfTime(new Late("x"), Late));

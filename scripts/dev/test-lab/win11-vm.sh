@@ -96,13 +96,14 @@ PY
 }
 
 owned_pid() {
-  local file="$1" needle="$2" pid line
+  local file="$1" needle="$2" pid line owner command
   [ -f "$file" ] || return 1
   pid="$(tr -dc 0-9 <"$file")"
   [ -n "$pid" ] || return 1
-  line="$(ps -p "$pid" -o user=,command= 2>/dev/null)" || return 1
-  [ "${line%% *}" = "$(id -un)" ] || return 1
-  case "$line" in *"$needle"*) echo "$pid" ;; *) return 1 ;; esac
+  line="$(ps -p "$pid" -o uid=,command= 2>/dev/null)" || return 1
+  read -r owner command <<<"$line" || return 1
+  [ "$owner" = "$EUID" ] || return 1
+  case "$command" in *"$needle"*) echo "$pid" ;; *) return 1 ;; esac
 }
 
 qemu_pid() { owned_pid "$dir/qemu.pid" "qemu-system-aarch64 -name $vm "; }

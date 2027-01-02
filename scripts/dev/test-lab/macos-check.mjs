@@ -7,6 +7,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { INJECTION_ENTITLEMENTS, prepareApp } from "../../lib/app-copy.mjs";
 import { CONTROL_PROTOCOL, SMOKE_PAGE, SMOKE_TITLE, SOCKET_NAME, seedSession, tabLoaded, tryConnectUnix } from "../../build/linux/smoke.mjs";
+import { waitForFirstFrame } from "../../build/linux/smoke-start.mjs";
 import { waitForStart } from "../../lib/control-start.mjs";
 import { testCopyArgs } from "../../lib/launchEnv.mjs";
 
@@ -14,8 +15,9 @@ const USAGE = `usage: node scripts/dev/test-lab/macos-check.mjs --app Ardia.app 
 
 Launches a GPUI Ardia.app as a hidden instance (open -g -n, ARDIA_BACKGROUND=1, ARDIA_TEST_INPUT=1, a scratch
 ARDIA_DATA_DIR) under the requested architecture (x86_64 runs under Rosetta 2) and checks over its control socket:
-hello, status (a started window), new_tab + list_tabs on a loopback page, a native injected click reaching the page,
-the process running as the requested architecture, Ardia never becoming the frontmost app, and a clean quit.
+hello, status (a started window), the main window's first frame, new_tab + list_tabs on a loopback page, a native
+injected click reaching the page, the process running as the requested architecture, Ardia never becoming the
+frontmost app, and a clean quit.
 A distribution-signed build asks the user before an unsigned program (node) may drive it, so the launch runs an ad hoc
 re-signed copy in <data>/lab-app inside the claimed data dir (pass --as-signed to launch the given app itself). With --claim-token the check writes
 the token to <data>/.ardia-lab-claim, so a wrapper can tell the directories this run created from ones it refused. --data must not exist yet: the check
@@ -141,6 +143,14 @@ function startPageServer() {
   })));
 }
 
+export async function openSmokeTab({ request, url, launchedAt, alive, log, results, now, wait }) {
+  const firstFrame = await waitForFirstFrame({ request, launchedAt, alive, now, wait }).catch((error) => {
+    throw new Error(`${error.message}; log ${log}`);
+  });
+  results.push(...firstFrame.lines);
+  return request("new_tab", { url });
+}
+
 export async function runCheck(options) {
   const results = [];
   const unverified = [];
@@ -158,6 +168,8 @@ export async function runCheck(options) {
   const log = join(options.out, "app.log");
   let server = null;
   let client = null;
+  let requestId = 0;
+  const request = (method, params, timeoutMs) => client.request(++requestId, method, params, timeoutMs);
   let launchedPids = [];
   let focusWatch = null;
   const focusTheft = [];
@@ -199,10 +211,10 @@ export async function runCheck(options) {
       const front = frontmostPid();
       if (front && !before.has(front) && appPids(launchedExecutable).includes(front)) focusTheft.push(front);
     }, 250);
+    const launchedAt = Date.now();
     await new Promise((done, fail) => execFile("open", openArgs, { timeout: 30_000 }, (error) => (error ? fail(error) : done())));
     pass(`open -g -n --arch ${options.arch} with ARDIA_BACKGROUND=1 ARDIA_TEST_INPUT=1 ARDIA_DATA_DIR=${options.data}`);
     const socketPath = join(options.data, SOCKET_NAME);
-    let requestId = 0;
     const { hello, status } = await waitForStart({
       protocol: CONTROL_PROTOCOL,
       limitMs: options.timeoutSeconds * 1000,
@@ -212,7 +224,7 @@ export async function runCheck(options) {
         client = await tryConnectUnix(socketPath).catch(() => null);
         return client;
       },
-      request: (method, params) => client.request(++requestId, method, params),
+      request,
     }).catch((error) => {
       throw new Error(`${error.message}; socket ${socketPath}, log ${log}`);
     });
@@ -228,12 +240,20 @@ export async function runCheck(options) {
     const runningArch = processArch(flags, hostArch);
     if (runningArch !== options.arch) throw new Error(`pid ${main} runs as ${runningArch}, expected ${options.arch}`);
     pass(`pid ${main} runs as ${runningArch}${runningArch !== hostArch ? " (Rosetta 2)" : ""}`);
-    const opened = await client.request(++requestId, "new_tab", { url: server.url });
+    const opened = await openSmokeTab({
+      request,
+      url: server.url,
+      launchedAt,
+      alive: () => {
+        try { process.kill(main, 0); } catch { throw new Error(`Ardia (pid ${main}) exited before it drew its first frame`); }
+      },
+      log,
+      results,
+    });
     if (!opened?.tab) throw new Error("new_tab returned no tab id");
     let loaded = null;
-    let id = requestId + 1;
     for (const end = Date.now() + 45_000; !loaded && Date.now() < end; await tick(200)) {
-      const tabs = await client.request(id++, "list_tabs", {});
+      const tabs = await request("list_tabs", {});
       const tab = Array.isArray(tabs) ? tabs.find((item) => item.id === opened.tab) : null;
       if (tabLoaded(tab, server.url, server.hits())) loaded = tab;
     }
@@ -247,14 +267,14 @@ export async function runCheck(options) {
       const sidebar = 300;
       const x = sidebar + Math.max(20, Math.floor(Number(viewport?.width ?? 400) / 2));
       const y = 200;
-      await client.request(id++, "input", { actions: [{ type: "click", x, y, native: true }] });
+      await request("input", { actions: [{ type: "click", x, y, native: true }] });
       for (const end = Date.now() + 5_000; clicks() < 1 && Date.now() < end; await tick(100));
       if (clicks() >= 1) pass(`input: a native injected click at (${x},${y}) reached the page (${clicks()} click event)`);
       else unchecked("page-click", `input: the socket accepted a native click at (${x},${y}) but the page saw no click event, so page input stays unverified`);
     } catch (error) {
       throw new Error(`input (ARDIA_TEST_INPUT=1) failed: ${error.message}`);
     }
-    const quit = await client.request(id++, "quit", {});
+    const quit = await request("quit", {});
     if (quit?.quitting !== true) throw new Error(`quit returned ${JSON.stringify(quit)}`);
     client.close();
     client = null;
@@ -276,7 +296,7 @@ export async function runCheck(options) {
   } finally {
     if (focusWatch) clearInterval(focusWatch);
     if (client) {
-      try { await client.request(999, "quit", {}); } catch {}
+      try { await request("quit", {}, 2_000); } catch {}
       client.close();
     }
     for (const pid of launchedPids) run("kill", ["-9", String(pid)]);

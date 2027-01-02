@@ -3,6 +3,7 @@ import { realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { stillStarting } from "../../lib/control-start.mjs";
 
+export const CONTROL_REPLY_LIMIT_MS = 20_000;
 export const FIRST_FRAME_LIMIT_MS = 30_000;
 export const SLOW_START_MS = 5_000;
 const ASK_EVERY_MS = 100;
@@ -21,19 +22,26 @@ const mainWindowDrew = (health) => {
 export async function waitForFirstFrame({ request, launchedAt, alive = () => {}, onUnanswered = async () => {}, now = Date.now, wait = tick, limitMs = FIRST_FRAME_LIMIT_MS }) {
   const deadline = now() + limitMs;
   let unanswered = 0;
+  let reached = "its main window hasn't drawn yet";
+  const remaining = () => {
+    const ms = deadline - now();
+    if (ms <= 0) throw new FirstFrameTimeout(`Ardia drew no first frame within ${seconds(limitMs)} s after its window opened (${reached})`);
+    return ms;
+  };
   for (;;) {
     alive();
-    let reached = "its main window hasn't drawn yet";
     try {
-      if (mainWindowDrew(await request("debug.windows", {}))) break;
+      const health = await request("debug.windows", {}, Math.min(CONTROL_REPLY_LIMIT_MS, remaining()));
+      reached = "its main window hasn't drawn yet";
+      remaining();
+      if (mainWindowDrew(health)) break;
     } catch (error) {
       if (!stillStarting(error)) throw error;
       unanswered += 1;
       reached = "debug.windows is still waiting for an answer";
       if (unanswered === 1) await onUnanswered();
     }
-    if (now() >= deadline) throw new FirstFrameTimeout(`Ardia drew no first frame within ${seconds(limitMs)} s after its window opened (${reached})`);
-    await wait(ASK_EVERY_MS);
+    await wait(Math.min(ASK_EVERY_MS, remaining()));
   }
   const tookMs = now() - launchedAt;
   const lines = [`PASS  first frame -> drawn ${seconds(tookMs)} s after the launch`];

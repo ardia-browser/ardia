@@ -75,7 +75,7 @@ pub struct SiteUi {
     controls_scroll: gpui::ScrollHandle,
     pub chosen_username: Option<(String, String)>,
     pub external_always: Option<(String, bool)>,
-    pub device_selected: Option<(i32, String)>,
+    device_selected: RefCell<Option<(i32, String)>>,
     pub offer_remember: bool,
     zoom_bubble: Option<SitePanelAnimation>,
     zoom_target: Option<TabId>,
@@ -182,10 +182,14 @@ impl SiteUi {
     }
 
     pub fn device_selected(&self, chooser: &model::DeviceAsk) -> Option<usize> {
-        let (known, device) = self.device_selected.as_ref()?;
+        let mut selected = self.device_selected.borrow_mut();
+        let (_, device) = selected.as_ref().filter(|(id, _)| *id == chooser.id)?;
         let keys = chooser.option_keys();
-        keys.iter()
-            .position(|key| *known == chooser.id && key == device)
+        let at = keys.iter().position(|key| key == device);
+        if at.is_none() {
+            *selected = None;
+        }
+        at
     }
 
     fn millis(&self, at: Instant) -> u64 {
@@ -233,7 +237,7 @@ impl SiteUi {
                 match &answer {
                     SiteAnswer::ExternalApp { .. } => self.external_always = None,
                     SiteAnswer::ChooseDevice { .. } | SiteAnswer::CancelDevice(_) => {
-                        self.device_selected = None
+                        self.device_selected.take();
                     }
                     SiteAnswer::EngineOffer { .. } => self.offer_remember = false,
                     _ => {}
@@ -254,7 +258,7 @@ impl SiteUi {
                 }
             }
             SiteMsg::SelectDevice { chooser, device } => {
-                self.device_selected = Some((chooser, device));
+                self.device_selected.replace(Some((chooser, device)));
             }
             SiteMsg::OfferRemember(on) => self.offer_remember = on,
             SiteMsg::OpenIn(tab, Some(engine)) => {

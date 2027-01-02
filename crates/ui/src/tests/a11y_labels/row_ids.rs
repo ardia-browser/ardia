@@ -195,6 +195,14 @@ fn devices_with_one_name_are_never_taken_for_each_other(cx: &mut TestAppContext)
     let connect = find(&left, Role::Button, "Connect").node;
     press(cx, window, connect);
     assert!(chosen_devices(&browser).is_empty());
+
+    ask_for_device(&browser, &tab, &["Gamepad", "Gamepad"]);
+    let connect = find(&spoken(cx, window), Role::Button, "Connect").node;
+    press(cx, window, connect);
+    assert!(
+        chosen_devices(&browser).is_empty(),
+        "a choice that left stays gone when another device takes its name"
+    );
 }
 
 #[test]

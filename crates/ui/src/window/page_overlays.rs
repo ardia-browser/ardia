@@ -968,24 +968,25 @@ impl PaneOverlays {
                 }
             }
             PaneOverlayMsg::PickHistory { item, mode } => {
-                let menu = self.history.clone()?;
+                let menu = self.history.as_ref()?;
                 if !menu.items.contains(&item) {
                     return None;
                 }
+                let tab = menu.tab.clone();
                 telemetry::counts::count("history_menu_picks");
                 if matches!(mode, OpenMode::Current | OpenMode::Split) || item.url.is_empty() {
                     self.history = None;
                     match item.offset {
-                        -1 => host.send(HostCommand::GoBack(menu.tab.clone())),
-                        1 => host.send(HostCommand::GoForward(menu.tab.clone())),
+                        -1 => host.send(HostCommand::GoBack(tab)),
+                        1 => host.send(HostCommand::GoForward(tab)),
                         0 => {}
-                        offset => host.send(HostCommand::GoToOffset(menu.tab.clone(), offset)),
+                        offset => host.send(HostCommand::GoToOffset(tab, offset)),
                     }
                 } else {
                     if mode != OpenMode::Background {
                         self.history = None;
                     }
-                    open_url(host, window, &menu.tab, &item.url, mode);
+                    open_url(host, window, &tab, &item.url, mode);
                 }
             }
             PaneOverlayMsg::ShowFullHistory => {

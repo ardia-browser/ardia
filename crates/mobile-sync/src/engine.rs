@@ -4,6 +4,7 @@ mod journal;
 
 use crate::cancel::{CancelToken, CycleTicket};
 use crate::companion::adapters::{LocalTab, LocalVisit};
+use crate::companion::cycle::APP;
 use crate::companion::{
     Companion, CompanionError, CycleInput, DeletedSpace, LoadInput, SpaceReceipts, View,
 };
@@ -310,6 +311,10 @@ impl SyncEngine {
             device: &self.device,
             journal: &self.journal,
             chain_seen: &self.chain_seen,
+            require_app: self
+                .companion
+                .state()
+                .is_none_or(|s| s.pulled.get(APP) != Some(&true)),
             timed_out: Cell::new(false),
             file_ids: &self.options.file_ids,
             clocks: &self.options.clocks,

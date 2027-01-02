@@ -3,6 +3,17 @@
 Syncs a profile's pins, open tabs, settings and more through a folder that every computer of a person can see. The records and
 the merge rules are in [`sync-merge`](../sync-merge/README.md).
 
+## A device that joins before the profile list arrives
+
+A joining phone checks for the app folder before announcing itself. A joining desktop waits until it reads another device's file
+or reaches the pairing timeout. iCloud can deliver profile folders first, and creating the app folder locally can race its arrival.
+
+A device record can arrive before the profile list, even when there are no visible downloads. A joining device then sets the optional
+`needsProfiles` flag on its encrypted `dev:` record. An established desktop that sees a new request waits for its own app files to
+settle, then sends one app snapshot. A normal snapshot written that cycle also satisfies the request. A supplemental snapshot keeps
+the original records and timestamps and uses an empty `vv` so it neither retires existing files nor claims that missing logs were
+delivered. The flag clears when the profiles arrive. Older devices ignore the flag and pairing still works when the original files arrive.
+
 ## A quit that leaves a stuck folder
 
 Each access to the sync folder runs on a thread of its own, so a quit can stop waiting for it (#16366). An access that was left

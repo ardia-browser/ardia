@@ -262,7 +262,7 @@ pub fn network_of(number: &str) -> &'static str {
         "amex"
     } else if prefix(4) == 6011 || prefix(2) == 65 || (644..=649).contains(&prefix(3)) {
         "discover"
-    } else if (300..=305).contains(&prefix(3)) || [36, 38, 39].contains(&prefix(2)) {
+    } else if matches!(prefix(3), 300..=305 | 309) || [36, 38, 39].contains(&prefix(2)) {
         "diners"
     } else if (3528..=3589).contains(&prefix(4)) {
         "jcb"
@@ -694,6 +694,30 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn every_card_range_ends_where_its_network_does() {
+        for (prefixes, network) in [
+            (&["4"][..], "visa"),
+            (&["51", "55", "2221", "2720"], "mastercard"),
+            (&["34", "37"], "amex"),
+            (&["6011", "644", "649", "65"], "discover"),
+            (&["300", "305", "309", "36", "38", "39"], "diners"),
+            (&["3528", "3589"], "jcb"),
+            (&["62"], "unionpay"),
+            (
+                &[
+                    "50", "56", "2220", "2721", "33", "6010", "6012", "643", "306", "308", "310",
+                    "3527", "3590", "61", "63",
+                ],
+                "card",
+            ),
+        ] {
+            for prefix in prefixes {
+                assert_eq!(network_of(&format!("{prefix:0<16}")), network, "{prefix}");
+            }
+        }
     }
 
     #[test]

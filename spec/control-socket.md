@@ -481,11 +481,12 @@ silently declined change can't take a user's site grants or later changes with i
 matching `extensions.list`. Passing `grantSite` on its own also switches to `specificSites` and grants that site,
 matching Settings. Passing `siteAccess: "specificSites"` without `grantSite` is `bad_request` because withholding
 without a grant drops existing revocable host grants and leaves Chromium on `ON_CLICK`. `revokeSite` removes a granted site while `siteAccess` is `ON_SPECIFIC_SITES` (and is `refused` in other modes).
-If an existing grant in `sites` is strictly broader than the requested pattern (for example revoking
-`https://sub.example.com/*` while `*://*.example.com/*` is granted, or revoking a port-specific site while a
-portless grant covers it), `revokeSite` is `refused`, names that broader grant, and makes no engine call so a
-narrow revoke never silently wipes a broader grant. Revoking the last site transitions Chromium back to `ON_CLICK`
-with `sites: []`. Both `grantSite` and `revokeSite` validate and normalize the site before calling the engine
+If an existing grant in `sites` overlaps the requested pattern and covers sites beyond it (for example revoking
+`foo.example.com` while `https://*.example.com/*` is granted, or revoking `https://*.example.com/*` while
+`*://sub.example.com/*` is also granted), `revokeSite` is `refused`, names that grant, and makes no engine call
+so a revoke neither silently wipes an unrelated grant nor leaves overlapping access in place. Revoking the last site
+transitions Chromium back to `ON_CLICK` with `sites: []`, and readback verifies no remaining grant overlaps the
+revoked pattern. Both `grantSite` and `revokeSite` validate and normalize the site before calling the engine
 (`extension_site_arg` and `extension_site_pattern`: http, https or `*` scheme, no path beyond `/` or `/*`, no
 query or fragment, no wildcards over all sites or public TLDs, max 2,048 bytes). The engine's `SiteProblem` checks
 run before any change, so refused requests (`refused` or `failed` with the engine's reason) leave site access

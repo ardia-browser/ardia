@@ -72,7 +72,10 @@ fn valid_normalized_host(pattern: &str) -> bool {
         return true;
     }
     let trimmed = parsed.host.trim_end_matches('.');
-    !trimmed.is_empty() && !parsed.host.starts_with('.') && !parsed.host.contains("..")
+    !trimmed.is_empty()
+        && !parsed.host.starts_with('.')
+        && !parsed.host.contains("..")
+        && !parsed.host.contains('*')
 }
 
 pub(super) fn extension_site_arg(typed: &str, field: &str) -> Result<String, ControlError> {
@@ -122,6 +125,12 @@ fn host_covers(
     inner_wildcard: bool,
     inner_host: &str,
 ) -> bool {
+    if outer_host == "*" {
+        return true;
+    }
+    if inner_host == "*" {
+        return false;
+    }
     let outer = outer_host.trim_end_matches('.');
     let inner = inner_host.trim_end_matches('.');
     if outer.eq_ignore_ascii_case(inner) {
@@ -142,14 +151,21 @@ pub(super) fn site_covers(outer: &str, inner: &str) -> bool {
     scheme_ok && port_ok && host_covers(outer.wildcard, outer.host, inner.wildcard, inner.host)
 }
 
-pub(super) fn site_matches(a: &str, b: &str) -> bool {
-    site_covers(a, b) || site_covers(b, a)
+pub(super) fn site_overlaps(a: &str, b: &str) -> bool {
+    let (Some(a), Some(b)) = (parse_site_pattern(a), parse_site_pattern(b)) else {
+        return a == b;
+    };
+    let scheme_ok = a.scheme == "*" || b.scheme == "*" || a.scheme == b.scheme;
+    let port_ok = a.port.is_none() || b.port.is_none() || a.port == b.port;
+    let host_ok = host_covers(a.wildcard, a.host, b.wildcard, b.host)
+        || host_covers(b.wildcard, b.host, a.wildcard, a.host);
+    scheme_ok && port_ok && host_ok
 }
 
-pub(super) fn strictly_broader_grant(row: &Value, wanted: &str) -> Option<String> {
+pub(super) fn overlapping_uncovered_grant(row: &Value, wanted: &str) -> Option<String> {
     site_list(row)
         .into_iter()
-        .find(|listed| site_covers(listed, wanted) && !site_covers(wanted, listed))
+        .find(|listed| site_overlaps(listed, wanted) && !site_covers(wanted, listed))
 }
 
 pub(super) fn revoke_problem(
@@ -169,9 +185,9 @@ pub(super) fn revoke_problem(
             "{name} isn't set to specific sites, so there's no site grant to revoke."
         ));
     }
-    strictly_broader_grant(row, site).map(|broader| {
+    overlapping_uncovered_grant(row, site).map(|grant| {
         format!(
-            "{name}'s access to {site} comes from broader grant {broader}; revoke {broader} directly instead."
+            "{name}'s grant {grant} overlaps {site} and covers sites beyond it; revoke {grant} directly instead."
         )
     })
 }
@@ -223,7 +239,7 @@ pub(super) fn site_change_took(
                 Some(state) if state == state_for("specificSites") || state == state_for("onClick")
             ) && options["revokeSite"]
                 .as_str()
-                .is_some_and(|site| !sites.iter().any(|s| site_matches(site, s)))
+                .is_some_and(|wanted| !sites.iter().any(|listed| site_overlaps(listed, wanted)))
         }
         _ => {
             actual_access

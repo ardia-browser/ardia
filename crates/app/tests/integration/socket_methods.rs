@@ -3227,6 +3227,9 @@ fn extensions_configure_grants_and_revokes_specific_sites() {
         json!({ "id": "ext-port-only", "name": "PortOnly", "enabled": true, "mayModify": true, "siteAccess": "ON_SPECIFIC_SITES", "sites": ["https://portonly.example:8080/*"] }),
         json!({ "id": "ext-narrow", "name": "Narrow", "enabled": true, "mayModify": true, "siteAccess": "ON_SPECIFIC_SITES", "sites": ["https://sub.narrow.example/*"] }),
         json!({ "id": "ext-wild", "name": "Wild", "enabled": true, "mayModify": true, "siteAccess": "ON_SPECIFIC_SITES", "sites": ["*://*.wild.example/*"] }),
+        json!({ "id": "ext-cross-a", "name": "CrossA", "enabled": true, "mayModify": true, "siteAccess": "ON_SPECIFIC_SITES", "sites": ["https://*.cross.example/*"] }),
+        json!({ "id": "ext-cross-b", "name": "CrossB", "enabled": true, "mayModify": true, "siteAccess": "ON_SPECIFIC_SITES", "sites": ["https://*.cross.example/*", "*://sub.cross.example/*"] }),
+        json!({ "id": "ext-sub-revoke", "name": "SubRevoke", "enabled": true, "mayModify": true, "siteAccess": "ON_SPECIFIC_SITES", "sites": ["https://sub.allowed.example/*"] }),
         json!({ "id": "ext-no-sites", "name": "NoSites", "enabled": true, "mayModify": true, "siteAccess": Value::Null, "sites": [] }),
         json!({ "id": "ext-policy", "name": "Policy", "enabled": true, "mayModify": false, "siteAccess": "ON_ALL_SITES", "sites": ["<all_urls>"] }),
         json!({ "id": "ext-noop", "name": "Noop", "enabled": true, "mayModify": true, "siteAccess": "ON_CLICK", "sites": [] }),
@@ -3275,7 +3278,12 @@ fn extensions_configure_grants_and_revokes_specific_sites() {
                 item["sites"] = Value::Array(sites);
             } else if let Some(site) = options.get("revokeSite").and_then(Value::as_str) {
                 let mut sites = item["sites"].as_array().cloned().unwrap_or_default();
-                sites.retain(|s| s.as_str() != Some(site));
+                sites.retain(|s| {
+                    s.as_str() != Some(site)
+                        && !(id == "ext-sub-revoke"
+                            && site == "*://*.allowed.example/*"
+                            && s.as_str() == Some("https://sub.allowed.example/*"))
+                });
                 item["siteAccess"] = json!(if sites.is_empty() {
                     "ON_CLICK"
                 } else {
@@ -3411,6 +3419,65 @@ fn extensions_configure_grants_and_revokes_specific_sites() {
     assert_eq!(
         last_options(),
         json!({ "revokeSite": "*://*.wild.example/*" })
+    );
+
+    let before_cross_refusals = count_calls();
+    let (cross_a_refused, cross_b_refused, after_cross) = r.talk(|c| {
+        let cross_a_refused = c.call(
+            "extensions.configure",
+            json!({ "id": "ext-cross-a", "revokeSite": "foo.cross.example" }),
+        );
+        let cross_b_refused = c.call(
+            "extensions.configure",
+            json!({ "id": "ext-cross-b", "revokeSite": "https://*.cross.example/*" }),
+        );
+        let after_cross = c.call("extensions.list", json!({}));
+        (cross_a_refused, cross_b_refused, after_cross)
+    });
+    assert_eq!(count_calls(), before_cross_refusals);
+    assert_eq!(error(&cross_a_refused).0, "refused", "{cross_a_refused}");
+    assert!(
+        error(&cross_a_refused)
+            .1
+            .contains("https://*.cross.example/*"),
+        "{cross_a_refused}"
+    );
+    assert_eq!(error(&cross_b_refused).0, "refused", "{cross_b_refused}");
+    assert!(
+        error(&cross_b_refused)
+            .1
+            .contains("*://sub.cross.example/*"),
+        "{cross_b_refused}"
+    );
+    let cross_list = after_cross["result"].as_array().unwrap();
+    let cross_a_row = cross_list
+        .iter()
+        .find(|item| item["id"] == "ext-cross-a")
+        .unwrap();
+    assert_eq!(cross_a_row["sites"], json!(["https://*.cross.example/*"]));
+    let cross_b_row = cross_list
+        .iter()
+        .find(|item| item["id"] == "ext-cross-b")
+        .unwrap();
+    assert_eq!(
+        cross_b_row["sites"],
+        json!(["https://*.cross.example/*", "*://sub.cross.example/*"])
+    );
+
+    let allowed_revoke = r.talk(|c| {
+        c.call(
+            "extensions.configure",
+            json!({ "id": "ext-sub-revoke", "revokeSite": "*.allowed.example" }),
+        )
+    });
+    assert_eq!(
+        allowed_revoke["result"]["siteAccess"], "ON_CLICK",
+        "{allowed_revoke}"
+    );
+    assert_eq!(allowed_revoke["result"]["sites"], json!([]));
+    assert_eq!(
+        last_options(),
+        json!({ "revokeSite": "*://*.allowed.example/*" })
     );
 
     let before_refusals = count_calls();

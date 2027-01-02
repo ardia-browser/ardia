@@ -780,7 +780,7 @@ mod tests {
     }
 
     #[test]
-    fn site_matches_handles_exact_scheme_and_wildcard_coverage() {
+    fn site_coverage_and_overlap_handle_schemes_wildcards_and_ports() {
         assert!(sites::site_covers(
             "*://example.com/*",
             "https://example.com/*"
@@ -801,18 +801,6 @@ mod tests {
             "https://example.com:8080/*",
             "https://example.com:9090/*"
         ));
-        assert!(sites::site_matches(
-            "*://example.com/*",
-            "https://example.com/*"
-        ));
-        assert!(sites::site_matches(
-            "https://example.com/*",
-            "*://example.com/*"
-        ));
-        assert!(sites::site_matches(
-            "*://*.example.com/*",
-            "https://sub.example.com/*"
-        ));
         assert!(sites::site_covers(
             "*://*.example.com/*",
             "https://a.b.example.com/*"
@@ -821,20 +809,37 @@ mod tests {
             "https://sub.example.com/*",
             "*://*.example.com/*"
         ));
-        assert!(!sites::site_matches(
+        assert!(sites::site_covers("*://*/*", "https://example.com/*"));
+        assert!(!sites::site_covers("https://example.com/*", "*://*/*"));
+        assert!(!sites::site_covers("<all_urls>", "<all_urls>"));
+        assert!(!sites::site_covers("not-a-pattern", "not-a-pattern"));
+
+        assert!(sites::site_overlaps(
+            "https://*.example.com/*",
+            "*://foo.example.com/*"
+        ));
+        assert!(sites::site_overlaps(
+            "https://*.example.com/*",
+            "*://sub.example.com/*"
+        ));
+        assert!(sites::site_overlaps(
             "https://example.com/*",
-            "http://example.com/*"
+            "*://example.com:8080/*"
         ));
-        assert!(!sites::site_matches(
+        assert!(!sites::site_overlaps(
+            "http://example.com/*",
+            "https://example.com/*"
+        ));
+        assert!(!sites::site_overlaps(
             "https://example.com:8080/*",
-            "https://example.com:8443/*"
+            "https://example.com:9090/*"
         ));
-        assert!(!sites::site_matches(
+        assert!(!sites::site_overlaps(
             "https://badexample.com/*",
             "*://*.example.com/*"
         ));
-        assert!(!sites::site_matches("<all_urls>", "<all_urls>"));
-        assert!(!sites::site_matches("not-a-pattern", "not-a-pattern"));
+        assert!(sites::site_overlaps("<all_urls>", "<all_urls>"));
+        assert!(!sites::site_overlaps("<all_urls>", "https://example.com/*"));
     }
 
     #[test]
@@ -877,10 +882,10 @@ mod tests {
     }
 
     #[test]
-    fn revoke_refuses_when_a_strictly_broader_grant_covers_the_site() {
+    fn revoke_refuses_overlapping_uncovered_grants_and_checks_overlap_on_readback() {
         let wild = json!({ "sites": ["*://*.example.com/*"] });
         assert_eq!(
-            sites::strictly_broader_grant(&wild, "https://sub.example.com/*").as_deref(),
+            sites::overlapping_uncovered_grant(&wild, "https://sub.example.com/*").as_deref(),
             Some("*://*.example.com/*")
         );
         let problem = sites::revoke_problem(
@@ -903,11 +908,39 @@ mod tests {
             None
         );
 
+        let cross_a = json!({ "sites": ["https://*.example.com/*"] });
+        let cross_a_problem = sites::revoke_problem(
+            "Demo",
+            &cross_a,
+            "*://foo.example.com/*",
+            Some("ON_SPECIFIC_SITES"),
+            site_access_state("specificSites"),
+        )
+        .expect("refused");
+        assert!(
+            cross_a_problem.contains("https://*.example.com/*"),
+            "{cross_a_problem}"
+        );
+
+        let cross_b = json!({ "sites": ["https://*.example.com/*", "*://sub.example.com/*"] });
+        let cross_b_problem = sites::revoke_problem(
+            "Demo",
+            &cross_b,
+            "https://*.example.com/*",
+            Some("ON_SPECIFIC_SITES"),
+            site_access_state("specificSites"),
+        )
+        .expect("refused");
+        assert!(
+            cross_b_problem.contains("*://sub.example.com/*"),
+            "{cross_b_problem}"
+        );
+
         let portless = json!({ "sites": ["https://example.com/*"] });
         let port_problem = sites::revoke_problem(
             "Demo",
             &portless,
-            "https://example.com:8080/*",
+            "*://example.com:8080/*",
             Some("ON_SPECIFIC_SITES"),
             site_access_state("specificSites"),
         )
@@ -917,18 +950,16 @@ mod tests {
             "{port_problem}"
         );
 
-        let any_scheme = json!({ "sites": ["*://example.com/*"] });
-        let scheme_problem = sites::revoke_problem(
-            "Demo",
-            &any_scheme,
-            "https://example.com/*",
-            Some("ON_SPECIFIC_SITES"),
-            site_access_state("specificSites"),
-        )
-        .expect("refused");
-        assert!(
-            scheme_problem.contains("*://example.com/*"),
-            "{scheme_problem}"
+        let sub_only = json!({ "sites": ["https://sub.example.com/*"] });
+        assert_eq!(
+            sites::revoke_problem(
+                "Demo",
+                &sub_only,
+                "*://*.example.com/*",
+                Some("ON_SPECIFIC_SITES"),
+                site_access_state("specificSites"),
+            ),
+            None
         );
 
         let port_only = json!({ "sites": ["https://example.com:8080/*"] });
@@ -942,5 +973,20 @@ mod tests {
             ),
             None
         );
+
+        assert!(!sites::site_change_took(
+            "revokeSite",
+            &json!({ "revokeSite": "https://*.example.com/*" }),
+            Some("ON_SPECIFIC_SITES"),
+            &["*://sub.example.com/*".to_owned()],
+            site_access_state,
+        ));
+        assert!(sites::site_change_took(
+            "revokeSite",
+            &json!({ "revokeSite": "https://*.example.com/*" }),
+            Some("ON_SPECIFIC_SITES"),
+            &["https://other.example/*".to_owned()],
+            site_access_state,
+        ));
     }
 }

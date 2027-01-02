@@ -148,7 +148,7 @@ impl MediaReel {
     fn press(&mut self, at: Point<Pixels>) {
         self.shot.pointer(at);
         self.run(20);
-        press(&mut self.shot, at);
+        click(&mut self.shot, at, 1);
         self.run(35);
     }
 }

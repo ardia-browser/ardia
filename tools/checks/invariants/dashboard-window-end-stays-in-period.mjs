@@ -4,10 +4,18 @@ import { files, read, withoutComments } from "../../../scripts/lib/gpui-source.m
 
 const RANGE_FILE = "apps/dashboard/src/lib/range.ts";
 const ARGS = String.raw`(?:[^()\n;]|\([^()\n;]*\))*`;
-const ROUNDED_UP_QUANTUM = new RegExp(`Math\\.ceil\\s*\\(${ARGS}/${ARGS}\\)\\s*\\*|\\*\\s*Math\\.ceil\\s*\\(${ARGS}/${ARGS}\\)`, "g");
+const FACTOR = String.raw`(?:\([^()\n;]+\)|[\w$]+(?:\s*\*\s*[\w$]+)*)`;
+const ROUNDED_UP_CEIL = new RegExp(
+  `Math\\.ceil\\s*\\(${ARGS}\\/(${ARGS})\\)\\s*\\*\\s*(${FACTOR})|(${FACTOR})\\s*\\*\\s*Math\\.ceil\\s*\\(${ARGS}\\/(${ARGS})\\)`,
+  "g",
+);
+const TIME_UNIT =
+  /\b(?:QUANTUM|MINUTE|MINUTES|HOUR|HOURS|DAY|DAYS|WEEK|WEEKS|WINDOW|BUCKET|INTERVAL|quantum|minute|minutes|hour|hours|day|days|week|weeks|window|bucket|interval|stepMs|bucketMs|quantumMs|intervalMs|windowMs|60_?000|300_?000|3_?600_?000|86_?400_?000)\b|(?:_MS|Ms)\b/;
 
 function roundedUpQuantums(code) {
-  return [...code.matchAll(ROUNDED_UP_QUANTUM)].map(([hit]) => hit);
+  return [...code.matchAll(ROUNDED_UP_CEIL)]
+    .filter((match) => TIME_UNIT.test(match[1] ?? match[4] ?? "") || TIME_UNIT.test(match[2] ?? match[3] ?? ""))
+    .map(([hit]) => hit);
 }
 
 function extractWindowForBody(code) {
@@ -80,6 +88,8 @@ test("the dashboard window end guard rejects rounded-up boundaries and truncated
   assert.ok(windowForIssues(midnightUnderflow).length > 0);
 
   assert.equal(roundedUpQuantums("const end = QUANTUM * Math.ceil((at - offset) / QUANTUM);").length, 1);
+  assert.equal(roundedUpQuantums("const end = Math.ceil(at / (5 * 60_000)) * (5 * 60_000);").length, 1);
+  assert.equal(roundedUpQuantums("const end = Math.ceil(ms / STEP_MS) * STEP_MS;").length, 1);
 
   const fixed = `export function windowFor(range: RangeKey, zone = UTC, at = Date.now()): Window {
   const next = (Math.floor(at / QUANTUM) + 1) * QUANTUM;
@@ -107,6 +117,10 @@ test("the dashboard window end guard rejects rounded-up boundaries and truncated
   assert.ok(windowForIssues(badDailyPrev).some((msg) => msg.includes("prevStart")));
 
   assert.deepEqual(roundedUpQuantums("const pageCount = Math.ceil(total / PAGE_SIZE);"), []);
+  assert.deepEqual(roundedUpQuantums("const limit = Math.ceil(total / PAGE_SIZE) * PAGE_SIZE;"), []);
+  assert.deepEqual(roundedUpQuantums("const top = Math.ceil(value / step) * step;"), []);
+  assert.deepEqual(roundedUpQuantums("const max = step * Math.ceil(value / step);"), []);
+  assert.deepEqual(roundedUpQuantums("const padded = Math.ceil(width / TILE) * TILE;"), []);
   assert.deepEqual(roundedUpQuantums("const daysLeft = Math.ceil((watchUntil - now) / 86_400_000);"), []);
   assert.deepEqual(roundedUpQuantums("for (let e = 0; e <= Math.ceil(Math.log10(hi / unit)); e++) out.push(e);"), []);
 });

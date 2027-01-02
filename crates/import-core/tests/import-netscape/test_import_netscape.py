@@ -1,3 +1,5 @@
+import atexit
+import concurrent.futures
 import html
 import json
 import os
@@ -54,41 +56,73 @@ class CrossCheck:
     def command(self, path):
         raise NotImplementedError
 
-    def answer(self, spec):
+    def _run_case(self, spec):
         with tempfile.TemporaryDirectory(prefix='ardia-import-netscape-') as scratch:
             path = pathlib.Path(scratch) / 'bookmarks.html'
             path.write_bytes(materialize(spec))
             done = subprocess.run(self.command(path), capture_output=True, timeout=900)
-        if done.returncode < 0:
+        return done.returncode, done.stdout, done.stderr
+
+    def _decode_case(self, result):
+        returncode, stdout, stderr = result
+        if returncode < 0:
             return {'error': 'crashed'}
-        self.assertEqual(done.returncode, 0, done.stderr.decode(errors='replace')[-4000:])
-        return json.loads(done.stdout)
+        self.assertEqual(returncode, 0, stderr.decode(errors='replace')[-4000:])
+        return json.loads(stdout)
+
+    def answer(self, spec):
+        return self._decode_case(self._run_case(spec))
 
     def test_every_vector_matches_this_platforms_recorded_answer(self):
-        for case in cases():
+        all_cases = cases()
+        workers = max(1, min(len(all_cases), max(1, os.cpu_count() or 1), 16))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(lambda case: self._run_case(case['file']), all_cases))
+        for case, result in zip(all_cases, results):
             with self.subTest(case['name']):
                 want = case.get('platforms', {}).get(self.platform, case['expect'])
-                got = comparable(self.answer(case['file']), want)
+                got = comparable(self._decode_case(result), want)
                 self.assertTrue(same(got, want), f'got {json.dumps(got)[:800]}, recorded {json.dumps(want)[:800]}')
 
 
+_RUST_DRIVER = None
+
+
 def build_rust_driver(scratch):
-    cargo = shutil.which('cargo')
     compiler = shutil.which('cc') or shutil.which('clang')
-    if cargo is None or compiler is None:
+    if compiler is None:
         unavailable('rust', 'cargo or a C compiler is unavailable')
-    built = subprocess.run([cargo, 'build', '--locked', '--release', '-p', 'import-ffi'], cwd=CORE,
-                           capture_output=True, text=True, timeout=900)
-    if built.returncode != 0:
-        raise AssertionError(built.stderr[-4000:])
+    lib = CORE / (os.environ.get('CARGO_TARGET_DIR') or 'target') / 'release/libardia_import.a'
+    if not (os.environ.get('ARDIA_IMPORT_FFI_PREBUILT') == '1' and lib.is_file()):
+        cargo = shutil.which('cargo')
+        if cargo is None:
+            unavailable('rust', 'cargo or a C compiler is unavailable')
+        built = subprocess.run([cargo, 'build', '--locked', '--release', '-p', 'import-ffi'], cwd=CORE,
+                               capture_output=True, text=True, timeout=900)
+        if built.returncode != 0:
+            raise AssertionError(built.stderr[-4000:])
     binary = pathlib.Path(scratch) / 'netscape-bookmarks'
     extra = ['-lpthread', '-ldl', '-lm'] if platform.system() == 'Linux' else []
     linked = subprocess.run([compiler, '-std=c11', '-Wall', '-Wextra', '-Werror', '-pedantic', '-I', str(CORE / 'crates/engine-ffi/include'),
-                             str(HERE / 'driver.c'), str(CORE / (os.environ.get('CARGO_TARGET_DIR') or 'target') / 'release/libardia_import.a'), *extra,
+                             str(HERE / 'driver.c'), str(lib), *extra,
                              '-o', str(binary)], capture_output=True, text=True, timeout=300)
     if linked.returncode != 0:
         raise AssertionError(linked.stderr[-4000:])
     return binary
+
+
+def cached_rust_driver():
+    global _RUST_DRIVER
+    if _RUST_DRIVER is None:
+        scratch = tempfile.TemporaryDirectory(prefix='ardia-import-netscape-rust-')
+        try:
+            binary = build_rust_driver(scratch.name)
+        except BaseException:
+            scratch.cleanup()
+            raise
+        atexit.register(scratch.cleanup)
+        _RUST_DRIVER = (scratch, binary)
+    return _RUST_DRIVER[1]
 
 
 class RustNetscapeBookmarksThroughTheCAbi(CrossCheck, unittest.TestCase):
@@ -96,18 +130,13 @@ class RustNetscapeBookmarksThroughTheCAbi(CrossCheck, unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.scratch = tempfile.TemporaryDirectory(prefix='ardia-import-netscape-rust-')
-        cls.binary = build_rust_driver(cls.scratch.name)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.scratch.cleanup()
+        cls.binary = cached_rust_driver()
 
     def command(self, path):
         return [str(self.binary), str(path)]
 
-    def answer(self, spec):
-        return from_c_abi(super().answer(spec))
+    def _decode_case(self, result):
+        return from_c_abi(super()._decode_case(result))
 
 
 class LinuxNetscapeBookmarks(CrossCheck, unittest.TestCase):
@@ -119,17 +148,40 @@ class LinuxNetscapeBookmarks(CrossCheck, unittest.TestCase):
         if compiler is None:
             unavailable('linux', 'a C++ compiler is unavailable')
         cls.scratch = tempfile.TemporaryDirectory(prefix='ardia-import-netscape-linux-')
-        root = pathlib.Path(cls.scratch.name)
-        (root / 'include/base').mkdir(parents=True)
-        shutil.copy(LINUX_SHIM, root / 'include/import_base.h')
-        (root / 'include/base/values.h').write_text('#include "import_base.h"\n')
-        cls.binary = root / 'netscape-bookmarks'
-        sanitize = ['-fsanitize=address,undefined', '-fno-omit-frame-pointer'] if platform.system() == 'Linux' else []
-        built = subprocess.run([compiler, '-std=c++20', '-O1', '-Wall', '-Wextra', '-Werror', *sanitize, '-I', str(root / 'include'),
-                                '-I', str(LINUX_SOURCE), str(LINUX_SOURCE / 'ardia/linux/ac_linux_import_formats.cc'),
-                                str(HERE / 'linux.cc'), '-o', str(cls.binary)], capture_output=True, text=True, timeout=600)
-        if built.returncode != 0:
-            raise AssertionError(built.stderr[-4000:])
+        try:
+            root = pathlib.Path(cls.scratch.name)
+            (root / 'include/base').mkdir(parents=True)
+            shutil.copy(LINUX_SHIM, root / 'include/import_base.h')
+            (root / 'include/base/values.h').write_text('#include "import_base.h"\n')
+            cls.binary = root / 'netscape-bookmarks'
+            sanitize = ['-fsanitize=address,undefined', '-fno-omit-frame-pointer'] if platform.system() == 'Linux' else []
+            sources = [
+                (LINUX_SOURCE / 'ardia/linux/ac_linux_import_formats.cc', root / 'ac_linux_import_formats.o'),
+                (HERE / 'linux.cc', root / 'linux.o'),
+            ]
+
+            def compile_one(pair):
+                src, obj = pair
+                return subprocess.run(
+                    [compiler, '-std=c++20', '-O1', '-Wall', '-Wextra', '-Werror', *sanitize,
+                     '-I', str(root / 'include'), '-I', str(LINUX_SOURCE), '-c', str(src), '-o', str(obj)],
+                    capture_output=True, text=True, timeout=600,
+                )
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                compiled = list(pool.map(compile_one, sources))
+            for done in compiled:
+                if done.returncode != 0:
+                    raise AssertionError(done.stderr[-4000:])
+            linked = subprocess.run(
+                [compiler, *sanitize, *(str(obj) for _, obj in sources), '-o', str(cls.binary)],
+                capture_output=True, text=True, timeout=600,
+            )
+            if linked.returncode != 0:
+                raise AssertionError(linked.stderr[-4000:])
+        except BaseException:
+            cls.scratch.cleanup()
+            raise
 
     @classmethod
     def tearDownClass(cls):
@@ -208,23 +260,24 @@ class HostileInputsThroughTheCAbi(unittest.TestCase):
         if listed.returncode != 0:
             raise AssertionError(listed.stderr)
         cls.values = json.loads(listed.stdout)
-        cls.scratch = tempfile.TemporaryDirectory(prefix='ardia-import-netscape-hostile-')
-        cls.binary = build_rust_driver(cls.scratch.name)
+        cls.binary = cached_rust_driver()
 
-    @classmethod
-    def tearDownClass(cls):
-        cls.scratch.cleanup()
+    def _run_hostile(self, entry):
+        with tempfile.TemporaryDirectory(prefix='ardia-import-netscape-hostile-case-') as scratch:
+            path = pathlib.Path(scratch) / 'bookmarks.html'
+            path.write_bytes(hostile_file(entry['text']).encode())
+            done = subprocess.run([str(self.binary), str(path)], capture_output=True, timeout=120)
+        return done.returncode, done.stdout
 
     def test_every_hostile_value_reaches_the_tree_verbatim_or_not_at_all(self):
         self.assertGreater(len(self.values), 80)
-        for entry in self.values:
+        workers = max(1, min(len(self.values), max(1, os.cpu_count() or 1), 16))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(self._run_hostile, self.values))
+        for entry, (returncode, stdout) in zip(self.values, results):
             with self.subTest(entry['id']):
-                with tempfile.TemporaryDirectory(prefix='ardia-import-netscape-hostile-case-') as scratch:
-                    path = pathlib.Path(scratch) / 'bookmarks.html'
-                    path.write_bytes(hostile_file(entry['text']).encode())
-                    done = subprocess.run([str(self.binary), str(path)], capture_output=True, timeout=120)
-                self.assertEqual(done.returncode, 0)
-                got = from_c_abi(json.loads(done.stdout))
+                self.assertEqual(returncode, 0)
+                got = from_c_abi(json.loads(stdout))
                 want = hostile_tree(entry['text'])
                 self.assertTrue(same(got, want), f'got {json.dumps(got)[:600]}, want {json.dumps(want)[:600]}')
 

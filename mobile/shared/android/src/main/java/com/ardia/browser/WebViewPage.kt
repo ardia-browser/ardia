@@ -78,6 +78,7 @@ internal class WebViewPage(
 
     private var webView: WebView? = null
     internal val webViewOrNull: WebView? get() = webView
+    private val removedEntries = RemovedEntries()
     private var savedBundle: Bundle? = setup.savedState?.let(PageStateBundles::read)
     private var firstVisit: VisitKind? = setup.firstVisit
     private var pendingUrl: String? = null
@@ -476,10 +477,36 @@ internal class WebViewPage(
         return webView
     }
 
-    private fun goBy(step: Int): Boolean {
+    override fun forgetHistory(covers: (String) -> Boolean) {
+        if (isPrivate) return
+        savedBundle?.let { SavedHistory.filter(it) { _, url -> covers(url) } }
+        val web = webView ?: return
+        removedEntries.remove(entriesOf(web), covers)
+        if (removedEntries.isEmpty()) return
+        val back = canStep(web, -1)
+        val forward = canStep(web, 1)
+        if (!back && !forward) web.clearHistory()
+        update { it.copy(canGoBack = back, canGoForward = forward) }
+    }
+
+    private fun entriesOf(web: WebView): RemovedEntries.Listed {
+        val list = web.copyBackForwardList()
+        return RemovedEntries.Listed(List(list.size) { list.getItemAtIndex(it)?.url.orEmpty() }, list.currentIndex)
+    }
+
+    internal fun canStep(web: WebView, direction: Int): Boolean =
+        if (removedEntries.isNotEmpty()) historyStep(web, direction) != null
+        else if (direction < 0) web.canGoBack() else web.canGoForward()
+
+    private fun historyStep(web: WebView, direction: Int): Int? {
+        if (removedEntries.isEmpty()) return direction.takeIf { web.canGoBackOrForward(it) }
+        return removedEntries.step(entriesOf(web), direction)
+    }
+
+    private fun goBy(direction: Int): Boolean {
         processRecovery.personReloaded()
         val web = webView ?: revivedForNavigation() ?: return false
-        if (!web.canGoBackOrForward(step)) return false
+        val step = historyStep(web, direction) ?: return false
         failedUrl = null
         isNavigatingHistory = true
         scheduleClearHistoryNavigation(HISTORY_NAVIGATION_GUARD_MILLIS)
@@ -959,6 +986,11 @@ internal class WebViewPage(
         } else {
             web.saveState(bundle)
         }
+        if (removedEntries.isNotEmpty()) {
+            val listed = entriesOf(web)
+            removedEntries.follow(listed)
+            SavedHistory.filter(bundle) { offset, _ -> listed.current + offset in removedEntries }
+        }
         bundle.putBoolean(DESKTOP_SITE_KEY, desktopSite)
         unvisited?.let { (url, kind) ->
             bundle.putString(UNVISITED_URL_KEY, url)
@@ -976,6 +1008,7 @@ internal class WebViewPage(
     }
 
     private fun tearDown(web: WebView) {
+        removedEntries.clear()
         launchGate.cancel()
         coverNavigation.reset()
         appLinks.reset()
@@ -1157,8 +1190,8 @@ internal class WebViewPage(
                 isLoading = true,
                 failure = if (keepsFailure) it.failure else null,
                 security = securityOf(url),
-                canGoBack = web.canGoBack(),
-                canGoForward = web.canGoForward(),
+                canGoBack = canStep(web, -1),
+                canGoForward = canStep(web, 1),
                 faviconUrl = null,
                 favicon = null,
                 colorsMeasured = false,
@@ -1188,8 +1221,8 @@ internal class WebViewPage(
                 url = web.url ?: url,
                 isLoading = false,
                 progress = 0f,
-                canGoBack = web.canGoBack(),
-                canGoForward = web.canGoForward(),
+                canGoBack = canStep(web, -1),
+                canGoForward = canStep(web, 1),
                 security = securityOf(web.url ?: url),
             )
         }
@@ -1224,6 +1257,7 @@ internal class WebViewPage(
 
     internal fun historyUpdated(web: WebView, url: String, isReload: Boolean) {
         if (web !== webView) return
+        if (removedEntries.isNotEmpty()) removedEntries.follow(entriesOf(web))
         coverNavigation.legacyHistoryUpdated(url, isReload)
         appLinks.committed(url, isReload)
         mediaDocument?.committed()
@@ -1240,7 +1274,7 @@ internal class WebViewPage(
         val retriesFailedPage = isReload && lastCommitFailed
         lastCommitFailed = !ErrorPages.takesFromPage(failedUrl)
         if (!retriesFailedPage) titleReceived(web, web.title)
-        update { it.copy(url = url, canGoBack = web.canGoBack(), canGoForward = web.canGoForward()) }
+        update { it.copy(url = url, canGoBack = canStep(web, -1), canGoForward = canStep(web, 1)) }
         if (ErrorPages.takesFromPage(failedUrl)) {
             val committed = url
             web.postDelayed({ if (web === webView && web.url == committed && ErrorPages.takesFromPage(failedUrl)) readPageLook(web) }, 300L)
@@ -1364,7 +1398,7 @@ internal class WebViewPage(
         val wasWaiting = launchGate.isWaiting
         val shown = isShownNow()
         val history = if (wasWaiting) null else runCatching {
-            if (web.copyBackForwardList().size == 0) null else Triple(Bundle().also { saveInto(web, it) }, web.canGoBack(), web.canGoForward())
+            if (web.copyBackForwardList().size == 0) null else Triple(Bundle().also { saveInto(web, it) }, canStep(web, -1), canStep(web, 1))
         }.getOrNull()
         tearDown(web)
         if (released) return

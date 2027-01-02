@@ -203,6 +203,10 @@ impl History {
         let pages = answer.received();
         Ok((!pages.is_empty()).then(|| Arc::new(GonePages { pages })))
     }
+
+    pub fn return_gone_pages(&self, gone: &GonePages) {
+        self.inner.store.return_gone_pages(gone.pages.clone());
+    }
 }
 
 pub(crate) struct GoneAnswer {

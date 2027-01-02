@@ -35,11 +35,12 @@ class WebViewPageHistoryGuardTest {
 
     private class FakeBackForwardList : WebBackForwardList() {
         private val items = listOf(
+            FakeHistoryItem("https://example.com/zero"),
             FakeHistoryItem("https://example.com/one"),
             FakeHistoryItem("https://example.com/two"),
         )
-        override fun getCurrentItem(): WebHistoryItem = items[1]
-        override fun getCurrentIndex(): Int = 1
+        override fun getCurrentItem(): WebHistoryItem = items[2]
+        override fun getCurrentIndex(): Int = 2
         override fun getItemAtIndex(index: Int): WebHistoryItem? = items.getOrNull(index)
         override fun getSize(): Int = items.size
         override fun clone(): WebBackForwardList = FakeBackForwardList()
@@ -55,7 +56,8 @@ class WebViewPageHistoryGuardTest {
 
         override fun copyBackForwardList(): WebBackForwardList = FakeBackForwardList()
 
-        override fun goBackOrForward(steps: Int) = Unit
+        var moved = 0
+        override fun goBackOrForward(steps: Int) { moved = steps }
 
         override fun canScrollVertically(direction: Int): Boolean = true
     }
@@ -82,6 +84,16 @@ class WebViewPageHistoryGuardTest {
     @After
     fun tearDown() {
         page.discard()
+    }
+
+    @Test
+    fun deletedHistorySkipsOnePageAndThenClearsAll() {
+        page.forgetHistory { it.endsWith("/one") }
+        assertEquals(true, page.goBack())
+        assertEquals(-2, webView.moved)
+        page.forgetHistory { true }
+        assertEquals(false, page.state.value.canGoBack)
+        assertEquals(false, page.goBack())
     }
 
     @Test

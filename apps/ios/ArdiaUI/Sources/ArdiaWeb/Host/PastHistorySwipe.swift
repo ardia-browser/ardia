@@ -8,6 +8,9 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
   private weak var view: WKWebView?
   private var lifecycle: SwipeLifecycle
   var mode: SwipeNavigationMode { lifecycle.mode }
+  var filtersHistory = false {
+    didSet { anywhereRecognizer.isEnabled = mode == .anywhere || (filtersHistory && mode == .screenEdges) }
+  }
   let recognizer = UIScreenEdgePanGestureRecognizer()
   let anywhereRecognizer = UIPanGestureRecognizer()
   let catcher = UIPanGestureRecognizer()
@@ -30,7 +33,7 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
     recognizer.addTarget(self, action: #selector(moved(_:)))
     view.addGestureRecognizer(recognizer)
     anywhereRecognizer.maximumNumberOfTouches = 1
-    anywhereRecognizer.isEnabled = mode == .anywhere
+    anywhereRecognizer.isEnabled = mode == .anywhere || (filtersHistory && mode == .screenEdges)
     anywhereRecognizer.delegate = self
     anywhereRecognizer.addTarget(self, action: #selector(moved(_:)))
     view.addGestureRecognizer(anywhereRecognizer)
@@ -49,7 +52,7 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
     lifecycle.change(to: mode)
     cancel()
     recognizer.isEnabled = mode != .disabled
-    anywhereRecognizer.isEnabled = mode == .anywhere
+    anywhereRecognizer.isEnabled = mode == .anywhere || (filtersHistory && mode == .screenEdges)
     followWebKitSwipes()
   }
 
@@ -75,7 +78,7 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
     }
     if anywhereRecognizer.state == .began || anywhereRecognizer.state == .changed {
       anywhereRecognizer.isEnabled = false
-      anywhereRecognizer.isEnabled = mode == .anywhere
+      anywhereRecognizer.isEnabled = mode == .anywhere || (filtersHistory && mode == .screenEdges)
     }
     shade.removeFromSuperview()
     tab?.session?.haptics?.end(&threshold, committed: false)
@@ -131,13 +134,14 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
         startX: Double(startPoint.x),
         width: width,
         isRTL: isRTL,
-        canGoBack: view.canGoBack,
-        canGoForward: view.canGoForward,
+        canGoBack: tab.state.canGoBack,
+        canGoForward: tab.state.canGoForward,
         canClosePastHistory: canClosePastHistory
       ) != nil
     }
     if pan === anywhereRecognizer {
-      guard lifecycle.allowsAnywhere else { return false }
+      let edge = filtersHistory && PastHistorySwipeRules.startsAtEdge(x: Double(travel.x > 0 ? startPoint.x : view.bounds.width - startPoint.x))
+      guard edge || lifecycle.allowsAnywhere else { return false }
       let velocity = pan.velocity(in: view)
       guard let action = PastHistorySwipeRules.action(
         mode: .anywhere,
@@ -148,11 +152,11 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
         startX: Double(touchDown.x),
         width: width,
         isRTL: isRTL,
-        canGoBack: view.canGoBack,
-        canGoForward: view.canGoForward,
+        canGoBack: tab.state.canGoBack,
+        canGoForward: tab.state.canGoForward,
         canClosePastHistory: canClosePastHistory
       ) else { return false }
-      guard !Self.scrollerUnder(touchDown, in: view, canScrollBack: !action.isForward, isRTL: isRTL) else { return false }
+      guard edge || !Self.scrollerUnder(touchDown, in: view, canScrollBack: !action.isForward, isRTL: isRTL) else { return false }
       plannedAction = action
       return true
     }
@@ -257,8 +261,8 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
       startX: Double(point.x - travel.x),
       width: Double(view.bounds.width),
       isRTL: isRTL,
-      canGoBack: view.canGoBack,
-      canGoForward: view.canGoForward,
+      canGoBack: tab.state.canGoBack,
+      canGoForward: tab.state.canGoForward,
       canClosePastHistory: tab.state.failure == nil || !tab.state.canGoBack
     )
   }

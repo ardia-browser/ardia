@@ -589,11 +589,8 @@ impl Store {
                 limit: u64::try_from(LONGEST_TAB_STATE).unwrap_or(u64::MAX),
             });
         }
-        {
-            let data = self.tabs.read();
-            if data.is_private_tab(id) || data.find(id).is_none() {
-                return Ok(());
-            }
+        if self.tabs.read().is_private_tab(id) {
+            return Ok(());
         }
         let id = id.to_owned();
         let state = Arc::new(state);

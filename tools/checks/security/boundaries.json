@@ -4984,6 +4984,18 @@
       "detected": false
     },
     {
+      "id": "phone-history:saved-back-forward",
+      "source": "snapshot-files",
+      "guard": "After history deletion both phones preserve the displayed entry and only remove entries from saved state. SessionHistory checks the WebKit property list, entry URLs and current index. SavedHistory checks the Chromium version, byte count, field lengths and selection before copying whole retained entries. Invalid navigation state is discarded. Page matching uses the core's deletion result for the tab's Space.",
+      "checks": [
+        "apps/ios/ArdiaUI/Sources/ArdiaWeb/Storage/SessionHistory.swift#static func trimming",
+        "apps/ios/ArdiaUI/Tests/ArdiaWebTests/SessionHistoryTests.swift#everySubsetOfBackAndForwardPreservesTheDisplayedEntry",
+        "mobile/shared/android/src/main/java/com/ardia/browser/SavedHistory.kt#internal fun trim",
+        "mobile/shared/android/src/test/java/com/ardia/browser/SavedHistoryTest.kt#everySubsetOfBackAndForwardKeepsCurrentAndOriginalOrder"
+      ],
+      "detected": false
+    },
+    {
       "id": "page:readableAddress",
       "source": "page",
       "guard": "A page's address reaches the address field, labels and prompts as letters only through host_idn::display_host, which keeps a host encoded when it mixes scripts, uses characters a TLD doesn't expect or looks like a well-known site, with or without a port. readable_url changes nothing but the host of an http or https address, and only when the result parses to the same address, so what is shown always leads to the stored page. Enter and Copy on an untouched address use the stored one.",

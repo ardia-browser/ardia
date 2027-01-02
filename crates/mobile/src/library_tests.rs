@@ -140,6 +140,10 @@ async fn library_lists_page_through_the_core_and_changes_arrive_as_events() {
     assert!(gone.covers("https://day.example/#part", None));
     assert!(!gone.covers("https://other.example/", None));
     assert!(history.take_gone_pages().await.unwrap().is_none());
+    history.return_gone_pages(&gone);
+    let again = history.take_gone_pages().await.unwrap().unwrap();
+    assert!(again.covers("https://day.example/", None));
+    assert!(history.take_gone_pages().await.unwrap().is_none());
 
     let tabs = core.tabs();
     let opened = tabs

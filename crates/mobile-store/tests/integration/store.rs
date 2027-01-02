@@ -1061,3 +1061,24 @@ fn spaces_learned_from_sync_keep_a_close_in_its_space_and_never_replace_the_view
     open_in(Some("play"));
     assert_eq!(store.spaces().current.as_deref(), Some("play"));
 }
+
+#[test]
+fn deleted_history_can_be_removed_from_an_archived_state_after_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = {
+        let store = open_store(dir.path());
+        let id = open_tab(&store, "https://kept.example/", false);
+        store.save_tab_state(&id, vec![1, 2, 3]).unwrap();
+        store
+            .apply(TabAction::Close { id: id.clone() }, 2000)
+            .unwrap();
+        store.close().unwrap();
+        id
+    };
+    let store = open_store(dir.path());
+    assert_eq!(store.load_tab_state(&id).unwrap(), Some(vec![1, 2, 3]));
+    store.save_tab_state(&id, vec![1, 3]).unwrap();
+    assert_eq!(store.load_tab_state(&id).unwrap(), Some(vec![1, 3]));
+    store.save_tab_state("missing", vec![1]).unwrap();
+    assert_eq!(store.load_tab_state("missing").unwrap(), None);
+}

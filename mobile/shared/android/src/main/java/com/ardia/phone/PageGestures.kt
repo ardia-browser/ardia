@@ -337,6 +337,7 @@ internal class PageGestures(private val owner: ViewGroup, private val host: View
 
     private fun history(current: Page): Pair<Boolean, Boolean> {
         val web = current.view.value as? WebView ?: return current.state.value.let { it.canGoBack to it.canGoForward }
+        if (current is com.ardia.browser.WebViewPage) return current.canStep(web, -1) to current.canStep(web, 1)
         return web.canGoBack() to web.canGoForward()
     }
 

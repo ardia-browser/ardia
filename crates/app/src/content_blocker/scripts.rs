@@ -1,4 +1,5 @@
 use serde_json::Value;
+use state::public_suffixes::site_covers;
 
 pub const EXTENSION_ID: &str = ui::settings::destination::BUNDLED_CONTENT_BLOCKER_ID;
 pub const OFF_DIRECTIVE: &str = "/^(?:ardia-blocking-off|)/";
@@ -111,7 +112,6 @@ const lists = () => send({what: 'getLists'}).then((l) => {
 });
 const selected = (l) => Object.keys(l.available).filter((k) => l.available[k] && l.available[k].off !== true);
 const imported = (l) => Object.keys(l.available).filter((k) => l.available[k] && l.available[k].group === 'custom').sort();
-const covers = (directive, host) => !directive.includes('/') && (host === directive || host.endsWith('.' + directive));
 const sameSet = (a, b) => [...a].sort().join('\n') === [...b].sort().join('\n');
 const storageCall = (name, arg) => expired ? Promise.reject(new Error(`storage ${name}: timed out`))
   : new Promise((resolve, reject) => chrome.storage.local[name](arg, (v) =>
@@ -228,7 +228,8 @@ pub const REMOVE_LIST: &str = r#"lists().then((l) => {
 
 pub const SET_ALLOWED: &str = r#"trusted().then((t) => {
   const [allowed, host] = [%@, %@];
-  const kept = t.whitelist.filter((d) => allowed ? d !== host : !covers(d, host));
+  const covering = %@;
+  const kept = t.whitelist.filter((d) => allowed ? d !== host : !covering.includes(d));
   return send({what: 'setWhitelist', whitelist: (allowed ? kept.concat([host]) : kept).join('\n')});
 })"#;
 
@@ -237,6 +238,23 @@ pub const REMOVE_ALLOWED: &str = r#"trusted().then((t) => {
   if (!t.whitelist.includes(host) || (t.whitelistDefault || []).includes(host)) return false;
   return send({what: 'setWhitelist', whitelist: t.whitelist.filter((d) => d !== host).join('\n')}).then(() => true);
 })"#;
+
+pub fn set_allowed(host: &str, allowed: bool) -> String {
+    let host = host.to_ascii_lowercase();
+    let covering = Value::from(names_covering(&host));
+    script_with(
+        SET_ALLOWED,
+        &[Value::from(allowed), Value::from(host.as_str()), covering],
+    )
+}
+
+fn names_covering(host: &str) -> Vec<&str> {
+    std::iter::successors(Some(host), |name| {
+        name.split_once('.').map(|(_, parent)| parent)
+    })
+    .filter(|name| site_covers(name, host))
+    .collect()
+}
 
 const HIDING_RULES: &str = r#"const hidingRule = /^[a-z0-9.-]+##[^+^\s][^\n{}]*$/;
 const savedHidingRule = /^[a-z0-9.-]+##(?![+^\s])(?!.*\/\*)[^\0-\x1f\x7f\x85\u2028\u2029{}]+$/;
@@ -487,10 +505,7 @@ mod tests {
 
     #[test]
     fn scripts_substitute_json_arguments_in_order() {
-        assert!(
-            script_with(SET_ALLOWED, &[json!(true), json!("ads.example")])
-                .contains("[true, \"ads.example\"]")
-        );
+        assert!(set_allowed("Ads.Example", true).contains("[true, \"ads.example\"]"));
         assert_eq!(
             script_with("a %@ b %@", &[json!("x\"y")]),
             "a \"x\\\"y\" b %@"
@@ -505,6 +520,37 @@ mod tests {
         assert!(wrapped.contains("if (ublock?.readyToFilter) return done();"));
         assert!(!wrapped.contains('%'));
         assert!(with_hiding_rules(READ_HIDDEN).starts_with("(() => { const hidingRule"));
+    }
+
+    #[test]
+    fn a_trusted_site_and_its_switch_stop_at_public_suffixes() {
+        let rows: Vec<std::collections::HashMap<String, Vec<String>>> = serde_json::from_str(
+            include_str!("../../../browsing/tests/vectors/site-coverage.json"),
+        )
+        .unwrap();
+        assert!(rows.len() > 9);
+        let site = |host: &str| {
+            state::omnibox::url::host_of(&format!("https://{}/", host.trim_end_matches('.')))
+        };
+        for row in &rows {
+            let spelled_once = |stored: &&String| !stored.starts_with("www.www.");
+            for stored in row["stored"].iter().filter(spelled_once) {
+                let view = ui::site::model::ContentBlockerView {
+                    allowed_hosts: vec![site(stored)],
+                    ..Default::default()
+                };
+                for (key, off) in [("off", true), ("on", false)] {
+                    for host in row[key].iter().map(|host| site(host)) {
+                        assert_eq!(view.allows(&host), off, "{stored} {host}");
+                        assert_eq!(
+                            names_covering(&host).contains(&site(stored).as_str()),
+                            off,
+                            "{stored} {host}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

@@ -15,14 +15,14 @@ use objc2_web_kit::{
 };
 use serde_json::{Value, json};
 
-use super::extras::{CosmeticIndex, Extras, ScriptletSources, StrictBlock};
+use super::extras::{CosmeticIndex, Extras, ScriptletSources, StrictBlock, trusts};
 use super::scripts::Scripts;
 use content_rules::compile_guard::{self, CompileMarker};
 use content_rules::rule_key::{self, Next};
 use content_rules::user_filters::{self, Bisect, RejectedUserFilters, UserFilters};
 use content_rules::{
     Bundled, FOLDER, Settings, assemble, filter_files, host_of, identifiers, key, note_change,
-    read_settings, stale, trusted, wanted_rulesets,
+    read_settings, stale, wanted_rulesets,
 };
 
 mod compiling;
@@ -312,7 +312,7 @@ pub fn strict_blocks(url: &str, initiator: Option<&str>, store: &str) -> bool {
             || b.strict_passes
                 .get(store)
                 .is_some_and(|hosts| hosts.contains(&host))
-            || trusted(&b.settings, &host)
+            || trusts(&b.settings.allowed_hosts, &host)
         {
             return false;
         }
@@ -369,7 +369,7 @@ pub fn configure(preferences: &WKWebpagePreferences, url: &str) -> bool {
 pub fn host_trusted(host: &str) -> bool {
     with(|b| {
         load_settings(b);
-        trusted(&b.settings, &host.to_lowercase())
+        trusts(&b.settings.allowed_hosts, &host.to_lowercase())
     })
 }
 

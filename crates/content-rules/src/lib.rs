@@ -122,14 +122,6 @@ pub fn covers(domain: &str, host: &str) -> bool {
     !name.is_empty() && (host == name || host.strip_suffix(&name).is_some_and(|f| f.ends_with('.')))
 }
 
-pub fn trusted(settings: &Settings, host: &str) -> bool {
-    !host.is_empty()
-        && settings
-            .allowed_hosts
-            .iter()
-            .any(|domain| covers(domain, host))
-}
-
 pub fn wanted_rulesets(bundled: Option<&Bundled>, settings: &Settings) -> Vec<String> {
     let Some(bundled) = bundled else {
         return Vec::new();
@@ -246,31 +238,6 @@ pub fn note_change(settings: &Settings, info: &Value) -> Settings {
     if let Some(hosts) = strings(info.get("allowedHosts")) {
         next.allowed_hosts = hosts;
     }
-    if let (Some(host), Some(allowed)) = (
-        info.get("host")
-            .and_then(Value::as_str)
-            .map(str::to_lowercase),
-        info.get("allowed").and_then(Value::as_bool),
-    ) {
-        let exact = info.get("exact").and_then(Value::as_bool) == Some(true);
-        let mut kept: Vec<String> = next
-            .allowed_hosts
-            .iter()
-            .filter(|domain| {
-                if allowed || exact {
-                    **domain != host
-                } else {
-                    !covers(domain, &host)
-                }
-            })
-            .cloned()
-            .collect();
-        if allowed {
-            kept.push(host);
-        }
-        kept.sort();
-        next.allowed_hosts = kept;
-    }
     if let (Some(list), Some(on), Some(lists)) = (
         info.get("list")
             .and_then(Value::as_str)
@@ -316,12 +283,6 @@ mod tests {
         assert!(covers(".Example.com.", "a.example.com"));
         assert!(!covers("example.com", "badexample.com"));
         assert!(!covers("", "example.com"));
-        let settings = Settings {
-            allowed_hosts: vec!["news.com".into()],
-            ..Settings::default()
-        };
-        assert!(trusted(&settings, "www.news.com"));
-        assert!(!trusted(&settings, ""));
     }
 
     #[test]
@@ -440,13 +401,8 @@ mod tests {
             allowed_hosts: vec!["a.com".into(), "news.com".into()],
             ..Settings::default()
         };
-        let next = note_change(
-            &settings,
-            &json!({"host": "www.news.com", "allowed": false}),
-        );
-        assert_eq!(next.allowed_hosts, vec!["a.com"]);
-        let next = note_change(&settings, &json!({"host": "B.com", "allowed": true}));
-        assert_eq!(next.allowed_hosts, vec!["a.com", "b.com", "news.com"]);
+        let next = note_change(&settings, &json!({"allowedHosts": ["News.com", "b.com"]}));
+        assert_eq!(next.allowed_hosts, vec!["b.com", "news.com"]);
         let next = note_change(&settings, &json!({"list": "PGL", "listEnabled": true}));
         assert_eq!(next.lists, Some(vec!["easylist".into(), "pgl".into()]));
         let next = note_change(

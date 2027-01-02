@@ -8,7 +8,7 @@ UBO_VERSION="1.77.4-5"
 UBO_ASSET_ID="850907705"
 UBO_SHA256="68c7014112b227071e2c754e3fe840d6f6c224b487584227abd6e2a4aba749da"
 UBO_KEY="MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyqQYDhKkM6NlQjOgb11DpHQHsqvK4IMPDIDhvmR47JDGOrf/UyI6+wmx9MfMuqzUBFigip+57UUr+mWoWtI4eNga1zKb8wEphTDmm0Oo0NHInSlN5t8FmUEPjJ0WVf+CiwA3ucf32OAe+1akOLtMAgHqe4jax7k/b69miKDz3gvi7lEPmP+H4XDoQ3dOSgEHyjyP4Nf7QgPPrvK2zkB+8q17T0w2bTApETDDkr45K563pxBqb7i9JmYPP+sXQEB8qDevA5BlPAYBAINFZPOO+SOPpMUguOSA/eb1mjNcfLMGwJs1Zn5ejxqT3RgceqjrN86AgpQvCVeqFtcal/LZFwIDAQAB"
-UBO_PATCH="60"
+UBO_PATCH="61"
 ubo="$vendor/ubo"
 stamp="$UBO_VERSION-$UBO_PATCH"
 py="$(command -v python3 || command -v python)"
@@ -228,6 +228,45 @@ patch("js/background.js", "prefetchingDisabled: true,", "prefetchingDisabled: fa
 patch("js/background.js", "    noDashboard: false,", "    noDashboard: true,")
 patch("js/background.js", "    autoUpdateDelayAfterLaunch: 37,", "    autoUpdateDelayAfterLaunch: 600,")
 patch("js/background.js", "    selfieDelayInSeconds: 53,", "    selfieDelayInSeconds: 3,")
+patch("js/trusted-sites.js",
+      "import { hostnameFromURI } from './uri-utils.js';\n",
+      """import { domainFromHostname, hostnameFromURI } from './uri-utils.js';
+
+const ardiaIsSharedName = name =>
+    /^[a-z0-9-]+-scheme$/.test(name) === false &&
+    [ name, `ardia.${name}` ].some(hn => domainFromHostname(hn) === '');
+
+const ardiaStopAtSharedNames = sites => new Map(Array.from(sites, ([ key, bucket ]) => [
+    key,
+    ardiaIsSharedName(key) ? bucket.map(site => site === key ? `=${site}` : site) : bucket,
+]));
+""")
+patch("js/trusted-sites.js",
+      "            if ( directive.includes('/') === false ) {\n",
+      """            if ( directive.at(0) === '=' ) {
+                const name = directive.slice(1);
+                return hn === name || hn === 'www.' + name || hn.endsWith('.www.' + name);
+            }
+            if ( directive.includes('/') === false ) {
+""")
+patch("js/trusted-sites.js",
+      "            data: this.#map,\n",
+      "            data: ardiaStopAtSharedNames(this.#map),\n")
+patch("js/trusted-sites.js",
+      "    toLines() {\n",
+      """    ardiaSuffixesChanged() {
+        this.#matcher = undefined;
+    }
+    toLines() {
+""")
+patch("js/storage.js",
+      "            ubolog('Loaded PSL from selfie');\n",
+      "            ubolog('Loaded PSL from selfie');\n"
+      "            this.trustedSites.ardiaSuffixesChanged();\n")
+patch("js/storage.js",
+      "    psl.parse(content, punycode.toASCII);\n",
+      "    psl.parse(content, punycode.toASCII);\n"
+      "    this.trustedSites.ardiaSuffixesChanged();\n")
 patch("js/start.js",
       "            µb.selfieManager.create();",
       "            if ( selfieIsValid !== true ) { µb.selfieManager.create(); }")

@@ -167,13 +167,6 @@ impl Inspector {
         Some(parts.join("."))
     }
 
-    pub(crate) fn form_summary(&self) -> (usize, bool, usize) {
-        let Some(af) = self.catalog().and_then(|c| c.get::<Dict<'_>>(b"AcroForm")) else { return (0, false, 0) };
-        let f = self.form();
-        let sigs = f.fields.iter().filter(|f| f.kind == "signature" && f.signed == Some(true)).count();
-        (f.fields.len(), af.contains_key(b"XFA"), sigs)
-    }
-
     /// Every terminal field of the form, in document order.
     pub fn form(&self) -> Form {
         let empty = Form { fields: vec![], xfa: false, need_appearances: false, signatures_exist: false };

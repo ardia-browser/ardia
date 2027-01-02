@@ -1463,17 +1463,6 @@ pub fn edit(d: &mut EditDoc, page: usize, annot: Ref, m: &Markup, date: &str) ->
     Ok(())
 }
 
-/// The page's raw annotation list, for [links](super::links): the array object holding it when it
-/// is one, and its entries.
-pub(crate) fn annots_on(d: &EditDoc, page: Ref) -> (Option<Ref>, Vec<Obj>) {
-    annots(d, page)
-}
-
-/// Write a page's annotation list back (see [`annots_on`]).
-pub(crate) fn set_annots_on(d: &mut EditDoc, page: Ref, holder: Option<Ref>, list: Vec<Obj>) -> Result<()> {
-    set_annots(d, page, holder, list)
-}
-
 /// Remove annotations from their pages, each with its replies (`/IRT`, replies to those too,
 /// review states among them) and their popups: a thread goes as a whole, as other apps delete it.
 pub fn delete(d: &mut EditDoc, items: &[(usize, Ref)]) -> Result<()> {

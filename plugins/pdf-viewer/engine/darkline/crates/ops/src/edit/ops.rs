@@ -16,7 +16,7 @@ pub struct ReplaceImage {
     pub data: Data,
 }
 
-/// Serializable, so a recovery journal can keep the edits not yet saved (`super::journal`).
+/// Serializable representation of one edit operation.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Op {
     /// Rotate pages (0-based) by a multiple of 90 degrees, or set their rotation.
@@ -35,9 +35,7 @@ pub enum Op {
     /// Insert blank pages before page `at` (0-based, the page count to append), each `size`
     /// points (see [`super::blank`]).
     InsertBlank { at: usize, count: usize, size: [f64; 2] },
-    /// Draw shapes on page `page` (0-based), page space (see [`super::draw`]).
-    Draw { page: usize, items: Vec<super::draw::DrawItem> },
-    /// Set a box of text on page `page` (0-based), page space (see [`super::draw`]).
+    /// Set a box of text on page `page` (0-based), page space.
     AddText { page: usize, item: super::fonts::TextBox },
     /// Remove what is under areas (see [`super::redact`]).
     Redact {
@@ -60,16 +58,6 @@ pub enum Op {
     EditMarkup { page: usize, annot: Ref, markup: super::annots::Markup, date: String },
     /// Remove annotations from pages.
     DeleteAnnots { items: Vec<(usize, Ref)> },
-    /// Add a link annotation to a page (see [`super::links`]).
-    AddLink { page: usize, spec: super::links::LinkSpec },
-    /// Add a sound annotation playing a WAV file (see [`super::media_author`]).
-    AddSound { spec: super::media_author::SoundAnnotSpec },
-    /// Add a screen annotation playing an embedded audio file (see [`super::media_author`]).
-    AddScreenMedia { spec: super::media_author::ScreenMediaSpec },
-    /// Change a link's area and what it does.
-    EditLink { page: usize, annot: Ref, spec: super::links::LinkSpec },
-    /// Remove links from their pages.
-    DeleteLinks { items: Vec<(usize, Ref)> },
     /// Put a signature on a page (see [`super::sign`]): `rect` in page space.
     AddSignature { page: usize, rect: [f64; 4], sig: super::sign::Signature, id: String, date: String },
     /// Put a stamp on a page (see [`super::stamps`]): centred on `center` (page space), `width`
@@ -162,14 +150,6 @@ pub enum Op {
     /// Remove the document's scripts: `/Names /JavaScript`, JavaScript actions (open, additional
     /// and annotation), the calculation order and the XFA form.
     StripScripts,
-    /// Add, replace (`Some`) or remove (`None`) the document script called `name`.
-    SetDocScript { name: String, code: Option<String> },
-    /// Set (`Some`) or remove (`None`) page `page`'s (0-based) open or close script.
-    SetPageScript { page: usize, event: super::script_author::PageScriptEvent, code: Option<String> },
-    /// Set (`Some`) or remove (`None`) a field's or button's script.
-    SetFieldScript { field: String, event: super::script_author::FieldScriptEvent, code: Option<String> },
-    /// Set the form's calculation order to these field names; empty removes it.
-    SetCalculationOrder { fields: Vec<String> },
     /// Add form fields (see [`super::form_author`]).
     AddFields { specs: Vec<super::form_author::FieldSpec> },
     /// Change a form field's name, label, box, flags, choices or look.
@@ -185,53 +165,16 @@ pub enum Op {
     },
     /// Set `/Tabs` on these pages: the order Tab moves through their widgets.
     SetTabOrder { pages: Vec<usize>, order: super::form_author::TabOrder },
-    /// Set (`Some`) or remove (`None`) the transition into these pages (0-based).
-    SetPageTransition { pages: Vec<usize>, transition: Option<reader_core::PageTransition> },
-    /// Set (`Some`, seconds) or remove (`None`) how long these pages stay up before an automatic
-    /// advance.
-    SetPageDuration { pages: Vec<usize>, seconds: Option<f32> },
     /// Remove form fields and their widgets.
     DeleteFields { names: Vec<String> },
     /// Bake form widgets into the pages' content (all pages when `pages` is None).
     FlattenForm { pages: Option<Vec<usize>> },
     /// Bake form widgets and/or non-link annotations into page content (all pages when `pages` is None).
     Flatten { forms: bool, annotations: bool, pages: Option<Vec<usize>> },
-    /// True vector Form XObject N-up or saddle-stitch booklet imposition.
-    Impose { spec: super::impose::ImposeSpec },
     /// Expand page boxes by [top, right, bottom, left] points, keeping text/vectors intact.
     ExpandPages { pages: Vec<usize>, add: [f64; 4], centre: bool },
-    /// Remove selected structured watermarks/stamps by deterministic id.
-    RemoveWatermarks { ids: Vec<String> },
     /// Add 6-slot running headers and footers with Unicode fallback.
     HeaderFooter { spec: super::stamp::HeaderFooterSpec },
-    /// Convert pages (vectors, text colors, images, optional markup) to true greyscale.
-    Greyscale { pages: Option<Vec<usize>>, include_markup: bool },
-    /// Replace the outline (bookmarks) with this tree (see [`super::outline`]).
-    SetOutline { items: Vec<super::outline::Entry> },
-    /// Add a layer (an optional content group), shown or hidden, locked or not.
-    AddLayer { spec: super::layers::LayerSpec },
-    /// Change a layer, by object id (`"12 0"`) or exact name.
-    EditLayer { layer: String, patch: super::layers::LayerPatch },
-    /// Remove a layer from the document's lists, by id or name.
-    DeleteLayer { layer: String },
-    /// Put the layers in this order in the default configuration.
-    SetLayerOrder { layers: Vec<String> },
-    /// Put everything page `page` draws in a layer, by id or name.
-    AssignContentLayer { page: usize, layer: String },
-    /// Embed a file, in the document's list or as a page's paperclip.
-    AddAttachment { spec: super::attachments::AttachmentSpec },
-    /// Remove an attachment (and any file attachment annotation naming it).
-    RemoveAttachment { name: String },
-    /// Add (or replace) named destinations, keeping the entries not named.
-    SetDests { dests: Vec<super::catalog::NamedDest>, replace: bool },
-    /// Remove named destinations by name.
-    DeleteDests { names: Vec<String> },
-    /// Set the page labels (empty removes them).
-    SetPageLabels { ranges: Vec<super::catalog::PageLabelRange> },
-    /// Set what opening the document does, or remove it.
-    SetOpenAction { action: super::catalog::OpenAction },
-    /// Set how a viewer presents the document.
-    SetViewerSettings { settings: super::catalog::ViewerSettings },
 }
 
 /// What applying an operation produced, for reports.
@@ -260,24 +203,11 @@ impl Op {
             Op::Redact { .. } => Some("redaction"),
             Op::SetMetadata { changes, clear, strip_xmp } if *clear || *strip_xmp || changes.iter().any(|(_, v)| v.is_none()) => Some("removing metadata"),
             Op::SetPages { .. } => Some("removing pages"),
-            Op::DeleteAnnots { .. } | Op::DeleteLinks { .. } => Some("removing annotations"),
+            Op::DeleteAnnots { .. } => Some("removing annotations"),
             Op::DeleteFields { .. } => Some("removing form fields"),
             Op::StripScripts => Some("removing document scripts"),
-            Op::SetDocScript { code: None, .. } => Some("removing a document script"),
-            Op::SetPageScript { code: None, .. } => Some("removing a page script"),
-            Op::SetFieldScript { code: None, .. } => Some("removing a field script"),
-            Op::SetCalculationOrder { fields } if fields.is_empty() => Some("removing the calculation order"),
             Op::FlattenForm { .. } => Some("flattening form fields"),
             Op::Flatten { .. } => Some("flattening forms and annotations"),
-            Op::Impose { .. } => Some("imposing pages onto sheets"),
-            Op::RemoveWatermarks { .. } => Some("removing watermarks"),
-            Op::Greyscale { .. } => Some("converting pages to greyscale"),
-            Op::DeleteLayer { .. } => Some("removing layers"),
-            Op::RemoveAttachment { .. } => Some("removing attachments"),
-            Op::DeleteDests { .. } => Some("removing destinations"),
-            Op::SetPageLabels { ranges } if ranges.is_empty() => Some("removing page labels"),
-            Op::SetOpenAction { action: super::catalog::OpenAction::Clear } => Some("removing the open action"),
-            Op::SetPageTransition { transition: None, .. } | Op::SetPageDuration { seconds: None, .. } => Some("removing page timing"),
             _ => None,
         }
     }
@@ -302,7 +232,6 @@ impl Op {
             Op::SetMetadata { changes, clear, strip_xmp } => super::pages::set_metadata(d, changes, *clear, *strip_xmp).map(|_| OpResult::None),
             Op::Stamp { items, spec } => super::stamp::stamp(d, items, spec).map(OpResult::Boxes),
             Op::InsertBlank { at, count, size } => super::blank::insert_blank(d, *at, *count, *size).map(|_| OpResult::None),
-            Op::Draw { page, items } => super::draw::draw(d, *page, items).map(|_| OpResult::None),
             Op::AddText { page, item } => super::fonts::add_text(d, *page, item).map(|_| OpResult::None),
             Op::Redact { areas, images, fill, terms, remove_hidden } => super::redact::redact(d, areas, images, *fill, terms, *remove_hidden).map(OpResult::Redacted),
             Op::SetPages { picks, options } => {
@@ -330,51 +259,18 @@ impl Op {
             Op::AddMarkup { page, markup, id, date } => super::annots::add(d, *page, markup, id, date).map(OpResult::Annot),
             Op::EditMarkup { page, annot, markup, date } => super::annots::edit(d, *page, *annot, markup, date).map(|_| OpResult::None),
             Op::DeleteAnnots { items } => super::annots::delete(d, items).map(|_| OpResult::None),
-            Op::AddLink { page, spec } => super::links::add(d, *page, spec).map(OpResult::Annot),
-            Op::AddSound { spec } => super::media_author::add_sound(d, spec).map(OpResult::Annot),
-            Op::AddScreenMedia { spec } => super::media_author::add_screen_media(d, spec).map(OpResult::Annot),
-            Op::EditLink { page, annot, spec } => super::links::edit(d, *page, *annot, spec).map(|_| OpResult::None),
-            Op::DeleteLinks { items } => super::links::delete(d, items).map(|_| OpResult::None),
             Op::SetFields { values } => super::forms::set(d, values).map(|_| OpResult::None),
             Op::UpdateForm { changes, clear_need_appearances } => super::forms::update_form(d, changes, *clear_need_appearances).map(|_| OpResult::None),
             Op::StripScripts => super::forms::strip_scripts(d).map(|_| OpResult::None),
-            Op::SetDocScript { name, code } => match code {
-                Some(code) => super::script_author::set_doc_script(d, name, code).map(|_| OpResult::None),
-                None => super::script_author::remove_doc_script(d, name).map(|_| OpResult::None),
-            },
-            Op::SetPageScript { page, event, code } => super::script_author::set_page_script(d, *page, *event, code.as_deref()).map(|_| OpResult::None),
-            Op::SetFieldScript { field, event, code } => super::script_author::set_field_script(d, field, *event, code.as_deref()).map(|_| OpResult::None),
-            Op::SetCalculationOrder { fields } => super::script_author::set_calculation_order(d, fields).map(|_| OpResult::None),
             Op::AddFields { specs } => super::form_author::add_fields(d, specs).map(OpResult::Refs),
             Op::EditField { name, patch } => super::form_author::edit_field(d, name, patch).map(|_| OpResult::None),
             Op::AddFieldWidget { name, page, rect, look, hidden } => super::form_author::add_widget(d, name, *page, *rect, look.as_ref(), *hidden).map(OpResult::Annot),
             Op::SetTabOrder { pages, order } => super::form_author::set_tab_order(d, pages, *order).map(|_| OpResult::None),
-            Op::SetPageTransition { pages, transition } => super::transition::set_transitions(d, pages, transition.as_ref()).map(|_| OpResult::None),
-            Op::SetPageDuration { pages, seconds } => super::transition::set_durations(d, pages, *seconds).map(|_| OpResult::None),
             Op::DeleteFields { names } => super::form_author::delete_fields(d, names).map(OpResult::Count),
             Op::FlattenForm { pages } => super::form_author::flatten(d, pages.as_deref()).map(OpResult::Count),
             Op::Flatten { forms, annotations, pages } => super::form_author::flatten_doc(d, *forms, *annotations, pages.as_deref()).map(|(f, a)| OpResult::Count(f + a)),
-            Op::Impose { spec } => super::impose::impose(d, spec).map(OpResult::Count),
             Op::ExpandPages { pages, add, centre } => super::crop::expand_pages(d, pages, *add, *centre).map(|_| OpResult::None),
-            Op::RemoveWatermarks { ids } => super::watermarks::remove_watermarks(d, ids).map(OpResult::Count),
             Op::HeaderFooter { spec } => super::stamp::header_footer(d, spec).map(OpResult::Count),
-            Op::Greyscale { pages, include_markup } => super::greyscale::convert_to_greyscale(d, pages.as_deref(), *include_markup).map(|(_, p)| OpResult::Count(p)),
-            Op::SetOutline { items } => super::outline::set(d, items).map(|_| OpResult::None),
-            Op::AddLayer { spec } => super::layers::add_layer(d, spec).map(|_| OpResult::None),
-            Op::EditLayer { layer, patch } => super::layers::edit_layer(d, layer, patch).map(|_| OpResult::None),
-            Op::DeleteLayer { layer } => super::layers::delete_layer(d, layer).map(|_| OpResult::None),
-            Op::SetLayerOrder { layers: order } => super::layers::set_order(d, order).map(|_| OpResult::None),
-            Op::AssignContentLayer { page, layer } => {
-                let ocg = super::layers::find_layer(d, layer)?;
-                super::layers::assign_content_layer(d, *page, ocg).map(|_| OpResult::None)
-            }
-            Op::AddAttachment { spec } => super::attachments::add_attachment(d, spec).map(|_| OpResult::None),
-            Op::RemoveAttachment { name } => super::attachments::remove_attachment(d, name).map(|_| OpResult::None),
-            Op::SetDests { dests, replace } => super::catalog::set_dests(d, dests, *replace).map(|_| OpResult::None),
-            Op::DeleteDests { names } => super::catalog::delete_dests(d, names).map(|_| OpResult::None),
-            Op::SetPageLabels { ranges } => super::catalog::set_page_labels(d, ranges).map(|_| OpResult::None),
-            Op::SetOpenAction { action } => super::catalog::set_open_action(d, action).map(|_| OpResult::None),
-            Op::SetViewerSettings { settings } => super::catalog::set_viewer_settings(d, settings).map(|_| OpResult::None),
             Op::AddImage { page, rect, image, id, opts } => super::picture::add_with(d, *page, *rect, image, id, opts).map(|_| OpResult::None),
             Op::MoveImage { page, id, rect } => super::picture::set_rect(d, *page, id, *rect).map(|_| OpResult::None),
             Op::RemoveImage { page, id } => super::picture::remove(d, *page, id).map(|_| OpResult::None),

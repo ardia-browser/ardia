@@ -39,12 +39,6 @@ pub(super) struct Ctx<'a> {
 }
 
 impl<'a> Ctx<'a> {
-    /// Destinations of `d`'s sources, read outside a plan (`outline::read`).
-    pub(super) fn new(d: &'a EditDoc) -> Ctx<'a> {
-        let srcs = d.sources.iter().map(|_| Src { all: HashSet::new(), kept: HashSet::new(), annot_page: Cow::Owned(HashMap::new()), names: None }).collect();
-        Ctx { d, srcs, objs: HashMap::new(), next: 0 }
-    }
-
     fn add(&mut self, o: Obj) -> Ref {
         let r = Ref::new_obj(self.next);
         self.next += 1;

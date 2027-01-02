@@ -6,8 +6,8 @@
 //!   actions and the open action across.
 //! - Object operations (rotate, crop, metadata, stamp, redact, replace images) change a few
 //!   objects; an incremental save appends just those.
-//! - Authoring ([`Op::InsertBlank`], [`Op::Draw`], [`Op::AddText`], [`Op::AddImage`]): blank
-//!   pages ([`blank`]), shapes ([`draw`]), text in a standard or embedded font ([`fonts`]) and
+//! - Authoring ([`Op::InsertBlank`], [`Op::AddText`], [`Op::AddImage`]): blank
+//!   pages ([`blank`]), text in a standard or embedded font ([`fonts`]) and
 //!   images ([`picture`]) drawn into a page's content, in page space.
 //! - Compression and encryption are save options: they rewrite every object, one at a time.
 //!
@@ -19,51 +19,34 @@
 pub mod annots;
 pub mod artwork;
 pub mod assemble;
-pub mod attachments;
 pub mod blank;
-pub mod catalog;
 pub mod compress;
 pub mod content;
 pub mod crop;
-pub mod draw;
 pub(crate) mod faces;
 pub mod fonts;
 pub mod form_author;
 pub mod forms;
-pub mod greyscale;
 pub(crate) mod images;
-pub mod impose;
-pub mod journal;
-pub mod layers;
-pub mod links;
-pub mod media_author;
 pub mod ops;
-pub mod outline;
 mod pages;
 pub mod redact;
 mod redact_paths;
-pub mod repair;
 pub mod scan;
-pub mod script_author;
 pub mod page_images;
-pub mod pdfa;
 pub mod picture;
 pub(crate) mod scripts;
 pub mod sign;
-pub mod split_merge;
 pub mod stamps;
 pub mod text;
-pub mod transition;
 mod chain;
 mod verify;
 pub(crate) mod stamp;
-pub mod watermarks;
 pub mod xmp;
 
 pub use crate::pdf::crypt::EncryptOptions;
 pub use crate::pdf::{CompressOptions, EditDoc, SaveMode, SaveOptions, SaveReport, Source};
 pub use blank::{insert_blank, new_blank};
-pub use draw::{DrawItem, PaintStyle, PathOp, ShapeCmd, draw, parse_path};
 pub use fonts::{Align, FontSpec, StandardFont, TextBox, add_text, measure as measure_text, write_standard_font};
 pub use images::{ImageInput, PageSize, images_to_pdf, natural_page};
 pub use ops::{Op, OpResult, ReplaceImage};
@@ -189,14 +172,6 @@ pub(crate) fn put_sub(d: &mut EditDoc, parent: &mut Dict, key: &[u8], reference:
     match reference {
         Some(r) => d.set(r, Obj::Dict(dict)),
         None => parent.set(key, Obj::Dict(dict)),
-    }
-}
-/// A child tree of `/Catalog /Names` (`Dests`, `EmbeddedFiles`...), as its entries.
-pub(crate) fn names_child(d: &EditDoc, cat: &Dict, key: &[u8]) -> Vec<(Vec<u8>, Obj)> {
-    let Some(names) = d.dget(cat, b"Names").and_then(|o| o.as_dict().cloned()) else { return Vec::new() };
-    match names.get(key) {
-        Some(o) => crate::pdf::trees::read_name_tree_obj(d, o),
-        None => Vec::new(),
     }
 }
 

@@ -5,7 +5,8 @@
 //! This module holds no PDF parsing: `crate::hayro::media` reads dictionaries into these
 //! types. Nothing here touches the network or a path the document names.
 
-pub mod machine;
+#[cfg(test)]
+mod machine;
 pub mod rendition;
 pub mod stream;
 

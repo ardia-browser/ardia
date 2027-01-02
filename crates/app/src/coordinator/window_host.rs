@@ -253,6 +253,9 @@ impl AppCoordinator {
         if crate::webkit::page::has(tab) {
             return crate::webkit::page::focus(tab);
         }
+        if crate::ladybird::page::has(tab) {
+            return Some(crate::ladybird::page::focus(tab));
+        }
         self.with_engine_tab(tab, "focus", |engine, id| engine.focus(id));
         None
     }
@@ -379,7 +382,7 @@ impl AppCoordinator {
     pub fn tab_views(&self, tab: &TabId) -> Option<HostTabView> {
         let state = self.store.snapshot();
         state.tab(tab.as_str())?;
-        if let Some(views) = self.webkit_views(tab) {
+        if let Some(views) = self.webkit_views(tab).or_else(|| self.ladybird_views(tab)) {
             return Some(views);
         }
         let empty = HostTabView {

@@ -188,7 +188,8 @@ fn rows(c: &Chrome, ui: &SiteUi, tab: &Tab, data: &SitePanel) -> Vec<RowSpec> {
     let (_, video) = video_state(c, tab, data);
     let engine_choice = c.host.offers_engine_choice();
     let webkit_page = engine_choice
-        && state::engines::tab_engine(c.state, tab.id.as_str()) == state::model::PageEngine::Webkit;
+        && state::engines::tab_engine(c.state, tab.id.as_str())
+            != state::model::PageEngine::Chromium;
     let switchable = state::engines::switchable_engine(settings, url);
     let sound = site_sound(c, tab, data);
     let everywhere = settings.block_autoplay_everywhere;

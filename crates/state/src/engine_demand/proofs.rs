@@ -20,10 +20,11 @@ struct Page {
 
 impl Page {
     fn any() -> Self {
-        let shows = match kani::any::<u8>() % 4 {
+        let shows = match kani::any::<u8>() % 5 {
             0 => Shows::Shell,
             1 => Shows::Web(PageEngine::Webkit),
             2 => Shows::Web(PageEngine::Chromium),
+            3 => Shows::Web(PageEngine::Ladybird),
             _ => Shows::Pdf {
                 view: TabView {
                     shown: kani::any(),
@@ -60,11 +61,11 @@ impl Page {
         }
     }
 
-    fn runs_in_chromium(self, webkit: bool) -> bool {
+    fn runs_in_chromium(self, mac_engines: bool) -> bool {
         self.awake
             && match self.shows {
                 Shows::Shell => false,
-                Shows::Web(PageEngine::Webkit) => !webkit,
+                Shows::Web(PageEngine::Webkit | PageEngine::Ladybird) => !mac_engines,
                 Shows::Web(PageEngine::Chromium) => true,
                 Shows::Pdf {
                     view,
@@ -83,13 +84,13 @@ fn any_pages() -> [Page; 3] {
     [Page::any(), Page::any(), Page::any()]
 }
 
-fn demand(pages: [Page; 3], webkit: bool) -> ProfileEngineDemand {
+fn demand(pages: [Page; 3], mac_engines: bool) -> ProfileEngineDemand {
     let mut demand = ProfileEngineDemand::default();
     for page in pages {
         demand = demand.with(EngineRequirement::of_page(
             page.content(),
             page.awake,
-            webkit,
+            mac_engines,
         ));
     }
     demand
@@ -98,12 +99,12 @@ fn demand(pages: [Page; 3], webkit: bool) -> ProfileEngineDemand {
 #[kani::proof]
 #[kani::unwind(4)]
 fn a_profile_without_an_awake_chromium_page_never_spawns_chromium() {
-    let webkit = kani::any();
+    let mac_engines = kani::any();
     let pages = any_pages();
     for page in pages {
-        kani::assume(!page.runs_in_chromium(webkit));
+        kani::assume(!page.runs_in_chromium(mac_engines));
     }
-    let demand = demand(pages, webkit);
+    let demand = demand(pages, mac_engines);
     assert!(!demand.needs_chromium_at_boot());
     assert!(demand.transition(kani::any()) != DemandTransition::SpawnChromium);
 }
@@ -111,12 +112,12 @@ fn a_profile_without_an_awake_chromium_page_never_spawns_chromium() {
 #[kani::proof]
 #[kani::unwind(4)]
 fn an_awake_chromium_page_spawns_chromium_at_once_and_holds_it() {
-    let webkit = kani::any();
+    let mac_engines = kani::any();
     let pages = any_pages();
     let at: usize = kani::any();
     kani::assume(at < pages.len());
-    kani::assume(pages[at].runs_in_chromium(webkit));
-    let demand = demand(pages, webkit);
+    kani::assume(pages[at].runs_in_chromium(mac_engines));
+    let demand = demand(pages, mac_engines);
     assert!(demand.needs_chromium_at_boot());
     assert!(demand.transition(false) == DemandTransition::SpawnChromium);
     assert!(demand.transition(true) == DemandTransition::KeepIdle);
@@ -125,10 +126,10 @@ fn an_awake_chromium_page_spawns_chromium_at_once_and_holds_it() {
 #[kani::proof]
 #[kani::unwind(4)]
 fn closing_or_sleeping_every_chromium_page_makes_the_engine_evictable() {
-    let webkit = kani::any();
+    let mac_engines = kani::any();
     let mut pages = any_pages();
     for page in &mut pages {
-        if page.runs_in_chromium(webkit) {
+        if page.runs_in_chromium(mac_engines) {
             if kani::any() {
                 page.awake = false;
             } else {
@@ -136,7 +137,7 @@ fn closing_or_sleeping_every_chromium_page_makes_the_engine_evictable() {
             }
         }
     }
-    let demand = demand(pages, webkit);
+    let demand = demand(pages, mac_engines);
     assert!(demand.transition(true) == DemandTransition::EligibleForEviction);
     assert!(demand.transition(false) == DemandTransition::KeepIdle);
 }

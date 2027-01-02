@@ -24,6 +24,7 @@ impl AppCoordinator {
             || matches!(listed.page.kind, PageKind::Frozen { .. })
             || ui::InternalPage::of(url).is_some()
             || self.is_webkit_page(tab)
+            || self.is_ladybird_page(tab)
             || (self.offers_webkit()
                 && state::engines::tab_engine(&state, tab.as_str())
                     != state::model::PageEngine::Chromium)

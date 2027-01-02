@@ -47,6 +47,7 @@ pub fn engine_name(engine: PageEngine) -> &'static str {
     match engine {
         PageEngine::Chromium => "Chromium",
         PageEngine::Webkit => "WebKit",
+        PageEngine::Ladybird => "Ladybird",
     }
 }
 
@@ -54,12 +55,13 @@ pub fn engine_symbol(engine: PageEngine) -> &'static str {
     match engine {
         PageEngine::Chromium => "globe",
         PageEngine::Webkit => "safari",
+        PageEngine::Ladybird => "ladybug",
     }
 }
 
 pub fn other_engine(engine: PageEngine) -> PageEngine {
     match engine {
-        PageEngine::Webkit => PageEngine::Chromium,
+        PageEngine::Webkit | PageEngine::Ladybird => PageEngine::Chromium,
         PageEngine::Chromium => PageEngine::Webkit,
     }
 }
@@ -69,6 +71,7 @@ pub fn mode_name(mode: EngineMode) -> &'static str {
         EngineMode::Automatic => "Automatic",
         EngineMode::Chromium => "Chromium",
         EngineMode::Webkit => "WebKit",
+        EngineMode::Ladybird => "Ladybird",
     }
 }
 
@@ -166,6 +169,7 @@ pub fn single_engine(settings: &Settings) -> Option<PageEngine> {
         EngineMode::Automatic => None,
         EngineMode::Chromium => Some(PageEngine::Chromium),
         EngineMode::Webkit => Some(PageEngine::Webkit),
+        EngineMode::Ladybird => Some(PageEngine::Ladybird),
     }
 }
 
@@ -301,7 +305,9 @@ fn engine_of(state: &BrowserState, tab: &Tab, depth: usize) -> PageEngine {
         return PageEngine::Chromium;
     }
     let only = single_engine(settings);
-    if only == Some(PageEngine::Webkit) && driven_by_chrome(state, tab, depth) {
+    if only.is_some_and(|engine| engine != PageEngine::Chromium)
+        && driven_by_chrome(state, tab, depth)
+    {
         return PageEngine::Chromium;
     }
     if let Some(only) = only {
@@ -339,7 +345,7 @@ pub fn page_engine_of(state: &BrowserState, tab: &Tab) -> PageEngine {
 
 pub fn has_loaded_page(state: &BrowserState, tab: &Tab) -> bool {
     tab.live.engine_tab_id.is_some()
-        || (tab.page.has_page() && page_engine_of(state, tab) == PageEngine::Webkit)
+        || (tab.page.has_page() && page_engine_of(state, tab) != PageEngine::Chromium)
 }
 
 pub fn engine_under_mode(state: &BrowserState, settings: &Settings, tab: &Tab) -> PageEngine {
@@ -350,7 +356,7 @@ pub fn engine_under_mode(state: &BrowserState, settings: &Settings, tab: &Tab) -
     match single_engine(settings) {
         Some(only) => {
             if needs_chromium(url)
-                || (only == PageEngine::Webkit && driven_by_chrome(state, tab, 0))
+                || (only != PageEngine::Chromium && driven_by_chrome(state, tab, 0))
             {
                 PageEngine::Chromium
             } else {
@@ -390,7 +396,7 @@ pub fn mode_engine_for(state: &BrowserState, tab: &Tab, url: &str) -> Option<Pag
         return Some(PageEngine::Chromium);
     }
     Some(
-        if only == PageEngine::Webkit && driven_by_chrome(state, tab, 0) {
+        if only != PageEngine::Chromium && driven_by_chrome(state, tab, 0) {
             PageEngine::Chromium
         } else {
             only
@@ -423,11 +429,12 @@ pub fn engine_mark(state: &BrowserState, tab_id: &str) -> Option<PageEngine> {
 
 pub fn toggle_title(state: &BrowserState, tab_id: Option<&str>) -> (&'static str, bool) {
     let tab = tab_id.and_then(|id| state.tab(id));
-    let webkit = tab.is_some_and(|t| tab_engine(state, t.id.as_str()) == PageEngine::Webkit);
+    let non_chromium =
+        tab.is_some_and(|t| tab_engine(state, t.id.as_str()) != PageEngine::Chromium);
     let enabled =
         tab.is_some_and(|t| t.container_id.is_none() && switchable_engine(&state.settings, &t.url));
     (
-        if webkit {
+        if non_chromium {
             "Open Page in Chromium"
         } else {
             "Open Page in WebKit"
@@ -457,6 +464,10 @@ pub fn engine_mode_footer(
     match mode {
         EngineMode::Chromium => "Opens every page in Chromium (no FairPlay video).".into(),
         EngineMode::Webkit => "Opens pages in WebKit (no extensions).".into(),
+        EngineMode::Ladybird => {
+            "Opens pages in Ladybird (LibWeb, experimental — requires Ladybird.app, no extensions)."
+                .into()
+        }
         EngineMode::Automatic => {
             let opens = format!("Most pages open in {}.", engine_name(default_engine));
             if streaming_in_webkit && default_engine == PageEngine::Chromium {
@@ -551,10 +562,12 @@ mod tests {
     }
 
     #[test]
-    fn a_page_counts_as_loaded_in_either_engine() {
+    fn a_page_counts_as_loaded_in_each_engine() {
         use crate::model::{PageKind, TabPage};
         let (state, mut tab) = with_page_in(crate::windows::WindowKind::Main);
         for (engine, kind, engine_tab, loaded) in [
+            (PageEngine::Ladybird, PageKind::Loaded, None, true),
+            (PageEngine::Ladybird, PageKind::Asleep, None, false),
             (PageEngine::Webkit, PageKind::Loaded, None, true),
             (PageEngine::Webkit, PageKind::Adopted, None, true),
             (PageEngine::Webkit, PageKind::Idle, None, false),
@@ -677,6 +690,26 @@ mod tests {
             engine_for_url(&s, "https://chromewebstore.google.com/"),
             PageEngine::Chromium
         );
+        s.engine_mode = EngineMode::Ladybird;
+        assert_eq!(
+            engine_for_url(&s, "https://other.com/"),
+            PageEngine::Ladybird
+        );
+        assert_eq!(engine_for_url(&s, "chrome://flags"), PageEngine::Chromium);
+        assert_eq!(
+            engine_for_url(&s, "https://chromewebstore.google.com/"),
+            PageEngine::Chromium
+        );
+        s.engine_mode = EngineMode::Automatic;
+        s.website_engines
+            .insert("https://ladybird.org".into(), PageEngine::Ladybird);
+        assert_eq!(
+            engine_for_url(&s, "https://ladybird.org/"),
+            PageEngine::Ladybird
+        );
+        assert_eq!(engine_name(PageEngine::Ladybird), "Ladybird");
+        assert_eq!(engine_symbol(PageEngine::Ladybird), "ladybug");
+        assert_eq!(other_engine(PageEngine::Ladybird), PageEngine::Chromium);
     }
 
     #[test]

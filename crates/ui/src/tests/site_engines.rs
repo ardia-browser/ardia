@@ -48,7 +48,17 @@ fn engine_mark_shows_only_where_the_engine_differs(cx: &mut TestAppContext) {
     rules(&browser, cx, "https://app.example", "webkit");
     browser.redraw(cx);
     assert!(browser.bounds(cx, "engine-mark:safari").is_some());
-    let _ = tab;
+    rules(&browser, cx, "https://app.example", "ladybird");
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "engine-mark:ladybug").is_some());
+    send(
+        &browser,
+        cx,
+        Msg::Site(SiteMsg::OpenOnce(tab.clone(), PageEngine::Ladybird)),
+    );
+    assert!(browser.host.calls().contains(&HostCall::PageEngine(
+        crate::host::PageEngineCommand::OpenOnce(tab, PageEngine::Ladybird)
+    )));
     let plain = Browser::open(cx);
     let other = plain.new_tab(cx, "https://app.example/inbox");
     rules(&plain, cx, "https://app.example", "webkit");
@@ -75,7 +85,8 @@ fn site_controls_offer_the_engine_choice(cx: &mut TestAppContext) {
         vec![
             ("Default (Chromium)".to_owned(), true),
             ("Chromium".to_owned(), false),
-            ("WebKit".to_owned(), false)
+            ("WebKit".to_owned(), false),
+            ("Ladybird (Experimental)".to_owned(), false)
         ]
     );
     send(

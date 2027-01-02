@@ -29,6 +29,7 @@ impl AppCoordinator {
     pub(crate) const SUPPORTS_PIP_GLASS: bool = false;
     pub(crate) const CAN_WAKE_HIDDEN_PAGE: bool = false;
     pub(crate) const PRELOAD_MENU_EXTENSIONS: bool = false;
+    pub(crate) const SUPPORTS_LADYBIRD: bool = false;
     pub(crate) const SUPPORTS_WEBKIT: bool = false;
 
     pub(crate) fn prepare_little_window(&self, _: &WindowId, native: &NativeWindow) {

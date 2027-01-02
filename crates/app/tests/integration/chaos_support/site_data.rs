@@ -151,7 +151,9 @@ fn site_data_carry_transition_matrix() {
                 let empty = Vec::new();
                 let (source_cookies, dest_cookies, source_storage, dest_storage) = match to {
                     PageEngine::Chromium => (&[][..], chromium, &empty, &storage),
-                    PageEngine::Webkit => (chromium, &[][..], &storage, &empty),
+                    PageEngine::Webkit | PageEngine::Ladybird => {
+                        (chromium, &[][..], &storage, &empty)
+                    }
                 };
                 let cookies = merge_site_cookies(
                     source_cookies,

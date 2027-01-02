@@ -16,6 +16,7 @@ pub enum EngineRequirement {
     #[default]
     None,
     WebKit,
+    Ladybird,
     Chromium,
 }
 
@@ -42,6 +43,7 @@ pub enum DemandTransition {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ProfileEngineDemand {
     webkit: bool,
+    ladybird: bool,
     chromium: bool,
 }
 
@@ -105,14 +107,17 @@ fn is_awake(tab: &Tab, shown: bool) -> bool {
 }
 
 impl EngineRequirement {
-    pub const fn of_page(content: PageContent, awake: bool, webkit_available: bool) -> Self {
+    pub const fn of_page(content: PageContent, awake: bool, mac_engines: bool) -> Self {
         if !awake {
             return Self::None;
         }
         match content {
             PageContent::Native => Self::None,
-            PageContent::Web(PageEngine::Webkit) if webkit_available => Self::WebKit,
-            PageContent::Web(PageEngine::Webkit | PageEngine::Chromium) => Self::Chromium,
+            PageContent::Web(PageEngine::Webkit) if mac_engines => Self::WebKit,
+            PageContent::Web(PageEngine::Ladybird) if mac_engines => Self::Ladybird,
+            PageContent::Web(PageEngine::Webkit | PageEngine::Ladybird | PageEngine::Chromium) => {
+                Self::Chromium
+            }
         }
     }
 
@@ -158,6 +163,10 @@ impl ProfileEngineDemand {
                 webkit: true,
                 ..self
             },
+            EngineRequirement::Ladybird => Self {
+                ladybird: true,
+                ..self
+            },
             EngineRequirement::Chromium => Self {
                 chromium: true,
                 ..self
@@ -194,6 +203,10 @@ impl ProfileEngineDemand {
 
     pub const fn needs_webkit(self) -> bool {
         self.webkit
+    }
+
+    pub const fn needs_ladybird(self) -> bool {
+        self.ladybird
     }
 
     pub const fn needs_chromium_at_boot(self) -> bool {

@@ -86,6 +86,7 @@ pub enum UpdateCommand {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PageEngineCommand {
+    OpenOnce(TabId, state::model::PageEngine),
     OpenIn {
         tab: TabId,
         engine: state::model::PageEngine,

@@ -87,7 +87,12 @@ fn every_case(url: &str, mut check: impl FnMut(&Case, EngineRequirement)) {
     let mut state = fresh();
     for &mode in EngineMode::ALL {
         Arc::make_mut(&mut state.settings).engine_mode = mode;
-        for own in [None, Some(PageEngine::Webkit), Some(PageEngine::Chromium)] {
+        for own in [
+            None,
+            Some(PageEngine::Webkit),
+            Some(PageEngine::Ladybird),
+            Some(PageEngine::Chromium),
+        ] {
             for kind in &kinds {
                 let mut tab = tab_at(url);
                 tab.engine = own;
@@ -143,16 +148,31 @@ fn a_chromium_page_needs_chromium_whenever_it_is_awake() {
 }
 
 #[test]
-fn a_web_page_follows_its_engine_and_falls_back_to_chromium_without_webkit() {
+fn a_web_page_follows_its_engine_and_falls_back_to_chromium_off_mac() {
     for url in WEB {
         every_case(url, |case, needs| {
-            let webkit = case.mode == EngineMode::Webkit
-                || (case.mode == EngineMode::Automatic && case.own == Some(PageEngine::Webkit));
-            let expected = match (case.awake && !case.native_pdf, webkit && case.os.is_mac()) {
-                (false, _) => EngineRequirement::None,
-                (true, true) => EngineRequirement::WebKit,
-                (true, false) => EngineRequirement::Chromium,
+            let engine = match case.mode {
+                EngineMode::Automatic => case.own.unwrap_or(PageEngine::Chromium),
+                EngineMode::Chromium => PageEngine::Chromium,
+                EngineMode::Webkit => PageEngine::Webkit,
+                EngineMode::Ladybird => PageEngine::Ladybird,
             };
+            let expected = match (case.awake && !case.native_pdf, case.os.is_mac(), engine) {
+                (false, _, _) => EngineRequirement::None,
+                (true, true, PageEngine::Webkit) => EngineRequirement::WebKit,
+                (true, true, PageEngine::Ladybird) => EngineRequirement::Ladybird,
+                (true, _, _) => EngineRequirement::Chromium,
+            };
+            let demand = ProfileEngineDemand::default().with(needs);
+            assert_eq!(
+                demand.needs_ladybird(),
+                expected == EngineRequirement::Ladybird
+            );
+            assert_eq!(demand.needs_webkit(), expected == EngineRequirement::WebKit);
+            assert_eq!(
+                demand.needs_chromium_at_boot(),
+                expected == EngineRequirement::Chromium
+            );
             assert_eq!(needs, expected, "{url} on {:?}", case.os);
         });
     }
@@ -178,8 +198,9 @@ fn a_surface_outside_the_tabs_is_judged_by_its_address() {
             for url in CHROMIUM_ONLY {
                 assert_eq!(needs(url), EngineRequirement::Chromium, "{url}");
             }
-            let webkit = os.is_mac() && mode != EngineMode::Chromium;
-            let expected = if webkit {
+            let expected = if os.is_mac() && mode == EngineMode::Ladybird {
+                EngineRequirement::Ladybird
+            } else if os.is_mac() && mode != EngineMode::Chromium {
                 EngineRequirement::WebKit
             } else {
                 EngineRequirement::Chromium

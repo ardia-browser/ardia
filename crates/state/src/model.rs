@@ -62,7 +62,7 @@ impl<'de> Deserialize<'de> for Frame {
     }
 }
 
-string_enum!(PageEngine { Chromium = "chromium", Webkit = "webkit" } default Chromium);
+string_enum!(PageEngine { Chromium = "chromium", Webkit = "webkit", Ladybird = "ladybird" } default Chromium);
 string_enum!(TabLayout { Sidebar = "sidebar", Top = "top" } default Sidebar);
 string_enum!(SidebarSide { Left = "left", Right = "right" } default Left);
 string_enum!(Orientation { Horizontal = "horizontal", Vertical = "vertical" } default Horizontal);

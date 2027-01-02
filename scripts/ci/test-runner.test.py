@@ -4563,9 +4563,9 @@ class RunnerTest(unittest.TestCase):
     def test_macos_app_builds_one_target_and_dispatches_each_case_in_its_own_process(self):
         directory = gpui.REPO / "crates/app/tests/macos_harnesses"
         names = sorted(path.stem for path in directory.glob("*.rs") if path.name != "main.rs")
-        self.assertEqual(len(names), 11)
         self.assertEqual(list(gpui.MACOS_APP_CASES), names)
         dispatch = (directory / "cases/mod.rs").read_text()
+        self.assertCountEqual(re.findall(r'^mod (\w+);', dispatch, re.MULTILINE), names)
         self.assertCountEqual(re.findall(r'Some\("(\w+)"\) => \1::run\(\)', dispatch), names)
         all_cases = dispatch.split("for name in [", 1)[1].split("]", 1)[0]
         self.assertEqual(re.findall(r'"(\w+)"', all_cases), names)
@@ -6981,6 +6981,10 @@ class ScopeTest(unittest.TestCase):
 
 class WindowsArchiveTest(unittest.TestCase):
     def setUp(self):
+        environment = patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
+        os.environ.pop("CARGO_TARGET_DIR", None)
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()

@@ -218,7 +218,7 @@ pub fn more_menu(c: &Chrome, tab: &Tab) -> Vec<MenuEntry> {
     let cast_tile = !video && origin.is_some();
     let engine_choice = c.host.offers_engine_choice();
     let page_engine = engines::tab_engine(c.state, tab.id.as_str());
-    let webkit_page = engine_choice && page_engine == PageEngine::Webkit;
+    let webkit_page = engine_choice && page_engine != PageEngine::Chromium;
     let switchable = engines::switchable_engine(&c.state.settings, &tab.url);
     let close_then = |msgs: Vec<Msg>| {
         let mut all = vec![Msg::CloseOverlays];
@@ -504,9 +504,15 @@ pub fn engine_menu(state: &state::BrowserState, tab: &Tab) -> Vec<MenuEntry> {
     for (id, engine) in [
         ("site-engine:chromium", PageEngine::Chromium),
         ("site-engine:webkit", PageEngine::Webkit),
+        ("site-engine:ladybird", PageEngine::Ladybird),
     ] {
+        let title = if engine == PageEngine::Ladybird {
+            "Ladybird (Experimental)"
+        } else {
+            state::engines::engine_name(engine)
+        };
         entries.push(
-            MenuItem::new(id, state::engines::engine_name(engine))
+            MenuItem::new(id, title)
                 .checked(choice.checked(engine))
                 .msg(Msg::CloseOverlays)
                 .msg(Msg::Site(SiteMsg::OpenIn(tab.id.clone(), Some(engine))))

@@ -52,7 +52,7 @@ string_enum!(CommandBarPlacement { Field = "field", Centred = "centred", Centred
 string_enum!(PressMotion { Still = "still", Bounce = "bounce" } default Still);
 string_enum!(FolderStyle { Profile = "profile", Neutral = "neutral" } default Profile);
 string_enum!(LiveFolderIcon { Folder = "folder", Service = "service" } default Folder);
-string_enum!(EngineMode { Automatic = "automatic", Chromium = "chromium", Webkit = "webkit" } default Automatic);
+string_enum!(EngineMode { Automatic = "automatic", Chromium = "chromium", Webkit = "webkit", Ladybird = "ladybird" } default Automatic);
 string_enum!(ReaderTextSize { Small = "small", Medium = "medium", Large = "large", Larger = "larger", Largest = "largest" } default Medium);
 string_enum!(ReaderFont { Serif = "serif", Sans = "sans" } default Serif);
 string_enum!(Language { System = "system", English = "en", SimplifiedChinese = "zh-Hans" } default System);

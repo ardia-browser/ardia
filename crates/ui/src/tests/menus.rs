@@ -68,7 +68,13 @@ fn the_tab_menu_matches_the_old_sections(cx: &mut TestAppContext) {
         ["Top Apps", "-", "New Group", "-", "Profile", "Window"]
     );
     let customize: &[&str] = if cfg!(target_os = "macos") {
-        &["Rename…", "Change Icon…", "-", "Open in WebKit"]
+        &[
+            "Rename…",
+            "Change Icon…",
+            "-",
+            "Open in WebKit",
+            "Open in Ladybird (Experimental)",
+        ]
     } else {
         &["Rename…", "Change Icon…"]
     };

@@ -5,7 +5,7 @@ use omnibox::url::site_origin;
 
 use crate::error::{StoreError, StoreResult};
 
-pub const KEPT_FAILED_DOWNLOADS: u32 = 20;
+pub const KEPT_UNFINISHED_DOWNLOADS: u32 = 20;
 const LONGEST_MIME: usize = 255;
 const LONGEST_FAILURE: usize = 64;
 
@@ -217,12 +217,18 @@ pub(crate) fn put_with_status(
         clean.started_ms,
         clean.finished_ms,
     ])?;
-    tx.execute(
-        "DELETE FROM downloads WHERE state = 'failed' AND id NOT IN \
-         (SELECT id FROM downloads WHERE state = 'failed' ORDER BY started_ms DESC LIMIT ?1)",
-        params![KEPT_FAILED_DOWNLOADS],
-    )?;
+    trim_unfinished(tx)?;
     Ok((clean, true))
+}
+
+fn trim_unfinished(tx: &Transaction<'_>) -> StoreResult<()> {
+    tx.execute(
+        "DELETE FROM downloads WHERE state IN ('failed', 'cancelled') AND id NOT IN \
+         (SELECT id FROM downloads WHERE state IN ('failed', 'cancelled') \
+          ORDER BY started_ms DESC, id DESC LIMIT ?1)",
+        params![KEPT_UNFINISHED_DOWNLOADS],
+    )?;
+    Ok(())
 }
 
 pub fn list(conn: &Connection, limit: u32) -> StoreResult<Vec<DownloadRecord>> {
@@ -271,6 +277,7 @@ pub fn interrupt_running(tx: &Transaction<'_>, now_ms: i64) -> StoreResult<u64> 
         "UPDATE downloads SET state = 'failed', failure = 'interrupted', finished_ms = ?1 WHERE state = 'running'",
         params![now_ms],
     )?;
+    trim_unfinished(tx)?;
     Ok(u64::try_from(changed).unwrap_or(0))
 }
 

@@ -2,13 +2,17 @@ use std::path::Path;
 use std::sync::{Arc, Weak};
 
 use mobile_store::bookmarks::{Bookmark, BookmarkKind};
-use mobile_store::downloads::{DownloadCursor, DownloadRecord, DownloadState, DownloadsChange};
+use mobile_store::downloads::{
+    DownloadCursor, DownloadRecord, DownloadState, DownloadsChange, KEPT_UNFINISHED_DOWNLOADS,
+};
 use mobile_store::history::{HistoryChange, Transition, VisitCursor, VisitInput, day_start};
 use mobile_store::navigation::NavigationCommit;
 use mobile_store::{
-    AutoArchiveInterval, OpenRequest, Store, StoreEvent, TabAction, TabOrigin, TabPatch, TabSpaces,
+    AutoArchiveInterval, DATABASE_FILE, OpenRequest, Store, StoreEvent, TabAction, TabOrigin,
+    TabPatch, TabSpaces,
 };
 use parking_lot::Mutex;
+use rusqlite::Connection;
 
 const DAY: i64 = 86_400_000;
 const HOUR: i64 = 3_600_000;
@@ -534,6 +538,57 @@ fn removed_running_downloads_stay_off_the_list_after_progress_and_completion() {
     }
     put_as(&store, "retry", 11, DownloadState::Failed, SECRET);
     assert_eq!(addresses(&store), [SECRET]);
+}
+
+#[test]
+fn failed_and_cancelled_downloads_share_one_limit() {
+    use DownloadState::{Cancelled, Failed, Finished, Running};
+
+    let kept = i64::from(KEPT_UNFINISHED_DOWNLOADS);
+    for ends in [[Failed, Cancelled], [Cancelled, Cancelled]] {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, _) = watched_store(dir.path());
+        put_as(&store, "finished", 0, Finished, SECRET);
+        put_as(&store, "running", 1, Running, SECRET);
+        for (at, state) in (2..kept + 7).zip(ends.into_iter().cycle()) {
+            put_as(&store, &format!("d{at}"), at, state, SECRET);
+        }
+        let mut expected: Vec<String> = (7..kept + 7).rev().map(|at| format!("d{at}")).collect();
+        expected.extend(["running".to_owned(), "finished".to_owned()]);
+        let listed: Vec<String> = store
+            .downloads(100)
+            .unwrap()
+            .into_iter()
+            .map(|record| record.id)
+            .collect();
+        assert_eq!(listed, expected, "{ends:?}");
+    }
+}
+
+#[test]
+fn a_start_trims_downloads_it_cuts_off_and_a_pile_an_older_build_left() {
+    let kept = usize::try_from(KEPT_UNFINISHED_DOWNLOADS).unwrap();
+    let ids = |store: &Store| -> Vec<String> {
+        let records = store.downloads(100).unwrap();
+        records.into_iter().map(|record| record.id).collect()
+    };
+    for left in ["running", "cancelled", "failed"] {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, _) = watched_store(dir.path());
+        for at in (10..kept + 15).rev() {
+            put_as(&store, &format!("d{at}"), 1, DownloadState::Running, SECRET);
+        }
+        let shown = ids(&store);
+        assert_eq!(shown.len(), kept + 5);
+        drop(store);
+        let changed = Connection::open(dir.path().join(DATABASE_FILE))
+            .unwrap()
+            .execute("UPDATE downloads SET state = ?1", [left])
+            .unwrap();
+        assert_eq!(changed, kept + 5);
+        let (store, _) = watched_store(dir.path());
+        assert_eq!(ids(&store), shown[..kept], "{left}");
+    }
 }
 
 #[test]

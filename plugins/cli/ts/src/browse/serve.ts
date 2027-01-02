@@ -404,6 +404,8 @@ export async function roundTrip(found: Found, rest: string[], secrets: Secrets, 
   if (command === "script" && rest.slice(1).some((arg) => arg === "--repl" || arg === "--persist") && found.flag("content_boundaries") !== true) {
     options.set("compact_boundaries", true);
   }
+  const closing = canonical(command) === "close" ? await daemonErrors(() => refuseCloseWords(rest.slice(1)), Object.fromEntries(options)) : null;
+  if (closing instanceof Map) return closing;
   const auto = autoSessionsOn(found) && (command === "session" || !servesHere(command, rest.slice(1))) ? await autoSession(root, namespace, keySource, timeout, call) : null;
   if (auto !== null) session = auto.session;
   options.set("_session", session);
@@ -435,8 +437,6 @@ export async function roundTrip(found: Found, rest: string[], secrets: Secrets, 
     stdin = await daemonErrors(() => scriptSource(args, process.cwd(), expandScriptPath), plainOptions);
     if (stdin instanceof Map) return stdin;
   }
-  const closing = canonical(command) === "close" ? await daemonErrors(() => refuseCloseWords(args), plainOptions) : null;
-  if (closing instanceof Map) return closing;
   if (command === "close" && args.includes("--all")) return closeAll(root, plainOptions, timeout, call);
   if (stdinWanted) {
     sayReadingStdin();

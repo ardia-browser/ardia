@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import "../../src/browse/commands/all.ts";
+import { splitGlobals } from "../../src/browse/args.ts";
 import { withSignal } from "../../src/browse/cdp/cancel.ts";
 import { Ctx } from "../../src/browse/commands/ctx.ts";
 import { handlerOf, OWNERS } from "../../src/browse/commands/index.ts";
@@ -8,10 +9,15 @@ import { Usage } from "../../src/browse/daemon-errors.ts";
 import { parseConfig } from "../../src/browse/daemon/config.ts";
 import { Daemon } from "../../src/browse/daemon/server.ts";
 import { runLocal, scriptSource } from "../../src/browse/local.ts";
-import { closeFd } from "../../src/browse/paths.ts";
+import { closeFd, takeLock } from "../../src/browse/paths.ts";
 import { cmdScript } from "../../src/browse/script/script.ts";
+import { roundTrip } from "../../src/browse/serve.ts";
+import { AUTO_SESSION_CAP, openBrowseDir, readRegistry, writeRegistry } from "../../src/browse/session.ts";
 import { dumps } from "../../src/json.ts";
-import { cleanup, rig, scratchDir } from "./capture-helpers.ts";
+import { closeDir } from "../../src/privatefs.ts";
+import { Secrets } from "../../src/redact.ts";
+import { Call } from "../../src/telemetry.ts";
+import { cleanup, cleanups, rig, scratchDir } from "./capture-helpers.ts";
 import { config, quietWatchdog, scratch } from "./daemon-helpers.ts";
 
 afterEach(cleanup);
@@ -212,5 +218,34 @@ test("close t2 is refused and the session stays open", async () => {
     daemon.releaseLock();
     closeFd(daemon.dirFd);
     found.done();
+  }
+});
+
+test("close t2 is refused before it makes room for an automatic session", async () => {
+  const found = scratch();
+  cleanups.push(() => found.done());
+  const saved = { ...process.env };
+  cleanups.push(() => {
+    for (const name of Object.keys(process.env)) if (!(name in saved)) delete process.env[name];
+    Object.assign(process.env, saved);
+  });
+  for (const name of ["ARDIA_SESSION", "AGENT_BROWSER_SESSION", "ARDIA_BROWSE_FOR_PLUGIN"]) delete process.env[name];
+  process.env["ARDIA_BROWSE_AUTO_SESSION"] = "1";
+  const dir = openBrowseDir(found.data);
+  cleanups.push(() => closeDir(dir));
+  const keys = Array.from({ length: AUTO_SESSION_CAP }, (_, index) => `${"ab".repeat(11)}${String(index).padStart(2, "0")}`);
+  const now = Math.trunc(Date.now() / 1000);
+  writeRegistry(dir.fd, { sessions: Object.fromEntries(keys.map((key, index) => [key, now - 1000 + index])), evicted: {}, reserved: {} });
+  for (const key of keys) {
+    const lock = takeLock(`${key}.lock`, dir.fd);
+    if (lock === null) throw new Error(`couldn't hold ${key}.lock`);
+    cleanups.push(() => closeFd(lock));
+  }
+  const before = readRegistry(dir.fd);
+  for (const argv of [["close", "t2"], ["quit", "t2"], ["close", "--all", "t2"]]) {
+    const { found: options, rest } = splitGlobals(["--port", "9", "--data-dir", found.data, "--json", ...argv]);
+    const answer = await roundTrip(options, rest, new Secrets(), new Call(argv));
+    expect(JSON.parse(String(answer.get("out"))).error, argv.join(" ")).toContain("Usage: ardia browse close [--all]");
+    expect(readRegistry(dir.fd)).toEqual(before);
   }
 });

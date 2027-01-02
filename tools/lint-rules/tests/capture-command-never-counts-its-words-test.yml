@@ -8,6 +8,7 @@ valid:
   - 'async function cmd(argv) { const [, given] = parse(argv); const args = withSelector(options, given); need(args, 2, "fill <selector> <text>", ANY_NUMBER); return run(args); }'
   - 'async function cmd(argv) { const [options, args] = parse(argv); if (selectors.length + args.length > 1) throw new Usage(USAGE); }'
   - 'register("links", (ctx, argv) => { const [, args] = parse(argv); need(args, 0, "links [pattern]", 1); return run(args[0]); });'
+  - 'function outer() { return (argv) => { const [, args] = parse(argv); need(args, 1, "click <selector>", 1); return run(args[0]); }; }'
   - 'function helper(text) { const [head, tail] = split(text); return head; }'
 invalid:
   - 'async function cmd(argv) { const [options, args] = parse(argv); const action = args[0] ?? "list"; return run(action); }'
@@ -17,3 +18,5 @@ invalid:
   - 'async function cmd(argv) { const [, args] = parse(argv); if (others.length > 1) throw new Usage(USAGE); return run(args[0]); }'
   - 'async function cmd(argv) { const [options, args] = parse(argv); need(args, 1, "click <selector>"); return run(args[0]); }'
   - 'register("links", async (ctx, argv) => { const [, args] = parse(argv); return run(args[0]); });'
+  - 'async function cmd(argv) { const [, args] = parse(argv); function unused() { need(args, 1, "click <selector>", 1); } return run(args[0]); }'
+  - 'async function cmd(argv) { const [, args] = parse(argv); const check = () => { if (args.length > 1) throw new Usage(USAGE); }; return run(args[0]); }'

@@ -16,7 +16,11 @@ rule:
     - kind: arrow_function
   all:
     - has:
-        stopBy: end
+        stopBy: &own-body
+          any:
+            - kind: function_declaration
+            - kind: function_expression
+            - kind: arrow_function
         any:
           - pattern: const [$OPTIONS, $WORDS] = parse($$$)
           - pattern: const [, $WORDS] = parse($$$)
@@ -26,11 +30,11 @@ rule:
           regex: ^(cmdRead|guessedFind|nestedScriptSource|parseCdp|textArgs)$
     - not:
         has:
-          stopBy: end
+          stopBy: *own-body
           pattern: need($COUNTED, $LEAST, $USAGE, $MOST)
     - not:
         has:
-          stopBy: end
+          stopBy: *own-body
           kind: if_statement
           all:
             - has:

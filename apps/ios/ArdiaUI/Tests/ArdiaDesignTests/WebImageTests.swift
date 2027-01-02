@@ -275,4 +275,89 @@ import UniformTypeIdentifiers
   @Test(arguments: sources) func theShareMemoryLimitFollowsHowAFormatIsRead(source: Source) {
     #expect(WebImage.fitsInExtension(source.type, source.properties) == source.fits)
   }
+
+  static func pngChunk(_ type: String, _ payload: Data) -> Data {
+    var out = Data()
+    var length = UInt32(payload.count).bigEndian
+    out.append(Data(bytes: &length, count: 4))
+    let typeBytes = Data(type.utf8)
+    out.append(typeBytes)
+    out.append(payload)
+    var crc: UInt32 = 0xffff_ffff
+    for byte in typeBytes + payload {
+      crc ^= UInt32(byte)
+      for _ in 0..<8 { crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xedb8_8320 : (crc >> 1) }
+    }
+    var sum = (crc ^ 0xffff_ffff).bigEndian
+    out.append(Data(bytes: &sum, count: 4))
+    return out
+  }
+
+  static func indexedPNGWithAlpha(_ width: Int, _ height: Int) throws -> Data {
+    var png = Data([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    var ihdr = Data()
+    var w = UInt32(width).bigEndian
+    var h = UInt32(height).bigEndian
+    ihdr.append(Data(bytes: &w, count: 4))
+    ihdr.append(Data(bytes: &h, count: 4))
+    ihdr.append(contentsOf: [8, 3, 0, 0, 0])
+    png.append(pngChunk("IHDR", ihdr))
+    png.append(pngChunk("PLTE", Data([234, 51, 35, 0, 0, 0])))
+    png.append(pngChunk("tRNS", Data([0, 255])))
+    let raw = Data(count: height * (width + 1))
+    let compressed = try (raw as NSData).compressed(using: .zlib) as Data
+    png.append(pngChunk("IDAT", compressed))
+    png.append(pngChunk("IEND", Data()))
+    return png
+  }
+
+  @Test func decodeRejectsHugeWholeDecodedImages() async throws {
+    for data in [
+      try Self.encodedFlat(8000, 8000, as: .png, indexed: true),
+      try Self.encodedFlat(8000, 8000, as: .png, interlaced: true),
+      try Self.encodedFlat(8000, 8000, as: .gif),
+      try Self.indexedPNGWithAlpha(8000, 8000),
+    ] {
+      #expect(await WebImage.decode(data, shownSide: 1080, largestSide: WebImage.largestPictureSide) == nil)
+    }
+    #expect(await WebImage.decode(try Self.encodedFlat(128, 128, as: .png), shownSide: 0, largestSide: WebImage.largestPictureSide) == nil)
+    #expect(await WebImage.decode(try Self.encodedFlat(128, 128, as: .png), shownSide: 128, largestSide: 0) == nil)
+    #expect(WebImage.extensionThumbnail(try Self.indexedPNGWithAlpha(4200, 4200), maxSide: 120) == nil)
+  }
+
+  @Test func decodeAllowsNormalWholeDecodedAndLargeStreamingImages() async throws {
+    for (data, width, height) in [
+      (try Self.encodedFlat(2048, 2048, as: .png, indexed: true), 120, 120),
+      (try Self.indexedPNGWithAlpha(2048, 2048), 120, 120),
+      (try Self.encodedFlat(6000, 4000, as: .jpeg), 120, 80),
+      (try Self.encodedFlat(1290, 12_000, as: .png), 13, 120),
+    ] {
+      let image = try #require(await WebImage.decode(data, shownSide: 120, largestSide: WebImage.largestPictureSide))
+      #expect(image.width == width && image.height == height)
+    }
+  }
+
+  @Test func appDecodeBoundsAndSerializesWholeDecodedFormats() {
+    let hugeWebP = Source(name: "huge WebP", type: .webP, side: 8000, fits: false)
+    let normalWebP = Source(name: "normal WebP", type: .webP, side: 2048, fits: true)
+    let hugeTIFF = Source(name: "huge TIFF", type: .tiff, side: 8000, fits: false)
+    let hugeHEIF = Source(name: "huge HEIF", type: .heif, side: 8000, fits: false)
+    let hugeIndexed = Source(name: "huge indexed PNG", type: .png, side: 8000, fits: false, isIndexed: true)
+    let streamingJPEG = Source(name: "streaming JPEG", type: .jpeg, side: 6000, fits: true)
+    let overflowing = Source(name: "overflowing", type: .gif, side: .max, fits: false)
+
+    #expect(!WebImage.fitsInApp(hugeWebP.type, hugeWebP.properties))
+    #expect(WebImage.fitsInApp(normalWebP.type, normalWebP.properties))
+    #expect(!WebImage.fitsInApp(hugeTIFF.type, hugeTIFF.properties))
+    #expect(!WebImage.fitsInApp(hugeHEIF.type, hugeHEIF.properties))
+    #expect(!WebImage.fitsInApp(hugeIndexed.type, hugeIndexed.properties))
+    #expect(WebImage.fitsInApp(streamingJPEG.type, streamingJPEG.properties))
+    #expect(!WebImage.fitsInApp(overflowing.type, overflowing.properties, largestSide: .max))
+
+    #expect(WebImage.needsSerialDecode(normalWebP.type, normalWebP.properties))
+    #expect(WebImage.needsSerialDecode(.png, Source(name: "opaque indexed", type: .png, side: 2048, fits: true, isIndexed: true).properties))
+    #expect(WebImage.needsSerialDecode(.png, Source(name: "opaque png", type: .png, side: 2048, fits: true).properties, indexedPNG: true))
+    #expect(!WebImage.needsSerialDecode(streamingJPEG.type, streamingJPEG.properties))
+    #expect(!WebImage.needsSerialDecode(.webP, Source(name: "small webp", type: .webP, side: 512, fits: true).properties))
+  }
 }

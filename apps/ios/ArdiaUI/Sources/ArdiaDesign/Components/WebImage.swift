@@ -20,6 +20,7 @@ nonisolated public enum WebImage {
   static let mostDrawnPixels = 4096 * 4096
   static let mostDrawnPixelsInExtension = 2048 * 2048
   static let mostPixelsDrawnAlongside = 1024 * 1024
+  static let mostDecodedBytesInApp = 128 * 1024 * 1024
   static let mostFileBytesInExtension = 4 * 1024 * 1024
   static let mostDecodedBytesInExtension = 64 * 1024 * 1024
   static let largestSideInExtension = 32_768
@@ -27,15 +28,18 @@ nonisolated public enum WebImage {
 
   @concurrent
   public static func decode(_ data: Data, shownSide: Int, largestSide: Int) async -> CGImage? {
+    guard shownSide > 0, largestSide > 0 else { return nil }
     let options = [kCGImageSourceShouldCache: false] as CFDictionary
     guard let source = CGImageSourceCreateWithData(data as CFData, options) else { return nil }
+    let type = (CGImageSourceGetType(source) as String?).flatMap({ UTType($0) })
+    let indexedPNG = type == .png && isIndexedPNG(data)
     let sizes = (0..<min(CGImageSourceGetCount(source), 32)).compactMap { index -> (index: Int, side: Int, isHeavy: Bool)? in
       guard let properties = CGImageSourceCopyPropertiesAtIndex(source, index, options) as? [CFString: Any],
-        let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int,
-        min(width, height) > 1, max(width, height) <= largestSide, width * height <= mostPixels
+        fitsInApp(type, properties, largestSide: largestSide, indexedPNG: indexedPNG),
+        let width = properties[kCGImagePropertyPixelWidth] as? Int,
+        let height = properties[kCGImagePropertyPixelHeight] as? Int
       else { return nil }
-      let hasAlpha = properties[kCGImagePropertyHasAlpha] as? Bool ?? false
-      return (index, max(width, height), hasAlpha && width * height > mostPixelsDrawnAlongside)
+      return (index, max(width, height), needsSerialDecode(type, properties, indexedPNG: indexedPNG))
     }
     guard let largest = sizes.max(by: { $0.side < $1.side }) else { return nil }
     if largest.isHeavy { return await LargePictures.shared.shrink(data, index: largest.index, maxSide: shownSide) }
@@ -47,7 +51,7 @@ nonisolated public enum WebImage {
       let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
       let type = (CGImageSourceGetType(source) as String?).flatMap({ UTType($0) }),
       let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-      fitsInExtension(type, properties)
+      fitsInExtension(type, properties, indexedPNG: type == .png && isIndexedPNG(data))
     else { return nil }
     return shrink(source, index: 0, maxSide: maxSide, mostDrawn: mostDrawnPixelsInExtension)
   }
@@ -59,27 +63,57 @@ nonisolated public enum WebImage {
     return drawn(image, orientation: .up, maxSide: maxSide)
   }
 
-  private static func fitsInExtension(width: Int, height: Int, bytesPerPixel: Int) -> Bool {
-    guard (1...largestSideInExtension).contains(width), (1...largestSideInExtension).contains(height) else { return false }
-    return width * height * bytesPerPixel <= mostDecodedBytesInExtension
+  private static func fitsWhole(width: Int, height: Int, bytesPerPixel: Int, maxSide: Int, byteLimit: Int) -> Bool {
+    guard width > 0, height > 0, max(width, height) <= maxSide, bytesPerPixel > 0 else { return false }
+    return width <= byteLimit / bytesPerPixel / height
   }
 
-  static func fitsInExtension(_ type: UTType, _ properties: [CFString: Any]) -> Bool {
+  private static func fitsInExtension(width: Int, height: Int, bytesPerPixel: Int) -> Bool {
+    fitsWhole(
+      width: width, height: height, bytesPerPixel: bytesPerPixel,
+      maxSide: largestSideInExtension, byteLimit: mostDecodedBytesInExtension)
+  }
+
+  static func fitsInApp(_ type: UTType?, _ properties: [CFString: Any], largestSide: Int = largestPictureSide, indexedPNG: Bool = false) -> Bool {
+    guard largestSide > 0,
+      let width = properties[kCGImagePropertyPixelWidth] as? Int,
+      let height = properties[kCGImagePropertyPixelHeight] as? Int,
+      min(width, height) > 1, max(width, height) <= largestSide, width <= mostPixels / height
+    else { return false }
+    guard !isReadInPieces(type, properties, indexedPNG: indexedPNG) else { return true }
+    let hasAlpha = properties[kCGImagePropertyHasAlpha] as? Bool ?? false
+    return fitsWhole(
+      width: width, height: height, bytesPerPixel: wholeBytesPerPixel(type, properties, hasAlpha: hasAlpha),
+      maxSide: largestSide, byteLimit: mostDecodedBytesInApp)
+  }
+
+  static func needsSerialDecode(_ type: UTType?, _ properties: [CFString: Any], indexedPNG: Bool = false) -> Bool {
+    guard let width = properties[kCGImagePropertyPixelWidth] as? Int,
+      let height = properties[kCGImagePropertyPixelHeight] as? Int,
+      width > 0, height > 0
+    else { return false }
+    let hasAlpha = properties[kCGImagePropertyHasAlpha] as? Bool ?? false
+    return (hasAlpha || !isReadInPieces(type, properties, indexedPNG: indexedPNG)) && width > mostPixelsDrawnAlongside / height
+  }
+
+  static func fitsInExtension(_ type: UTType, _ properties: [CFString: Any], indexedPNG: Bool = false) -> Bool {
     guard let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int else { return false }
     let hasAlpha = properties[kCGImagePropertyHasAlpha] as? Bool ?? false
-    guard isReadInPieces(type, properties) else {
+    guard isReadInPieces(type, properties, indexedPNG: indexedPNG) else {
       return fitsInExtension(width: width, height: height, bytesPerPixel: wholeBytesPerPixel(type, properties, hasAlpha: hasAlpha))
     }
     return min(width, height) > 0 && max(width, height) <= largestSideInExtension
       && (!hasAlpha || sampling(width: width, height: height, mostDrawn: mostDrawnPixelsInExtension) != nil)
   }
 
-  private static func isReadInPieces(_ type: UTType, _ properties: [CFString: Any]) -> Bool {
+  private static func isReadInPieces(_ type: UTType?, _ properties: [CFString: Any], indexedPNG: Bool = false) -> Bool {
+    guard let type else { return false }
     switch type {
     case .jpeg: return true
     case .png:
       let png = properties[kCGImagePropertyPNGDictionary] as? [CFString: Any]
-      return properties[kCGImagePropertyIsIndexed] as? Bool != true && properties[kCGImagePropertyDepth] as? Int ?? 0 >= 8
+      return !indexedPNG && properties[kCGImagePropertyIsIndexed] as? Bool != true
+        && properties[kCGImagePropertyDepth] as? Int ?? 0 >= 8
         && png?[kCGImagePropertyPNGInterlaceType] as? Int == 0
     case .heic:
       let tiff = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any]
@@ -89,9 +123,16 @@ nonisolated public enum WebImage {
     }
   }
 
-  private static func wholeBytesPerPixel(_ type: UTType, _ properties: [CFString: Any], hasAlpha: Bool) -> Int {
-    guard type == .png || type == .webP, !hasAlpha, properties[kCGImagePropertyDepth] as? Int ?? 16 <= 8 else { return 8 }
+  private static func wholeBytesPerPixel(_ type: UTType?, _ properties: [CFString: Any], hasAlpha: Bool) -> Int {
+    guard let type, type == .png || type == .webP, !hasAlpha, properties[kCGImagePropertyDepth] as? Int ?? 16 <= 8 else { return 8 }
     return properties[kCGImagePropertyColorModel] as? String == kCGImagePropertyColorModelGray as String ? 1 : 4
+  }
+
+  private static func isIndexedPNG(_ data: Data) -> Bool {
+    guard data.count > 25, data.starts(with: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      data.dropFirst(12).starts(with: [0x49, 0x48, 0x44, 0x52])
+    else { return false }
+    return data[data.index(data.startIndex, offsetBy: 25)] == 3
   }
 
   static func shrink(_ source: CGImageSource, index: Int, maxSide: Int, mostDrawn: Int = mostDrawnPixels) -> CGImage? {

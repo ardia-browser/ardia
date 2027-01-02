@@ -104,7 +104,17 @@ function checkFaviconDecodePath(source) {
   );
   assert.match(
     iphone,
-    /fitsInExtension\(type,\s*properties\)\s*else\s*\{\s*return\s+nil\s*\}\s*return\s+shrink\([^)]*mostDrawn:\s*mostDrawnPixelsInExtension\)/,
+    /fitsInApp\(type,\s*properties,\s*largestSide:\s*largestSide,\s*indexedPNG:\s*indexedPNG\)/,
+    "in-app image decode must bound whole-decoded formats before ImageIO allocates them",
+  );
+  assert.match(
+    iphone,
+    /needsSerialDecode\(type,\s*properties,\s*indexedPNG:\s*indexedPNG\)/,
+    "in-app image decode must serialize large transparent and whole-decoded images",
+  );
+  assert.match(
+    iphone,
+    /fitsInExtension\(type,\s*properties,\s*indexedPNG:\s*type\s*==\s*\.png\s*&&\s*isIndexedPNG\(data\)\)\s*else\s*\{\s*return\s+nil\s*\}\s*return\s+shrink\([^)]*mostDrawn:\s*mostDrawnPixelsInExtension\)/,
     "the Share extension has little memory, so its preview must check the decoded size first and use the lower pixel limit",
   );
   assert.doesNotMatch(
@@ -223,7 +233,17 @@ test("favicon decode stays bounded to target size and avoids Rgba32FImage + Lanc
     ],
     [
       IPHONE_WEB_IMAGE,
-      "      fitsInExtension(type, properties)\n",
+      "        fitsInApp(type, properties, largestSide: largestSide, indexedPNG: indexedPNG),\n",
+      "        true,\n",
+    ],
+    [
+      IPHONE_WEB_IMAGE,
+      "      return (index, max(width, height), needsSerialDecode(type, properties, indexedPNG: indexedPNG))\n",
+      "      return (index, max(width, height), false)\n",
+    ],
+    [
+      IPHONE_WEB_IMAGE,
+      "      fitsInExtension(type, properties, indexedPNG: type == .png && isIndexedPNG(data))\n",
       "      true\n",
     ],
     [

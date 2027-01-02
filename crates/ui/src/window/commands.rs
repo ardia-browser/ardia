@@ -768,10 +768,7 @@ impl BrowserWindowView {
             return;
         }
         let window_id = self.window_id.clone();
-        if command.finishes_tab_switch() {
-            self.host.finish_pin_switch(&window_id);
-            self.sync_store(window, cx);
-        }
+        self.sync_before_tab_command(command, window, cx);
         let active = self.command_page(command);
         let tab = active.as_ref().map(|t| t.id.clone());
         let send = |this: &mut Self, msg: Msg, window: &mut Window, cx: &mut Context<Self>| {

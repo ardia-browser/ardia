@@ -1,6 +1,8 @@
 use gpui::{Context, Window};
+use state::{Topics, commands::Command};
+use std::sync::Arc;
 
-use super::{BrowserWindowView, Msg};
+use super::{BrowserWindowView, Msg, StoreDraw};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum SwitcherRelease {
@@ -10,6 +12,26 @@ pub(crate) enum SwitcherRelease {
 }
 
 impl BrowserWindowView {
+    pub(crate) fn sync_before_tab_command(
+        &mut self,
+        command: Command,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if command.finishes_tab_switch() {
+            self.host.finish_pin_switch(&self.window_id);
+            self.sync_store(window, cx);
+        }
+        if command == Command::TabSwitcher
+            && !crate::sidebar::tab_switcher::is_open(self.window_id.as_str())
+        {
+            let (revision, next) = self.host.store().current();
+            if !Arc::ptr_eq(&self.state.windows, &next.windows) {
+                self.apply_store(next, revision, Topics::ALL, StoreDraw::Full, window, cx);
+            }
+        }
+    }
+
     pub(crate) fn take_keyboard_for_switcher(
         &mut self,
         window: &mut Window,

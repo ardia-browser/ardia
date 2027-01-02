@@ -1,5 +1,7 @@
 #[path = "macos/bundle.rs"]
 mod bundle;
+#[path = "macos/update.rs"]
+mod update;
 
 use std::ffi::c_void;
 use std::path::PathBuf;
@@ -26,7 +28,8 @@ use bundle::{helper_writers, icns_decodes, stored_pairs, writer};
 use theme::winter_icon::WinterIconThemeKey;
 
 pub(super) mod api {
-    pub use super::{current, note, saved_by};
+    pub use super::update::unfinished_saves;
+    pub use super::{current, note};
 }
 
 pub fn current() -> &'static str {
@@ -37,10 +40,6 @@ pub fn current() -> &'static str {
         load_current_index()
     };
     VARIANTS[idx].id
-}
-
-pub fn saved_by(_deadline: std::time::Instant) -> state::settled::Settled {
-    state::settled::Settled::DONE
 }
 
 fn defaults() -> Option<Retained<AnyObject>> {

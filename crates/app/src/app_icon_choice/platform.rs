@@ -20,7 +20,7 @@ mod backend;
 pub(super) mod api {
     #[cfg(test)]
     pub use super::loaded_by;
-    pub use super::{apply_to_windows, current, load, note, saved_by};
+    pub use super::{apply_to_windows, current, load, note, saved_by, unfinished_saves};
 }
 
 pub fn current() -> &'static str {
@@ -231,6 +231,10 @@ fn write_until_settled(dir: &DataDir, writes: &Writes) {
         state.failed = !written;
         writes.settled.notify_all();
     }
+}
+
+pub fn unfinished_saves() -> impl FnOnce(std::time::Instant) -> Settled + Send + 'static {
+    saved_by
 }
 
 pub fn saved_by(deadline: std::time::Instant) -> Settled {

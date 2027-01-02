@@ -29,7 +29,6 @@ nonisolated enum OnboardingLayout {
   static let welcomeIcon: CGFloat = 104
   static let welcomeIconFrame: CGFloat = 5
   static let appIconCorner: CGFloat = 0.225
-  static let sharingGap: CGFloat = Spacing.tight
   static let browserPanelRadius: CGFloat = Radius.sheet
   static let browserPanelTop: CGFloat = Spacing.page
   static let browserPanelBottom: CGFloat = Spacing.small

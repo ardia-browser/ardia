@@ -78,7 +78,7 @@ repeatedly. The links still point to their real destinations.
 | Controls | Button, CopyCommand, SegmentedControl, Tooltip, SiteHints |
 | Shell and documents | Header, Footer, Legal, NotesBody |
 | Downloads | DesktopDownload, DesktopIcon, Device, DownloadButton, DownloadLabel, DownloadPicker, InstallCommands, MacOnlyNote, PcNote, ProcessorMarks, SendToMac |
-| Artwork | Hero, Plate, SeasonBackdrop, Shot |
+| Artwork | Hero, Plate, Shot |
 | Sections | Bench, Closing, ComputerUse, Contributors, Donate, Faq, Showcase, Sponsors, UsedBy, Voices |
 
 Use the [site control styles](src/styles/site-controls.css) for floating panels and selectors.

@@ -3,10 +3,7 @@
   "size": {
     "mobile/shared/android/src/main/java/com/ardia/blocking/FilterLists.kt": 1,
     "mobile/shared/android/src/main/java/com/ardia/browser/WebViewPage.kt": 1,
-    "mobile/shared/android/src/main/java/com/ardia/phone/PageGestures.kt": 1,
-    "mobile/shared/android/src/main/java/com/ardia/phone/PageView.kt": 1,
-    "mobile/shared/android/src/main/java/com/ardia/phone/PhonePages.kt": 1,
-    "mobile/shared/android/src/main/java/com/ardia/sync/SyncService.kt": 1
+    "mobile/shared/android/src/main/java/com/ardia/phone/PageGestures.kt": 1
   },
   "env": {},
   "naming": {},

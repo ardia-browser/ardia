@@ -22,15 +22,5 @@
             android:name="com.ardia.browser.TestPasskeyActivity"
             android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
-        <provider
-            android:name="com.ardia.sync.TestDocumentsProvider"
-            android:authorities="com.ardia.sync.test.documents"
-            android:exported="true"
-            android:grantUriPermissions="true"
-            android:permission="android.permission.MANAGE_DOCUMENTS">
-            <intent-filter>
-                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
-            </intent-filter>
-        </provider>
     </application>
 </manifest>

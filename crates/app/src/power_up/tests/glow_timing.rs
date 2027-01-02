@@ -155,6 +155,7 @@ fn a_pass_waits_while_an_exit_waits_out_the_frame_on_the_gpu() {
 }
 
 const AFTER_EXIT: &str = "ARDIA_POWER_UP_AFTER_EXIT";
+const REFUSED: &str = "the exit hook refused the next glow pass";
 
 #[test]
 fn no_glow_pass_reaches_the_gpu_once_the_exit_hook_ran() {
@@ -163,14 +164,23 @@ fn no_glow_pass_reaches_the_gpu_once_the_exit_hook_ran() {
             "--exact",
             "platform::power_up::platform::glow_timing::after_exit_case",
             "--test-threads=1",
+            "--no-capture",
         ])
         .env(AFTER_EXIT, "1")
         .output()
         .unwrap();
     let report =
         String::from_utf8_lossy(&ran.stdout).into_owned() + &String::from_utf8_lossy(&ran.stderr);
-    assert!(ran.status.success(), "{report}");
+    assert!(
+        ran.status.success(),
+        "after_exit_case {}: {report}",
+        ran.status
+    );
     assert!(report.contains("1 passed"), "{report}");
+    assert!(
+        report.contains(REFUSED),
+        "after_exit_case never confirmed the glow pass was refused: {report}"
+    );
 }
 
 #[test]
@@ -179,13 +189,17 @@ fn after_exit_case() {
         return;
     }
     let request = request("glow-after-exit");
+    eprintln!("child {}: drawing the first frame", std::process::id());
     metal::delivered_page_image(&request, 0.5).expect("the page glow renders");
+    eprintln!("running the exit hook");
     metal::stop_drawing_once_the_gpu_is_done();
+    eprintln!("checking the next frame is refused");
     assert_eq!(
         metal::delivered_page_image(&request, 0.5).err().as_deref(),
         Some("Ardia is quitting"),
         "a glow pass reached the GPU after the exit hook ran"
     );
+    eprintln!("{REFUSED}");
 }
 
 #[test]

@@ -39,6 +39,26 @@ V2 = b"tripwire-v2\n"
 LARGE_FILE_BYTES = 4 << 20
 BATCH_MAX_FILES = 256
 BATCH_MAX_BYTES = 8 << 20
+DIRECT_SHARD_FILES = 64
+FAN_OUT = frozenset({
+    "chromium",
+    "src",
+    "third_party",
+    "out",
+    "obj",
+    "gen",
+    "blink",
+    "renderer",
+    "thinlto-cache",
+    "depot_tools",
+    "win_toolchain",
+    "vs_files",
+    "chrome",
+    "components",
+    "content",
+    "v8",
+})
+verify_blob = None
 
 
 def walk_entries(root):
@@ -134,24 +154,218 @@ def make_pool(max_workers):
     return interruptible.executor(max_workers)
 
 
-def v2_metadata_matches(records, blob):
-    if not blob.startswith(V2) or not blob.endswith(b"\n"):
-        return False
-    lines = blob.decode("utf-8", "surrogateescape").split("\n")[1:-1]
-    if len(records) != len(lines):
-        return False
-    for (rel, _full, kind, mode, size, mtime, target), line in zip(records, lines):
-        prefix = f"{escape(rel)}\t{kind}\t{mode}\t{size}\t{mtime}\t"
-        if kind == stat.S_IFREG:
-            if not line.startswith(prefix):
-                return False
-        elif kind == stat.S_IFLNK:
-            if line != prefix + "->" + escape(target):
-                return False
+def verify_shards(task, skip, depth=0):
+    name = os.path.basename(task[0])
+    fan_out = name in FAN_OUT or name.startswith("Release_GN_")
+    if depth >= 2 and not fan_out:
+        yield task, None
+        return
+    files, children = tree_scan.directory(task, skip, ())
+    yield task, [e.name for e in files]
+    for child in children:
+        yield from verify_shards(child, skip, depth + 1)
+
+
+def find_prefix_end(blob, pos, prefix_bytes):
+    n = len(blob)
+    if pos >= n or not blob.startswith(prefix_bytes, pos):
+        return pos
+    step = 4096
+    lo = pos
+    while True:
+        probe = lo + step
+        if probe >= n:
+            hi = n
+            break
+        nl = blob.find(b"\n", probe)
+        if nl == -1 or nl + 1 >= n:
+            hi = n
+            break
+        next_line = nl + 1
+        if blob.startswith(prefix_bytes, next_line):
+            lo = next_line
+            step *= 2
         else:
-            if line != prefix + "special":
-                return False
-    return True
+            hi = next_line
+            break
+    while True:
+        nl = blob.find(b"\n", lo)
+        if nl == -1:
+            return n
+        after_lo = nl + 1
+        if after_lo >= hi:
+            return after_lo
+        mid = (after_lo + hi) // 2
+        mnl = blob.find(b"\n", mid)
+        if mnl == -1 or mnl + 1 >= hi:
+            cur = after_lo
+            while cur < hi and blob.startswith(prefix_bytes, cur):
+                c = blob.find(b"\n", cur)
+                if c == -1:
+                    return n
+                cur = c + 1
+            return cur
+        cand = mnl + 1
+        if blob.startswith(prefix_bytes, cand):
+            lo = cand
+        else:
+            hi = cand
+
+
+def line_size(blob, pos, nl):
+    t1 = blob.find(b"\t", pos, nl)
+    if t1 == -1:
+        return 0
+    t2 = blob.find(b"\t", t1 + 1, nl)
+    if t2 == -1:
+        return 0
+    t3 = blob.find(b"\t", t2 + 1, nl)
+    if t3 == -1:
+        return 0
+    t4 = blob.find(b"\t", t3 + 1, nl)
+    if t4 == -1:
+        return 0
+    raw = blob[t3 + 1 : t4]
+    return int(raw) if raw.isdigit() else 0
+
+
+def partition_v2_jobs(root, blob):
+    if not blob.startswith(V2) or not blob.endswith(b"\n"):
+        return None
+    raw_jobs = list(verify_shards(tree_scan.root_task(root, True), SKIP))
+    pos = len(V2)
+    n = len(blob)
+    tasks = []
+    for task, names in raw_jobs:
+        if names is None:
+            prefix_bytes = escape(task[1]).encode("utf-8", "surrogateescape")
+            end = find_prefix_end(blob, pos, prefix_bytes)
+            tasks.append((end - pos, (task, None), pos, end))
+            pos = end
+        else:
+            if not names:
+                continue
+            chunk_names = []
+            chunk_start = pos
+            for name in names:
+                nl = blob.find(b"\n", pos)
+                if nl == -1:
+                    return None
+                line_end = nl + 1
+                size = line_size(blob, pos, nl)
+                if size >= LARGE_FILE_BYTES:
+                    if chunk_names:
+                        tasks.append((pos - chunk_start, (task, chunk_names), chunk_start, pos))
+                        chunk_names = []
+                    tasks.append((size + (1 << 40), (task, [name]), pos, line_end))
+                    chunk_start = line_end
+                else:
+                    chunk_names.append(name)
+                    if len(chunk_names) >= DIRECT_SHARD_FILES:
+                        tasks.append((line_end - chunk_start, (task, chunk_names), chunk_start, line_end))
+                        chunk_names = []
+                        chunk_start = line_end
+                pos = line_end
+            if chunk_names:
+                tasks.append((pos - chunk_start, (task, chunk_names), chunk_start, pos))
+    if pos != n:
+        return None
+    tasks.sort(key=lambda item: item[0], reverse=True)
+    return [(job, start, end) for _, job, start, end in tasks]
+
+
+def verify_v2_shard(args):
+    job, start, end = args
+    blob = verify_blob
+    pos = start
+    to_hash = []
+    count = 0
+    try:
+        for rel, full, st in tree_scan.entries(job):
+            count += 1
+            st_mode = st.st_mode
+            kind = stat.S_IFMT(st_mode)
+            mode = st_mode & 0o7777
+            size = st.st_size
+            mtime = st.st_mtime_ns
+            prefix = f"{escape(rel)}\t{kind}\t{mode}\t{size}\t{mtime}\t".encode("utf-8", "surrogateescape")
+            plen = len(prefix)
+            if kind == stat.S_IFREG:
+                line_end = pos + plen + 65
+                if line_end > end or blob[pos : pos + plen] != prefix or blob.find(b"\n", pos + plen, line_end) != line_end - 1:
+                    return "meta", None
+                to_hash.append((rel, full, size, pos + plen))
+                pos = line_end
+            elif kind == stat.S_IFLNK:
+                tail = ("->" + escape(os.readlink(full)) + "\n").encode("utf-8", "surrogateescape")
+                line_end = pos + plen + len(tail)
+                if line_end > end or blob[pos : pos + plen] != prefix or blob[pos + plen : line_end] != tail:
+                    return "meta", None
+                pos = line_end
+            else:
+                line_end = pos + plen + 8
+                if line_end > end or blob[pos : pos + plen] != prefix or blob[pos + plen : line_end] != b"special\n":
+                    return "meta", None
+                pos = line_end
+    except SystemExit as exc:
+        return "exit", exc.code
+    if pos != end:
+        return "meta", None
+    bad = []
+    for rel, full, size, dig_pos in to_hash:
+        actual = tree_scan.digest(full, size).encode("ascii")
+        if blob[dig_pos : dig_pos + 64] != actual:
+            bad.append(rel)
+    if bad:
+        return "hash", bad
+    return "ok", count
+
+
+def verify_v2(root, blob):
+    global verify_blob
+    tasks = partition_v2_jobs(root, blob)
+    if tasks is None:
+        return "meta", None
+    if not tasks:
+        return "ok", 0
+    max_workers = min(os.cpu_count() or 1, len(tasks))
+    verify_blob = blob
+    total = 0
+    bad = []
+    try:
+        if max_workers <= 1:
+            for task in tasks:
+                status, payload = verify_v2_shard(task)
+                if status == "exit":
+                    sys.exit(payload)
+                if status == "meta":
+                    return "meta", None
+                if status == "hash":
+                    bad.extend(payload)
+                else:
+                    total += payload
+        else:
+            with interruptible.Pool(make_pool(max_workers)) as pool:
+                futures = [pool.submit(verify_v2_shard, task) for task in tasks]
+                for fut in interruptible.completed(futures):
+                    status, payload = fut.result()
+                    if status == "exit":
+                        for pending in futures:
+                            pending.cancel()
+                        sys.exit(payload)
+                    if status == "meta":
+                        for pending in futures:
+                            pending.cancel()
+                        return "meta", None
+                    if status == "hash":
+                        bad.extend(payload)
+                    else:
+                        total += payload
+    finally:
+        verify_blob = None
+    if bad:
+        return "hash", sorted(bad)
+    return "ok", total
 
 
 def collect_records(root, expected_blob=None):
@@ -262,28 +476,35 @@ def main():
         expected = signature(key, manifest_sha, a.platform, a.generation, seal.get("commit", ""), seal.get("run", ""), version)
         if not hmac.compare_digest(expected, str(seal.get("mac", ""))):
             sys.exit("tripwire: the seal isn't a main job's for this platform and generation: reseed the tree")
-        records, sealed = collect_records(root, expected_blob=blob if version == 1 else None)
         if version == 2:
-            if not v2_metadata_matches(records, blob):
-                sealed = decode(blob)
-                diff = metadata_diff(records, sealed)
-                if diff:
-                    sys.exit(f"tripwire: {len(diff)} entries differ from main's run {seal.get('run')} (first: {diff[:5]}): "
-                             "something other than a successful main job committed this disk. Reseed it and check "
-                             "sticky-disk branch protection")
-        else:
-            diff = metadata_diff(records, sealed)
-            if diff:
-                sys.exit(f"tripwire: {len(diff)} entries differ from main's run {seal.get('run')} (first: {diff[:5]}): "
+            status, payload = verify_v2(root, blob)
+            if status == "ok":
+                shutil.copyfile(seal_dir / "manifest.gz", state)
+                print(f"tripwire: {payload} entries match main's run {seal.get('run')} ({seal.get('commit', '')[:12]})")
+                return
+            if status == "hash":
+                sys.exit(f"tripwire: {len(payload)} entries differ from main's run {seal.get('run')} (first: {payload[:5]}): "
                          "something other than a successful main job committed this disk. Reseed it and check "
                          "sticky-disk branch protection")
-        live = hash_records(records)
-        now = decode(live) if version == 1 else live
-        if now != (sealed if version == 1 else blob):
-            if version == 2:
+            records, _ = collect_records(root)
+            sealed = decode(blob)
+            diff = metadata_diff(records, sealed)
+            if not diff:
+                live = hash_records(records)
                 now = decode(live)
-                if sealed is None:
-                    sealed = decode(blob)
+                diff = sorted(set(now) ^ set(sealed) | {r for r in now.keys() & sealed.keys() if now[r] != sealed[r]})
+            sys.exit(f"tripwire: {len(diff)} entries differ from main's run {seal.get('run')} (first: {diff[:5]}): "
+                     "something other than a successful main job committed this disk. Reseed it and check "
+                     "sticky-disk branch protection")
+        records, sealed = collect_records(root, expected_blob=blob)
+        diff = metadata_diff(records, sealed)
+        if diff:
+            sys.exit(f"tripwire: {len(diff)} entries differ from main's run {seal.get('run')} (first: {diff[:5]}): "
+                     "something other than a successful main job committed this disk. Reseed it and check "
+                     "sticky-disk branch protection")
+        live = hash_records(records)
+        now = decode(live)
+        if now != sealed:
             diff = sorted(set(now) ^ set(sealed) | {r for r in now.keys() & sealed.keys() if now[r] != sealed[r]})
             sys.exit(f"tripwire: {len(diff)} entries differ from main's run {seal.get('run')} (first: {diff[:5]}): "
                      "something other than a successful main job committed this disk. Reseed it and check "

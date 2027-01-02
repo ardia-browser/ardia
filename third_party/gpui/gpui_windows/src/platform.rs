@@ -2707,19 +2707,34 @@ mod tests {
         use std::sync::atomic::Ordering;
         use windows::Win32::UI::WindowsAndMessaging::{MSG, PM_REMOVE, PeekMessageW, WM_QUIT};
 
+        let next_quit = || {
+            let mut msg = MSG::default();
+            for _ in 0..64 {
+                if !unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+                    return false;
+                }
+                if msg.message == WM_QUIT {
+                    return true;
+                }
+            }
+            false
+        };
+
         let platform = super::WindowsPlatform::new(true).unwrap();
         let dispatcher = &platform.inner.dispatcher;
         let hwnd = dispatcher.platform_window_handle.as_raw();
         let wake = crate::WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD;
         let mut msg = MSG::default();
-        while unsafe { PeekMessageW(&mut msg, Some(hwnd), wake, wake, PM_REMOVE) }.as_bool() {}
+        for _ in 0..64 {
+            if !unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+                break;
+            }
+        }
         dispatcher.wake_posted.store(false, Ordering::SeqCst);
 
         dispatcher.post_quit();
         assert!(dispatcher.quit_posted.load(Ordering::SeqCst));
-        let mut msg = MSG::default();
-        assert!(unsafe { PeekMessageW(&mut msg, None, WM_QUIT, WM_QUIT, PM_REMOVE) }.as_bool());
-        assert_eq!(msg.message, WM_QUIT);
+        assert!(next_quit());
 
         platform.foreground_executor().spawn(async {}).detach();
         assert!(!dispatcher.wake_posted.load(Ordering::SeqCst));
@@ -2729,9 +2744,7 @@ mod tests {
         assert!(!unsafe { PeekMessageW(&mut msg, Some(hwnd), wake, wake, PM_REMOVE) }.as_bool());
 
         dispatcher.repeat_quit();
-        let mut msg = MSG::default();
-        assert!(unsafe { PeekMessageW(&mut msg, None, WM_QUIT, WM_QUIT, PM_REMOVE) }.as_bool());
-        assert_eq!(msg.message, WM_QUIT);
+        assert!(next_quit());
 
         dispatcher.resume_after_quit();
         assert!(!dispatcher.quit_posted.load(Ordering::SeqCst));

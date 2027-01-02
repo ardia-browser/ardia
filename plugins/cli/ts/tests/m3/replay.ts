@@ -1,5 +1,5 @@
 import { PAGE_DRAWS, PAGE_FIRST_FRAME } from "../../src/browse/js/index.ts";
-import { type Entry, parse, replaceAll, requestForm, watchesNetwork } from "./canon.ts";
+import { type Entry, type ReplaySide, parse, replaceAll, replayCardProbe, requestForm, watchesNetwork } from "./canon.ts";
 
 type Recorded = {
   index: number;
@@ -105,10 +105,10 @@ function readyStateProbe(message: Message): boolean {
   return (message.method === "Runtime.callFunctionOn" && params["functionDeclaration"] === READY_STATE) || (message.method === "Runtime.evaluate" && params["expression"] === READY_STATE);
 }
 
-function designed(message: Message): Message {
+function designed(message: Message, side: ReplaySide): Message {
   const params = (message.params ?? {}) as Record<string, unknown>;
   if (message.method === "Target.createTarget" && String(params["url"] ?? "").startsWith(TEMP_MARKER)) return { ...message, params: { ...params, url: "about:blank" } };
-  return message;
+  return replayCardProbe(message, side);
 }
 const WORLD_HANDLE = "globalThis";
 const HANDLE_PREFIX = "ardia-world-handle:";
@@ -164,7 +164,7 @@ export class ReplayConn {
         const params = (message.params ?? {}) as Record<string, unknown>;
         const frame = typeof params["frameId"] === "string" ? params["frameId"] : null;
         const recorded: Recorded = {
-          index, id: message.id, session, step, frame, method: message.method, form: requestForm(designed(message)), group,
+          index, id: message.id, session, step, frame, method: message.method, form: requestForm(designed(message, "recorded")), group,
           consumed: false, skipped: false, optional: this.unstableSteps.has(step), abandoned: false, liveId: -1, response: null,
         };
         const handle = handleOf(message);
@@ -239,7 +239,7 @@ export class ReplayConn {
         return;
       }
     }
-    const form = requestForm(designed(message));
+    const form = requestForm(designed(message, "live"));
     const synthesized = this.literal ? null : synthesize(message);
     if (synthesized !== null) {
       this.hooks.note("synthesized", form);

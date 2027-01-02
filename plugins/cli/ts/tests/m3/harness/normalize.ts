@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
-import { canonical, redactSecrets, type Entry, type Message } from "../canon.ts";
+import { canonical, redactSecrets, replayCardProbe, type Entry, type Message, type ReplaySide } from "../canon.ts";
 import { DAEMON_METRICS, PYTHON_COMMAND_METRICS } from "./paths.ts";
 import { TAGGED_CODES } from "../../../src/browse/remedies.ts";
 import { stripEnvelopeRemedies } from "../../remedy-strip.ts";
@@ -199,10 +199,10 @@ function parsed(text: string | undefined): Message | null {
   }
 }
 
-export function transcript(entries: Entry[], subs: Subs, rewrite: Rewrite | null = null, replay = false): { shaped: Pick<Shaped, "requests" | "request_sets" | "sources">; ids: Ids } {
+export function transcript(entries: Entry[], subs: Subs, rewrite: Rewrite | null = null, replay: ReplaySide | false = false): { shaped: Pick<Shaped, "requests" | "request_sets" | "sources">; ids: Ids } {
   const ids = new Ids();
   let local = new Ids();
-  let setLocal = new Ids(replay);
+  let setLocal = new Ids(replay !== false);
   let step = "setup";
   const steps = new Map<string, Map<string, string[][]>>();
   const setSteps = new Map<string, Map<string, Set<string>>>();
@@ -215,7 +215,7 @@ export function transcript(entries: Entry[], subs: Subs, rewrite: Rewrite | null
     if (kind === "mark") {
       step = String(entry.step === undefined ? "None" : entry.step);
       local = new Ids();
-      setLocal = new Ids(replay);
+      setLocal = new Ids(replay !== false);
       continue;
     }
     if (kind === "fault") {
@@ -252,6 +252,7 @@ export function transcript(entries: Entry[], subs: Subs, rewrite: Rewrite | null
       message = rewritten;
     }
     message = withoutTempNonce(message);
+    if (replay) message = replayCardProbe(message, replay);
     const sessionId = message.sessionId || "";
     const session = `${conn}\u0000${sessionId}`;
     ids.walk(message);
@@ -405,7 +406,7 @@ export function files(found: JsonRecord, subs: Subs, ids: Ids, keys: Map<string,
 const UNSTABLE = "<unstable>";
 const RACY = "<racy>";
 
-export function run(result: RunResult, unstable: number[] | null = null, racy: number[] | null = null, rewrite: Rewrite | null = null, replay = false): Shaped {
+export function run(result: RunResult, unstable: number[] | null = null, racy: number[] | null = null, rewrite: Rewrite | null = null, replay: ReplaySide | false = false): Shaped {
   const subs = new Subs(result.subs);
   const { shaped: requests, ids } = transcript(load(result.transcript), subs, rewrite, replay);
   const keys = sessionKeys(result.files);

@@ -12,9 +12,11 @@ import {
   ACTIONS_SCROLL_LOCK,
   ACTIONS_VISIBLE_CONTENT,
   ACTIONS_VISIBLE_LABEL,
+  SNAPSHOT_ROLE_OF,
 } from "../js/index.ts";
 import { flag } from "../metrics.ts";
 import { localRootOffset, mapLocalPoint, sendIn } from "../state/frames.ts";
+import { closedHost } from "../state/pierce.ts";
 import { firstFrame } from "../state/frames-drawn.ts";
 import { comeForward } from "../state/front.ts";
 import type { Element, Page } from "../state/page.ts";
@@ -247,18 +249,31 @@ export async function elementBox(page: Page, element: Element): Promise<Box | nu
   return quad === null ? null : quadBounds(quad);
 }
 
-export async function settledBox(page: Page, element: Element, first: Box | null = null): Promise<Box | null> {
-  let box = first ?? (await elementBox(page, element));
+export async function settledBox(page: Page, element: Element, first: Box | null = null, measure = () => elementBox(page, element)): Promise<Box | null> {
+  let box = first ?? (await measure());
   const deadline = monotonic() + BOX_SETTLE_LIMIT;
   while (box !== null && monotonic() < deadline) {
     await sleep(BOX_SETTLE_POLL);
-    const now = await elementBox(page, element);
+    const now = await measure();
     if (now === null || Math.max(...box.map((before, index) => Math.abs(before - (now[index] as number)))) <= 1) return now;
     flag("waited_for_box_to_settle", true);
     box = now;
   }
   return box;
 }
+
+export const VISIBLE_CONTENT = `(el) => (${ACTIONS_VISIBLE_CONTENT})(el, (${SNAPSHOT_ROLE_OF})())`;
+
+const CLIP_BOX = `(p) => {
+      const c = p.getBoundingClientRect();
+      const sx = p.offsetWidth > 0 ? c.width / p.offsetWidth : 1;
+      const sy = p.offsetHeight > 0 ? c.height / p.offsetHeight : 1;
+      const left = c.left + (p.clientLeft || 0) * sx;
+      const top = c.top + (p.clientTop || 0) * sy;
+      const width = (p.clientWidth > 0 ? p.clientWidth : p.offsetWidth || c.width / sx) * sx;
+      const height = (p.clientHeight > 0 ? p.clientHeight : p.offsetHeight || c.height / sy) * sy;
+      return { left, top, right: left + width, bottom: top + height, width, height, sx, sy };
+    }`;
 
 export const PREPARE_ACTION = `(el, fx, fy, scroll, watch) => {
   if (!el.isConnected) return { connected: false };
@@ -276,10 +291,22 @@ export const PREPARE_ACTION = `(el, fx, fy, scroll, watch) => {
     x: 0,
     y: 0,
   };
-  const largest = () => {
+  const parent = (node) => node.assignedSlot || node.parentElement || node.parentNode?.host;
+  let target = el;
+  let fallback = null;
+  const largestRect = (node) => {
     let best = null;
-    for (const r of el.getClientRects()) if (r.width * r.height > 1 && (!best || r.width * r.height > best.width * best.height)) best = r;
+    for (const r of node.getClientRects()) if (r.width * r.height > 1 && (!best || r.width * r.height > best.width * best.height)) best = r;
     return best;
+  };
+  const largest = () => {
+    target = el;
+    const own = largestRect(el);
+    fallback = own ? null : (${VISIBLE_CONTENT})(el);
+    if (!fallback) return own;
+    if (fallback.content instanceof DOMRect) return fallback.content;
+    target = fallback.content;
+    return largestRect(target);
   };
   let rect = largest();
   if (!rect) return facts;
@@ -287,14 +314,36 @@ export const PREPARE_ACTION = `(el, fx, fy, scroll, watch) => {
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
     let hidden = rect.top < 0 || rect.left < 0 || rect.bottom > innerHeight || rect.right > innerWidth;
-    for (let p = el.parentElement; p && !hidden; p = p.parentElement) {
+    const clipBox = ${CLIP_BOX};
+    for (let p = parent(target); p && !hidden; p = parent(p)) {
       const style = getComputedStyle(p);
       if (style.overflowX === "visible" && style.overflowY === "visible") continue;
-      const c = p.getBoundingClientRect();
-      hidden = cx < c.left || cx > c.right || cy < c.top || cy > c.bottom;
+      const c = fallback ? clipBox(p) : p.getBoundingClientRect();
+      hidden = cx < c.left || cx >= c.right || cy < c.top || cy >= c.bottom;
     }
     if (hidden) {
-      el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+      if (fallback && target === el) {
+        let current = rect;
+        for (let p = parent(el); p; p = parent(p)) {
+          if (p === document.scrollingElement) break;
+          const style = getComputedStyle(p);
+          if (style.overflowX === "visible" && style.overflowY === "visible") continue;
+          const bounds = clipBox(p);
+          const x = current.left + current.width / 2;
+          const y = current.top + current.height / 2;
+          const left = x < bounds.left || x >= bounds.right ? x - bounds.left - bounds.width / 2 : 0;
+          const top = y < bounds.top || y >= bounds.bottom ? y - bounds.top - bounds.height / 2 : 0;
+          if (!left && !top) continue;
+          p.scrollBy({ left: left / bounds.sx, top: top / bounds.sy, behavior: "instant" });
+          current = largest();
+          if (!current) return facts;
+        }
+        if (current.top < 0 || current.left < 0 || current.bottom > innerHeight || current.right > innerWidth) {
+          window.scrollBy({ left: current.left + (current.width - innerWidth) / 2, top: current.top + (current.height - innerHeight) / 2, behavior: "instant" });
+        }
+      } else {
+        target.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+      }
       const after = largest();
       facts.moved = !after || Math.abs(after.top - rect.top) + Math.abs(after.left - rect.left) > 1;
       if (!after) return facts;
@@ -302,7 +351,7 @@ export const PREPARE_ACTION = `(el, fx, fy, scroll, watch) => {
     }
   }
   const chain = new Set();
-  for (let node = el; node; node = node.parentNode || node.host) chain.add(node);
+  for (let node = target; node; node = parent(node)) chain.add(node);
   facts.animating = document.getAnimations().some((a) => a.playState === "running" && a.effect && chain.has(a.effect.target));
   facts.box = true;
   const x = rect.left + fx * rect.width;
@@ -310,7 +359,28 @@ export const PREPARE_ACTION = `(el, fx, fy, scroll, watch) => {
   facts.x = x;
   facts.y = y;
   let cover = ardiaBrowse.hitTest(el, x, y);
-  if (cover && !cover.startsWith("nothing")) {
+  if (fallback) {
+    facts.contentBox = [rect.left, rect.top, rect.right, rect.bottom];
+    facts.contentElement = target !== el;
+    let hit = document.elementFromPoint(x, y);
+    while (hit?.shadowRoot) {
+      const inner = hit.shadowRoot.elementFromPoint(x, y);
+      if (!inner || inner === hit) break;
+      hit = inner;
+    }
+    globalThis.ardiaBrowseContent ??= new WeakMap();
+    const checked = { target, hit: null };
+    globalThis.ardiaBrowseContent.set(el, checked);
+    let blocker = null;
+    for (let node = hit; node; node = parent(node)) {
+      if (node === el) {
+        checked.hit = hit;
+        cover = blocker;
+        break;
+      }
+      if (!blocker && fallback.independent(node)) blocker = ardiaBrowse.describe(node);
+    }
+  } else if (cover && !cover.startsWith("nothing")) {
     const root = el.getRootNode();
     if (root instanceof ShadowRoot) {
       const inner = root.elementFromPoint(x, y);
@@ -403,16 +473,7 @@ export const PREPARE_POSITIONED_ACTION = `(el, fx, fy, scroll, watch, offset = n
   if (!rect) return facts;
   if (scroll) {
     const rectBefore = rect;
-    const clipBox = (p) => {
-      const c = p.getBoundingClientRect();
-      const sx = p.offsetWidth > 0 ? c.width / p.offsetWidth : 1;
-      const sy = p.offsetHeight > 0 ? c.height / p.offsetHeight : 1;
-      const left = c.left + (p.clientLeft || 0) * sx;
-      const top = c.top + (p.clientTop || 0) * sy;
-      const width = (p.clientWidth > 0 ? p.clientWidth : p.offsetWidth || c.width / sx) * sx;
-      const height = (p.clientHeight > 0 ? p.clientHeight : p.offsetHeight || c.height / sy) * sy;
-      return { left, top, right: left + width, bottom: top + height, width, height, sx, sy };
-    };
+    const clipBox = ${CLIP_BOX};
     const parentOf = (node) => node.assignedSlot || node.parentElement || (node.parentNode && node.parentNode.host) || null;
     const cx = offset ? rect.left + offset[0] : rect.left + rect.width / 2;
     const cy = offset ? rect.top + offset[1] : rect.top + rect.height / 2;
@@ -536,6 +597,8 @@ type Facts = {
   moved?: boolean;
   animating?: boolean;
   box?: boolean;
+  contentBox?: Box;
+  contentElement?: boolean;
   cover?: string | null;
   x?: number;
   y?: number;
@@ -582,6 +645,7 @@ async function aimAt(page: Page, element: Element, box: Box | null, facts: Facts
   if (!facts.box) throw notVisible(element);
   const direct = directPoint(facts);
   if (direct !== null) return [direct, box];
+  if (facts.contentBox && facts.x !== undefined && facts.y !== undefined) return [await mapLocalPoint(page, element.frame, facts.x, facts.y), box];
   if (position !== null) {
     if (typeof facts.x === "number" && typeof facts.y === "number" && Number.isFinite(facts.x) && Number.isFinite(facts.y)) {
       const mapped = await mapLocalPoint(page, element.frame, facts.x, facts.y);
@@ -607,6 +671,14 @@ function outsideMain([x, y]: [number, number], vp: Viewport): boolean {
 
 const HOLDS_HIT = "(el, hit) => el === hit || el.contains(hit) || (!!el.labels && Array.from(el.labels).some((label) => label === hit || label.contains(hit)))";
 
+const HOLDS_CONTENT = `(el, hit) => {
+  for (let node = hit; node; node = node.assignedSlot || node.parentElement || node.parentNode?.host) {
+    if (node === el) return true;
+    if (node.parentNode?.mode === "closed" || /^(IFRAME|FRAME|OBJECT|EMBED|FENCEDFRAME|PORTAL)$/.test(node.tagName)) return false;
+  }
+  return false;
+}`;
+
 export type FrameCover = { where: string; at: CoverAt | null };
 
 async function frameOwners(page: Page, frame: string): Promise<Set<string>> {
@@ -626,7 +698,13 @@ async function frameOwners(page: Page, frame: string): Promise<Set<string>> {
   return owners;
 }
 
-export async function outsideItsFrame(page: Page, element: Element, x: number, y: number): Promise<FrameCover | null> {
+export async function outsideItsFrame(page: Page, element: Element, x: number, y: number, content = false): Promise<FrameCover | null> {
+  if (content) {
+    const remote = asRecord(await page.call("(el) => globalThis.ardiaBrowseContent?.get(el)?.hit", [element], { frame: element.frame, byValue: false, read: true }));
+    const id = remote["objectId"];
+    if (typeof id !== "string" || await closedHost(page, element.frame, id)) return { where: "unverified or closed shadow content", at: null };
+    if (element.frame === page.mainFrame) return null;
+  }
   if (page.sessionFor(element.frame) !== page.session) return null;
   let hit: Record<string, unknown>;
   try {
@@ -639,15 +717,25 @@ export async function outsideItsFrame(page: Page, element: Element, x: number, y
   const frame = typeof hit["frameId"] === "string" && hit["frameId"] ? hit["frameId"] : element.frame;
   const backend = hit["backendNodeId"];
   if (frame !== element.frame) {
-    if (typeof backend === "number" && (await frameOwners(page, element.frame)).has(JSON.stringify([frame, backend]))) return null;
+    if (!content && typeof backend === "number" && (await frameOwners(page, element.frame)).has(JSON.stringify([frame, backend]))) return null;
     flag("frame_point_unconfirmed", true);
     return { where, at: typeof backend === "number" ? { frame, backend } : null };
   }
-  if (typeof backend !== "number" || backend === element.backendId) return null;
+  if (typeof backend !== "number") return content ? { where, at: null } : null;
+  if (backend === element.backendId) return null;
   const node = await page.resolveBackend(backend, element.frame, "the node at the click point");
-  if (node === null || (await page.call(HOLDS_HIT, [element, node], { frame: element.frame, read: true }))) return null;
+  if (!node) return content ? { where, at: { frame, backend } } : null;
+  if (await page.call(content ? HOLDS_CONTENT : HOLDS_HIT, [element, node], { frame: element.frame, read: true })) return null;
   flag("frame_point_unconfirmed", true);
   return { where, at: { frame, backend } };
+}
+
+async function scrollTarget(page: Page, element: Element, facts: Facts): Promise<Element> {
+  if (!facts.contentElement) return element;
+  const remote = await page.call("(el) => globalThis.ardiaBrowseContent?.get(el)?.target", [element], { frame: element.frame, byValue: false, read: true });
+  const target = await page.elementFrom(remote, element.frame, "visible content");
+  if (!target) throw notVisible(element);
+  return target;
 }
 
 export async function targetPoint(page: Page, element: Element, humanize: boolean, checkCover = true, waitForEnabled = false, position: Position | null = null): Promise<Point> {
@@ -666,15 +754,19 @@ export async function targetPoint(page: Page, element: Element, humanize: boolea
     await laidOut(page);
     facts = await prepareAction(page, element, fx, fy, !humanScroll, true, position);
   }
+  if (humanScroll && facts.contentBox) facts = await prepareAction(page, element, fx, fy, true, true);
   let stale = Boolean(facts.moved || facts.animating);
-  if (humanScroll) {
+  if (humanScroll && !facts.contentBox) {
     await scrollIntoView(page, element, true);
     stale = true;
   }
   if (!facts.box && !humanScroll) throw notVisible(element);
+  const measure = facts.contentBox
+    ? async () => (await prepareAction(page, element, fx, fy, false)).contentBox ?? elementBox(page, element)
+    : () => elementBox(page, element);
   let box: Box | null = null;
   if (stale) {
-    box = await elementBox(page, element);
+    box = facts.contentBox ?? await measure();
     if (box === null) throw notVisible(element);
   }
   if (!inMain) {
@@ -683,12 +775,12 @@ export async function targetPoint(page: Page, element: Element, humanize: boolea
     let point: [number, number];
     [point, box] = await aimAt(page, element, box, facts, fx, fy, position);
     if (outsideMain(point, vp)) {
-      await scrollIntoViewIfNeeded(page, element);
+      await scrollIntoViewIfNeeded(page, await scrollTarget(page, element, facts));
       stale = true;
     }
   }
   if (stale) {
-    box = await settledBox(page, element, box);
+    box = await settledBox(page, element, box, measure);
     if (box === null) throw notVisible(element);
   }
   const tried = new Set<string>();
@@ -699,12 +791,12 @@ export async function targetPoint(page: Page, element: Element, humanize: boolea
   for (let round = 0; round < 4; round += 1) {
     coverAt = null;
     if (round > 0) {
-      box = await settledBox(page, element);
+      box = await settledBox(page, element, null, measure);
       if (box === null) throw notVisible(element);
     }
     if (round > 0 || stale) facts = await prepareAction(page, element, fx, fy, false, true, position);
     [[cx, cy], box] = await aimAt(page, element, box, facts, fx, fy, position);
-    if (!checkCover) return [cx, cy, { connected: true, counts: facts.counts ?? null }];
+    if (!checkCover && !facts.contentBox) return [cx, cy, { connected: true, counts: facts.counts ?? null }];
     cover = facts.cover ?? null;
     if (cover && position === null && humanize && (fx !== 0.5 || fy !== 0.5)) {
       fx = 0.5;
@@ -713,11 +805,11 @@ export async function targetPoint(page: Page, element: Element, humanize: boolea
       [[cx, cy], box] = await aimAt(page, element, box, facts, fx, fy, position);
       cover = facts.cover ?? null;
     }
-    if (!cover && !inMain) {
-      const outside = await outsideItsFrame(page, element, cx, cy);
+    if (!cover && (!inMain || facts.contentBox)) {
+      const outside = await outsideItsFrame(page, element, cx, cy, !!facts.contentBox);
       if (outside !== null) [cover, coverAt] = [outside.where, outside.at];
     }
-    if (!cover) break;
+    if (!cover || !checkCover) break;
     const [hx, hy] = [facts.x ?? 0, facts.y ?? 0];
     if (!tried.has(`consent ${cover}`) && !cover.startsWith("nothing")) {
       tried.add(`consent ${cover}`);
@@ -740,7 +832,7 @@ export async function targetPoint(page: Page, element: Element, humanize: boolea
   }
   const hx = facts.x ?? 0;
   const hy = facts.y ?? 0;
-  if (checkCover) {
+  if (checkCover || facts.contentBox) {
     if (cover && cover.startsWith("nothing")) {
       const vp = await viewport(page, element.frame);
       const where = `${element.label} is outside the visible page (its middle is at ${fixed(hx, 0)},${fixed(hy, 0)} in a ${vp.width}×${vp.height} viewport)`;
@@ -777,7 +869,7 @@ export async function targetPoint(page: Page, element: Element, humanize: boolea
       );
     }
   }
-  return [cx, cy, { connected: true, counts: facts.counts ?? null }];
+  return [cx, cy, { connected: true, counts: facts.counts ?? null, contentElement: facts.contentElement }];
 }
 
 export async function closeControl(page: Page, element: Element, x: number, y: number): Promise<string | null> {
@@ -886,7 +978,8 @@ const FIND_CONSENT = `(x, y) => {
   return store({ button: best.button, name: best.name, choice: ["reject", "accept", "close"][best.rank], kind: "consent", layer: ardiaBrowse.describe(best.root) });
 }`;
 
-async function enclosingHitConfirmed(page: Page, button: Element, x: number, y: number): Promise<boolean> {
+async function enclosingHitConfirmed(page: Page, button: Element, x: number, y: number, facts: Facts): Promise<boolean> {
+  if (facts.contentBox) return (await outsideItsFrame(page, button, x, y, true)) === null;
   if (button.frame === page.mainFrame) return true;
   if (page.sessionFor(button.frame) !== page.session) return false;
   let hit: Record<string, unknown>;
@@ -951,7 +1044,7 @@ export async function dismissedConsent(page: Page, element: Element, x: number, 
     }
     tx = roundCoordinate(tx);
     ty = roundCoordinate(ty);
-    if (!(await enclosingHitConfirmed(page, button, tx, ty))) return false;
+    if (!(await enclosingHitConfirmed(page, button, tx, ty, facts))) return false;
     const input = inputOf(page);
     let clicked = false;
     try {
@@ -961,7 +1054,7 @@ export async function dismissedConsent(page: Page, element: Element, x: number, 
         if (!afterMove.box || afterMove.cover) return;
         const [[rx, ry]] = await aimAt(page, button, null, afterMove, 0.5, 0.5);
         if (roundCoordinate(rx) !== tx || roundCoordinate(ry) !== ty) return;
-        if (!(await enclosingHitConfirmed(page, button, tx, ty))) return;
+        if (!(await enclosingHitConfirmed(page, button, tx, ty, afterMove))) return;
         await input.pointer.down("left");
         await input.pointer.up("left");
         clicked = true;
@@ -1045,11 +1138,6 @@ export async function visibleLabel(page: Page, element: Element): Promise<Elemen
   return page.elementFrom(remote, element.frame, `the label of ${element.label}`);
 }
 
-export async function visibleContent(page: Page, element: Element): Promise<Element | null> {
-  const remote = await page.call(ACTIONS_VISIBLE_CONTENT, [element], { frame: element.frame, byValue: false });
-  return page.elementFrom(remote, element.frame, `the visible content of ${element.label}`);
-}
-
 export async function scrollLock(page: Page, element: Element): Promise<string | null> {
   try {
     const lock = await page.call(ACTIONS_SCROLL_LOCK, [element], { frame: element.frame });
@@ -1105,27 +1193,23 @@ export async function click(
   let x: number;
   let y: number;
   let primed: Counts | null;
+  let contentElement: boolean;
   try {
     const loader = page.loader(element.frame);
     let facts: Record<string, unknown>;
     [x, y, facts] = await targetPoint(page, element, humanize, true, true, position);
+    contentElement = facts["contentElement"] === true;
     primed = page.loader(element.frame) === loader ? ((facts["counts"] as Counts | null | undefined) ?? null) : null;
   } catch (error) {
     if (!(error instanceof BrowseError)) throw error;
     if (error.code === "not_visible" && position === null && beforePress === null) {
-      let standIn = await visibleLabel(page, element);
+      const standIn = await visibleLabel(page, element);
       if (standIn !== null) {
         flag("clicked_label_of_hidden_input", true);
         await click(page, standIn, humanize, count, button);
         page.state.clickNote = `${element.label} is hidden and drawn by its label, so the click went to the label`;
         return;
       }
-      standIn = await visibleContent(page, element);
-      if (standIn === null) throw error;
-      flag("clicked_visible_content", true);
-      await click(page, standIn, humanize, count, button);
-      page.state.clickNote = `${element.label} has no box of its own, so the click went to its visible content`;
-      return;
     }
     if (beforePress !== null || position !== null || error.code !== "outside_viewport" || count !== 1 || button !== "left") throw error;
     await domClick(page, element, error);
@@ -1167,6 +1251,10 @@ export async function click(
     primed,
     clickStateChanged(page, element, count),
   );
+  if (contentElement) {
+    flag("clicked_visible_content", true);
+    page.state.clickNote = `${element.label} has no box of its own, so the click went to its visible content`;
+  }
 }
 
 export async function mouseClickAt(page: Page, x: number, y: number, button: string, count: number, humanize: boolean): Promise<void> {

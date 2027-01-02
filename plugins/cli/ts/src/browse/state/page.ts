@@ -86,6 +86,18 @@ export class Element {
   ) {}
 }
 
+export async function remoteObjects(page: Page, frame: string, remote: unknown): Promise<Map<string, string>> {
+  const objects = new Map<string, string>();
+  const objectId = record(remote)["objectId"];
+  if (typeof objectId !== "string") return objects;
+  const props = await page.send("Runtime.getProperties", { objectId, ownProperties: true }, { session: page.sessionFor(frame) });
+  for (const prop of Array.isArray(props["result"]) ? props["result"] : []) {
+    const id = record(record(prop)["value"])["objectId"];
+    if (typeof id === "string" && id) objects.set(String(record(prop)["name"]), id);
+  }
+  return objects;
+}
+
 function ignorable(error: unknown): boolean {
   return error instanceof BrowseError && !(error instanceof ConnectionLost) && error.code !== "tab_detached" && error.code !== "tab_crashed";
 }
@@ -737,15 +749,10 @@ export class Page {
   }
 
   async elementsFrom(remote: unknown, frame: string, label: string, limit = 300): Promise<Element[]> {
-    const found = record(remote);
-    if (typeof found["objectId"] !== "string") return [];
     const session = this.sessionFor(frame);
-    const props = await this.send("Runtime.getProperties", { objectId: found["objectId"], ownProperties: true }, { session });
     const indexed: [number, string][] = [];
-    for (const prop of Array.isArray(props["result"]) ? props["result"] : []) {
-      const name = String(record(prop)["name"] ?? "");
-      const objectId = record(record(prop)["value"])["objectId"];
-      if (/^[0-9]+$/u.test(name) && typeof objectId === "string" && objectId) indexed.push([Number(name), objectId]);
+    for (const [name, objectId] of await remoteObjects(this, frame, remote)) {
+      if (/^[0-9]+$/u.test(name)) indexed.push([Number(name), objectId]);
     }
     indexed.sort((a, b) => a[0] - b[0]);
     const kept = indexed.slice(0, limit);

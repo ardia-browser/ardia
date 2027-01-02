@@ -4,7 +4,10 @@ import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
-import type { Entry } from "../canon.ts";
+import { PREPARE_ACTION } from "../../../src/browse/act/pointer.ts";
+import { BOXLESS } from "../../../src/browse/snapshot/collect.ts";
+import { readTranscript, type Entry } from "../canon.ts";
+import { TRANSCRIPTS } from "./paths.ts";
 import { compared, LIVE } from "./compare.ts";
 import { capturesConsole, checks, DIVERGENCES, namesFor, rewriter } from "./divergences.ts";
 import { checkBlock, portBase, portRange, PortsBusy, RECORDED_FIXTURE } from "./infra.ts";
@@ -34,6 +37,22 @@ function scratch(): string {
 }
 
 describe("normalize", () => {
+  test("replay rejects live rollbacks to the recorded card probes", () => {
+    const recording = readTranscript(path.join(TRANSCRIPTS, "act/a_closed_aria_modal_of_zero_size_does_not_hold_back_a_dom_click.jsonl.gz"));
+    for (const [prefix, current] of [["() => {\n  const found = [];", BOXLESS], ["(el, fx, fy, scroll, watch) => {", PREPARE_ACTION]] as const) {
+      const entry = recording.find(({ k, m }) => k === "out" && m && JSON.parse(m).params?.functionDeclaration?.startsWith(prefix));
+      if (!entry?.m) throw new Error(`Missing recorded card probe: ${prefix}`);
+      const original = transcript([entry], new Subs({}), null, "recorded").shaped;
+      const rollback = transcript([entry], new Subs({}), null, "live").shaped;
+      expect(rollback.requests).not.toEqual(original.requests);
+      expect(rollback.sources).not.toEqual(original.sources);
+      const request = JSON.parse(entry.m);
+      request.params.functionDeclaration = current;
+      const live = { ...entry, m: message(request) };
+      expect(transcript([live], new Subs({}), null, "live").shaped).toEqual(original);
+    }
+  });
+
   test("live sets leave out the probes the TS daemon caches, and replay still sees them", () => {
     const visibility = "() => document.visibilityState === 'hidden'";
     const found = shaped([["mark", 0], ["out", message({ id: 1, method: "Page.getFrameTree", params: {} })], ["in", message({ id: 1, result: {} })],
@@ -60,7 +79,7 @@ describe("normalize", () => {
     const describe = message({ id: 1, method: "DOM.describeNode", params: { objectId: "node" }, sessionId: "main" });
     const properties = message({ id: 2, method: "Runtime.getProperties", params: { objectId: "array", ownProperties: true }, sessionId: "main" });
     const sets = (...requests: string[]) =>
-      transcript(entries(["mark", 0], ...requests.map((request): Item => ["out", request])), new Subs({}), null, true).shaped.request_sets;
+      transcript(entries(["mark", 0], ...requests.map((request): Item => ["out", request])), new Subs({}), null, "live").shaped.request_sets;
     expect(sets(describe, properties)).toEqual(sets(properties, describe));
     expect(sets(describe, properties)).not.toEqual(sets(describe.replace("node", "array"), properties.replace("array", "node")));
     expect(sets(describe, properties)).not.toEqual(sets(describe, properties.replace("array", "node")));
@@ -204,10 +223,10 @@ describe("normalize", () => {
       ].map((line) => JSON.stringify(line)).join("\n")}\n`);
       writeFileSync(withoutCall, `${JSON.stringify({ k: "mark", step: 0 })}\n`);
       const sameSteps = [{ exit: 0, out: "x\n", err: "", answers: [] }];
-      const a = run({ root: "/tmp/none", transcript: withCall, steps: sameSteps, files: {}, subs: {} }, [0], null, null, true);
-      const b = run({ root: "/tmp/none", transcript: withoutCall, steps: sameSteps, files: {}, subs: {} }, [0], null, null, true);
+      const a = run({ root: "/tmp/none", transcript: withCall, steps: sameSteps, files: {}, subs: {} }, [0], null, null, "live");
+      const b = run({ root: "/tmp/none", transcript: withoutCall, steps: sameSteps, files: {}, subs: {} }, [0], null, null, "live");
       expect(compared(a as unknown as Record<string, unknown>, b as unknown as Record<string, unknown>, LIVE)).toEqual([]);
-      const changedAnswer = run({ root: "/tmp/none", transcript: withoutCall, steps: [{ exit: 0, out: "wrong\n", err: "", answers: [] }], files: {}, subs: {} }, [0], null, null, true);
+      const changedAnswer = run({ root: "/tmp/none", transcript: withoutCall, steps: [{ exit: 0, out: "wrong\n", err: "", answers: [] }], files: {}, subs: {} }, [0], null, null, "live");
       expect(compared(a as unknown as Record<string, unknown>, changedAnswer as unknown as Record<string, unknown>, LIVE).length).toBeGreaterThan(0);
     } finally {
       rmSync(folder, { recursive: true, force: true });

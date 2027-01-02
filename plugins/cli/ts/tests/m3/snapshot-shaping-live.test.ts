@@ -11,6 +11,8 @@ setDefaultTimeout(90_000);
 const CHROME = process.env["ARDIA_M3_CHROME"];
 let PORT = 0;
 
+const CARDS = `<!doctype html><meta charset="utf-8"><title>Cards</title><main></main>`;
+
 const SHOP = `<!doctype html><meta charset="utf-8"><title>Shop</title>
 <header><nav><a href="#a">Home</a><a href="#b">Cart</a></nav></header>
 <main><h1>Products</h1>
@@ -69,7 +71,7 @@ const start = (routes) => new Promise((resolve) => {
 function serve(): Promise<number> {
   const file = path.join(root, "server.cjs");
   fs.writeFileSync(file, SERVER);
-  const child = spawn(process.execPath, [file, JSON.stringify({ shop: SHOP, widgets: widgets("FRAME_PORT"), frame: FRAME, stacked: STACKED, divhost: DIVHOST, ticker: TICKER, later: MODAL_LATER, alert: ALERT })], { stdio: ["ignore", "pipe", "inherit"] });
+  const child = spawn(process.execPath, [file, JSON.stringify({ cards: CARDS, shop: SHOP, widgets: widgets("FRAME_PORT"), frame: FRAME, stacked: STACKED, divhost: DIVHOST, ticker: TICKER, later: MODAL_LATER, alert: ALERT })], { stdio: ["ignore", "pipe", "inherit"] });
   server = child;
   return new Promise((resolve, reject) => {
     let out = "";
@@ -371,4 +373,153 @@ describe.skipIf(!CHROME)("snapshot shaping against headless Chrome", () => {
       expect(squeezed.err).not.toContain("[output capped at ");
     }
   });
+
+  test("interactive option cards keep their parent refs after hydration", () => {
+    expect(browse("open", `http://127.0.0.1:${pagePort}/cards`, "--no-changes").status).toBe(0);
+    expect(browse("snapshot", "-i", "--cached").out.trim()).toBe("(empty page)");
+    const cards = `<a href="/one"><h2>Option 1</h2></a><a href="/two"><h3>Option 2</h3></a>
+      <button><h2>Choose</h2></button><div role="link" tabindex="0"><section><p>More</p></section></div>`;
+    expect(browse("eval", `document.querySelector("main").innerHTML = ${JSON.stringify(cards)}`).status).toBe(0);
+    const cached = browse("snapshot", "-i", "--cached").out;
+    const plain = browse("snapshot", "--cached").out;
+    const interactive = browse("snapshot", "-i").out;
+    for (const label of ['link "Option 1"', 'link "Option 2"', 'button "Choose"', 'link "More"']) {
+      const match = new RegExp(`${label} \\[ref=e\\d+\\]`, "u").exec(plain);
+      expect(match).not.toBeNull();
+      expect(cached).toContain(match![0]);
+      expect(interactive).toContain(match![0]);
+    }
+  });
+
+  test("interactive option cards exclude text under a transparent ancestor", () => {
+    expect(browse("open", `http://127.0.0.1:${pagePort}/cards`, "--no-changes").status).toBe(0);
+    const card = '<div style="opacity:0"><a href="/one" style="display:contents"><h2 style="display:contents">Option 1</h2></a></div>';
+    expect(browse("eval", `document.querySelector("main").innerHTML = ${JSON.stringify(card)}`).status).toBe(0);
+    const snapshot = browse("snapshot", "-i");
+    expect(snapshot.status, snapshot.err).toBe(0);
+    expect(snapshot.out).not.toContain('link "Option 1" [ref=');
+  });
+
+  test("boxless option cards cannot use embedded frames as click targets", () => {
+    expect(browse("open", `http://127.0.0.1:${pagePort}/cards`, "--no-changes").status).toBe(0);
+    const cards = '<a href="/one" style="display:contents" aria-label="Frame link"><iframe></iframe></a><div id="host"><iframe></iframe></div>';
+    const shadow = '<button style="display:contents" aria-label="Frame button"><slot></slot></button>';
+    expect(browse("eval", `(() => {
+      document.querySelector("main").innerHTML = ${JSON.stringify(cards)};
+      document.querySelector("#host").attachShadow({mode:"open"}).innerHTML = ${JSON.stringify(shadow)};
+    })()`).status).toBe(0);
+    const snapshot = browse("snapshot", "-i");
+    expect(snapshot.status, snapshot.err).toBe(0);
+    expect(snapshot.out).not.toContain('link "Frame link" [ref=');
+    expect(snapshot.out).not.toContain('button "Frame button" [ref=');
+  });
+
+  for (const tag of ["div", "x-panel"]) test(`boxless option cards exclude opaque shadow children on ${tag}`, () => {
+    expect(browse("open", `http://127.0.0.1:${pagePort}/cards`, "--no-changes").status).toBe(0);
+    expect(browse("eval", `(() => {
+      const root = document.querySelector("main").attachShadow({ mode: "open" });
+      root.innerHTML = '<a href="/one" aria-label="Opaque" style="display:contents"><${tag} style="display:block"></${tag}></a>';
+      root.querySelector("${tag}").attachShadow({ mode: "closed" }).innerHTML = "<p>Contents</p>";
+    })()`).status).toBe(0);
+    const snapshot = browse("snapshot", "-i");
+    expect(snapshot.status, snapshot.err).toBe(0);
+    expect(snapshot.out).not.toContain('link "Opaque" [ref=');
+    const click = browse("click", "a", "--no-changes", "--no-humanize");
+    expect(click.status, click.err).toBe(1);
+    expect(click.err).toContain("covered");
+  });
+
+  for (const display of ["contents", "block"]) {
+    test(`boxless option cards reject a control covering ${display} content`, () => {
+      expect(browse("open", `http://127.0.0.1:${pagePort}/cards`, "--no-changes").status).toBe(0);
+      expect(browse("eval", `(() => {
+        document.querySelector("main").innerHTML = '<div role="link" tabindex="0" style="display:contents" aria-label="Card"><p style="display:${display}">Option 1</p><button style="position:absolute;inset:0"><span>Other</span></button></div>';
+        document.querySelector("button").onclick = () => document.title = "Other";
+      })()`).status).toBe(0);
+      const snapshot = browse("snapshot", "-i").out;
+      const ref = /link "Card" \[ref=(e\d+)\]/u.exec(snapshot)?.[1];
+      expect(ref, snapshot).toBeDefined();
+      const click = browse("click", `@${ref}`, "--no-changes", "--no-humanize");
+      expect(click.status, click.err).toBe(1);
+      expect(click.err).toContain("covered");
+      expect(browse("get", "title").out.trim()).toBe("Cards");
+    });
+  }
+
+  for (const name of ["offscreen", "shadow", "slot"]) {
+    test(`boxless option cards in a same-process frame with ${name} content`, () => {
+      expect(browse("open", `http://127.0.0.1:${pagePort}/cards`, "--no-changes").status).toBe(0);
+      expect(browse("eval", `(() => {
+        const frame = document.createElement("iframe");
+        frame.style.cssText = "width:400px;height:200px;margin-top:${name === "offscreen" ? "200vh" : "0"}";
+        document.querySelector("main").append(frame);
+        const body = frame.contentDocument.body;
+        const link = '<a href="/one" style="display:contents"><h2>Option 1</h2></a>';
+        if ("${name}" === "slot") {
+          body.innerHTML = "<h2>Option 1</h2>";
+          body.attachShadow({mode:"open"}).innerHTML = '<a href="/one" style="display:contents"><slot></slot></a>';
+        } else if ("${name}" === "shadow") {
+          body.innerHTML = '<div role="link" aria-label="Option 1" tabindex="0" style="display:contents"></div>';
+          body.firstChild.attachShadow({mode:"open"}).innerHTML = "<p>Option 1</p>";
+        } else body.innerHTML = link;
+        (body.shadowRoot || body).querySelector('a,[role="link"]').onclick = event => { event.preventDefault(); document.title = "Picked"; };
+      })()`).status).toBe(0);
+      const snapshot = browse("snapshot", "-i").out;
+      const ref = /link "Option 1" \[ref=([\w]+)\]/u.exec(snapshot)?.[1];
+      expect(ref, snapshot).toBeDefined();
+      const clicked = browse("click", `@${ref}`, "--no-changes", "--no-humanize");
+      expect(clicked.status, clicked.err).toBe(0);
+      expect(browse("get", "title").out.trim()).toBe("Picked");
+    });
+  }
+
+  const heading = '<a href="/one" style="display:contents"><h2 style="display:contents">Option 1</h2></a>';
+  for (const [name, body, shadow = ""] of [
+    ["heading", heading],
+    ["humanized heading", heading],
+    ["humanized scroll", `<div style="height:80px;overflow:auto"><div style="height:160px"></div>${heading}</div><button style="position:absolute;top:140px;left:0;width:300px;height:120px">Other</button>`],
+    ["restored visibility", '<a href="/one" style="display:contents"><section style="visibility:hidden"><h2 style="visibility:visible">Option 1</h2></section></a>'],
+    ["light DOM", '<a href="/one" style="display:contents"><x-card><h2>Option 1</h2></x-card></a>'],
+    ["inherited editability", '<div contenteditable><a href="/one" style="display:contents"><span>Option 1</span></a></div>'],
+    ["offscreen heading", `<div style="height:200vh"></div>${heading}`],
+    ["scrollable panel", `<div style="height:100px;overflow:auto"><div style="height:200vh"></div>${heading}</div>`],
+    ["scaled panel", `<div style="width:160px;height:100px;overflow:auto;transform:scale(.5,.75);transform-origin:top left"><div style="padding:320px 0 0 400px;width:160px">${heading}</div></div>`],
+    ["large wrapper", `<a href="/one" style="display:contents"><section><h2>Option 1</h2>${"<span></span>".repeat(401)}</section></a>`],
+    ["unassociated label", '<a href="/one" style="display:contents"><label style="display:block">Option 1</label></a>'],
+    ["fallback role", '<a href="/one" style="display:contents"><h2 role="heading button">Option 1</h2></a>'],
+    ["hidden control", '<div role="link" tabindex="0" style="display:contents"><section>Option 1<button hidden>More</button></section></div>'],
+    ["labelled heading", '<a href="/one" aria-label="Option 1" style="display:contents"><h2 aria-hidden="true" style="display:contents">Option 1</h2></a>'],
+    ["paragraph", '<a href="/one" style="display:contents"><p style="display:contents">Option 1</p></a>'],
+    ["button", '<button style="display:contents"><h2 style="display:contents">Option 1</h2></button>'],
+    ["shadow", '<div role="link" tabindex="0" style="display:contents" id="card" aria-label="Option 1"></div>', "<p>Option 1</p>"],
+    ["slot", '<div id="card"><h2>Option 1</h2></div>', '<a href="/one" style="display:contents"><slot></slot></a>'],
+    ["clipped shadow", '<div style="height:60px;overflow:auto"><div style="height:120px"></div><div id="card"></div></div>', heading],
+    ["clipped slot", `<div id="card">${heading}</div>`, '<div style="height:60px;overflow:auto"><div style="height:120px"></div><slot></slot></div>'],
+  ] as const) {
+    test(`boxless option cards expose clickable refs through ${name} content`, () => {
+      expect(browse("open", `http://127.0.0.1:${pagePort}/cards`, "--no-changes").status).toBe(0);
+      expect(browse("eval", `(() => {
+        const main = document.querySelector("main");
+        main.innerHTML = ${JSON.stringify(body)};
+        if (${Boolean(shadow)}) document.querySelector("#card").attachShadow({mode:"open"}).innerHTML = ${JSON.stringify(shadow)};
+        const root = document.querySelector("#card")?.shadowRoot;
+        const target = root?.querySelector("a") || main.querySelector("a,button,[role=link]");
+        target.addEventListener("mousemove", () => document.title = "Hovered");
+        target.addEventListener("click", event => { event.preventDefault(); document.title = "Picked"; });
+      })()`).status).toBe(0);
+      const interactive = browse("snapshot", "-i").out;
+      const plain = browse("snapshot").out;
+      const match = /(?:link|button) "Option 1" \[ref=(e\d+)\]/u.exec(interactive);
+      expect(match, interactive).not.toBeNull();
+      expect(plain).toContain(match![0]);
+      if (name === "shadow" || name === "slot") {
+        const hovered = browse("hover", `@${match![1]}`, "--no-humanize");
+        expect(hovered.status, hovered.err).toBe(0);
+        expect(browse("get", "title").out.trim()).toBe("Hovered");
+      }
+      const clicked = browse("click", `@${match![1]}`, "--no-changes", name.startsWith("humanized") ? "--humanize" : "--no-humanize");
+      expect(clicked.status, clicked.err).toBe(0);
+      expect(browse("get", "title").out.trim()).toBe("Picked");
+    });
+  }
 });

@@ -1,13 +1,59 @@
-(el) => {
-  const box = el.getBoundingClientRect();
-  if (box.width >= 2 && box.height >= 2) return null;
-  const shown = (node) => {
-    const rect = node.getBoundingClientRect();
-    return rect.width >= 2 && rect.height >= 2 && (!node.checkVisibility || node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }));
+(el, roleOf) => {
+  let remaining = 400;
+  const passesText = (style) => (style.display === "contents" || style.visibility !== "visible") && Number(style.opacity) !== 0;
+  const independent = (node, style = getComputedStyle(node)) => style.visibility === "visible" && (
+    /^(IFRAME|FRAME|OBJECT|EMBED|FENCEDFRAME|PORTAL|BUTTON|SELECT|TEXTAREA|SUMMARY)$/i.test(node.tagName)
+    || (node.tagName === "LABEL" && node.control !== null)
+    || node.matches?.('a[href],area[href],input:not([type="hidden"]),audio[controls],video[controls]') || (node.isContentEditable && !node.parentElement?.isContentEditable)
+    || /^(button|link|checkbox|radio|switch|tab|menuitem|menuitemcheckbox|menuitemradio|option|treeitem|textbox|searchbox|combobox|spinbutton|slider|listbox)$/.test(roleOf(node)));
+  const visit = (parent, text, visible) => {
+    let content = null;
+    let blocked = false;
+    const assigned = parent.tagName === "SLOT" ? parent.assignedNodes() : [];
+    const children = assigned.length ? assigned : (parent.shadowRoot || parent).childNodes;
+    for (const node of children) {
+      if (node.nodeType === 1) {
+        if (--remaining < 0) return { content, blocked: true };
+        const style = getComputedStyle(node);
+        if (style.display === "none" || style.contentVisibility === "hidden") continue;
+        if (independent(node, style)) {
+          blocked = true;
+          continue;
+        }
+        const shown = style.visibility === "visible";
+        const inner = visit(node, text && passesText(style), shown);
+        blocked ||= inner.blocked;
+        if (content) continue;
+        if (shown && !inner.blocked) {
+          const rect = node.getBoundingClientRect();
+          if (rect.width >= 2 && rect.height >= 2 && (!node.checkVisibility || node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))) content = node;
+        }
+        content ??= inner.content;
+      } else if (!content && text && visible && parent !== el && node.nodeType === 3 && node.data.trim()) {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        for (const rect of range.getClientRects()) {
+          if (rect.width >= 2 && rect.height >= 2) {
+            content = rect;
+            break;
+          }
+        }
+      }
+      if (content && parent === el) break;
+    }
+    return { content, blocked };
   };
-  const walker = document.createTreeWalker(el, NodeFilter.SHOW_ELEMENT);
-  for (let node = walker.nextNode(), seen = 0; node && seen < 400; node = walker.nextNode(), seen++) {
-    if (shown(node)) return node;
+  const style = getComputedStyle(el);
+  let text = passesText(style);
+  if (text) {
+    const parent = (node) => node.assignedSlot || node.parentElement || node.parentNode?.host;
+    for (let p = parent(el); p; p = parent(p)) {
+      if (Number(getComputedStyle(p).opacity) === 0) {
+        text = false;
+        break;
+      }
+    }
   }
-  return null;
+  const content = visit(el, text, style.visibility === "visible").content;
+  return content && { content, independent };
 }

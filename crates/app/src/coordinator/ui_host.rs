@@ -350,12 +350,16 @@ impl UiHost for AppCoordinator {
         if self.backend != EngineBackend::Mac {
             return None;
         }
+        if self.awaits_first_paint(tab_id) {
+            self.tab_views(tab_id)?;
+        }
         let engine_tab = self.engine_tab(tab_id)?;
         let side = self.side.get()?;
         let engine = self.engine()?;
-        let side = side.borrow();
-        let view = side.views.get(&engine_tab)?;
-        engine.page_frame(view).ok()
+        let frame = engine
+            .page_frame(side.borrow().views.get(&engine_tab)?)
+            .ok()?;
+        Some(self.undrawn_until_first_paint(tab_id, frame))
     }
 
     fn icon_theme_for(&self, tab_id: TabId) -> Option<IconTheme> {

@@ -294,6 +294,16 @@
       "checks": []
     },
     {
+      "id": "link-tab-first-paint:PAGE_PAINTED_SCRIPT",
+      "source": "main-world",
+      "guard": "Only the boolean true says a Mac link's new tab has painted. It can only end that tab's own switch hold, which ends after 500 ms whatever the page says",
+      "checks": [
+        "crates/app/src/first_paint.rs#fn ask_for_first_paint",
+        "crates/app/tests/integration/link_tab_first_paint.rs#a_links_new_tab_that_never_paints_is_asked_once_at_a_time_and_only_for_the_hold"
+      ],
+      "detected": false
+    },
+    {
       "id": "chromium-page-message:fullscreenRefused",
       "source": "frame",
       "guard": "Counted only when the data is an object whose focused is a boolean; anything else is dropped before the per-tab once-a-second limit; counts only, no privilege",

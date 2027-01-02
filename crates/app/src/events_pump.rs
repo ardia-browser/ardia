@@ -2480,6 +2480,9 @@ impl AppCoordinator {
         if by_page {
             self.note_page_made_tab(&created, state::model::PageEngine::Chromium);
             self.note_link_tab_in_front(window, &created, disposition);
+            if crate::load_focus::opens_in_front(disposition) {
+                self.await_first_paint(window, &created);
+            }
         }
         if let Some(page) = split_from.as_ref() {
             self.split_link_tab_beside(&created, page);

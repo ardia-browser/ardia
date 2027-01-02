@@ -1421,6 +1421,7 @@ impl AppCoordinator {
                 continue;
             }
             self.note_tab_left_screen(tab);
+            self.bridge.lock().first_paint_waits.end(tab);
             if let Some(engine_tab) = self.engine_tab(tab) {
                 self.cancel_scroll_for_engine_tab(engine_tab);
                 if !app_owned {

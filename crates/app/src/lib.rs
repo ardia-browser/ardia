@@ -78,6 +78,7 @@ pub use ::fs::file_coordination;
 pub use platform::file_arms;
 pub mod find_replace;
 mod first_load_copy;
+mod first_paint;
 pub(crate) use ::fs::fs_modes;
 pub use platform::folder_watch;
 mod front_window;

@@ -340,6 +340,7 @@ pub struct Bridge {
     pub(crate) link_clicks: HashMap<EngineTabId, crate::link_clicks::LinkClick>,
     pub(crate) offered_plain_clicks: HashSet<EngineTabId>,
     pub(crate) link_waits: HashSet<EngineTabId>,
+    pub(crate) first_paint_waits: crate::first_paint::FirstPaintWaits,
     pub(crate) little_downloads:
         HashMap<EngineTabId, crate::counted::Counted<crate::little_downloads::LittleDownload>>,
     pub(crate) little_page_downloads:

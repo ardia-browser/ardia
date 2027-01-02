@@ -106,6 +106,98 @@ struct HistoryRedirectTests {
     }
   }
 
+  private final class FlashRecorder {
+    let tab: WebTab
+    let home: URL
+    let other: URL
+    var stopped = false
+    var sawStop = false
+    var sawHome = false
+    var sawEnded = false
+    var recording = true
+    var flashes: [String] = []
+
+    init(tab: WebTab, home: URL, other: URL) {
+      self.tab = tab
+      self.home = home
+      self.other = other
+    }
+
+    func record(_ source: String) {
+      guard recording, sawStop else { return }
+      if tab.state.url == home { sawHome = true }
+      if sawHome, !tab.state.isLoading, tab.state.url == home { sawEnded = true }
+      if tab.state.url == other {
+        flashes.append("\(source): url=\(String(describing: tab.state.url)) loading=\(tab.state.isLoading)")
+      } else if sawEnded, tab.lastCommittedURL != home || tab.state.url != home || tab.state.isLoading {
+        flashes.append("\(source): url=\(String(describing: tab.state.url)) loading=\(tab.state.isLoading) committed=\(String(describing: tab.lastCommittedURL))")
+      }
+    }
+  }
+
+  @Test("Stop right as the redirect arrives repairs history and never flashes the stopped address", arguments: [false, true])
+  func stopsAtRedirect(defersOneTurn: Bool) async throws {
+    let site = try await MovedSite()
+    try await Self.restored(site, movedTo: site.other) { tab in
+      let view = try #require(tab.webView)
+      let home = site.page("/home")
+      let recorder = FlashRecorder(tab: tab, home: home, other: site.other)
+      let watchURL = view.observe(\.url, options: [.new]) { [weak recorder] view, _ in
+        MainActor.assumeIsolated {
+          guard let recorder else { return }
+          recorder.record("url")
+          guard !recorder.stopped, view.url == site.other else { return }
+          recorder.stopped = true
+          if defersOneTurn {
+            Task {
+              tab.stopLoading()
+              recorder.sawStop = true
+              recorder.record("afterStop")
+            }
+          } else {
+            tab.stopLoading()
+            recorder.sawStop = true
+            recorder.record("afterStop")
+          }
+        }
+      }
+      let watchLoading = view.observe(\.isLoading, options: [.new]) { [weak recorder] _, _ in
+        MainActor.assumeIsolated { recorder?.record("loading") }
+      }
+      let watchProgress = view.observe(\.estimatedProgress, options: [.new]) { [weak recorder] _, _ in
+        MainActor.assumeIsolated { recorder?.record("progress") }
+      }
+      defer {
+        watchURL.invalidate()
+        watchLoading.invalidate()
+        watchProgress.invalidate()
+      }
+      tab.goBack()
+      try await waitForPage("stop at redirect") { recorder.sawStop }
+      try await waitForPage("the load to end") { !tab.state.isLoading && tab.state.url == home }
+      recorder.record("waitEnded")
+      site.release()
+      for _ in 0..<100 {
+        recorder.record("poll")
+        try #require(tab.lastCommittedURL == home && tab.state.url == home && !tab.state.isLoading)
+        try await Task.sleep(for: .milliseconds(10))
+      }
+      recorder.recording = false
+      #expect(recorder.flashes == [])
+      #expect(site.asked("/other") <= 1)
+      #expect(!view.isLoading)
+      #expect(StepWhileWaitingTests.history(view) == [[site.page("/item")], [home], [site.page("/item2")]])
+
+      site.move(to: nil)
+      site.hold("/item")
+      tab.load(site.page("/item"))
+      try await waitForPage("the next load to show") { tab.state.isLoading && tab.state.url == site.page("/item") }
+      site.release()
+      try await waitForPage("the next page") { tab.lastCommittedURL == site.page("/item") && !tab.state.isLoading }
+      #expect(tab.state.url == site.page("/item"))
+    }
+  }
+
   @Test("Stop right after the redirect is reopened keeps it from opening, and the next tapped link opens")
   func stopsReopened() async throws {
     let site = try await MovedSite()

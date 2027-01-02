@@ -385,6 +385,7 @@ pub(crate) struct WaylandClientState {
     serial_tracker: SerialTracker,
     globals: Globals,
     pub gpu_context: GpuContext,
+    early_gpu: Option<gpui_wgpu::EarlyGpu>,
     pub compositor_gpu: Option<CompositorGpuHint>,
     seats: Seats<wl_seat::WlSeat>,
     selections_belong_to_host: bool,
@@ -2477,6 +2478,7 @@ impl WaylandConnection {
             serial_tracker: SerialTracker::new(),
             globals,
             gpu_context,
+            early_gpu: None,
             compositor_gpu,
             seats,
             selections_belong_to_host: host.is_some(),
@@ -2732,6 +2734,14 @@ impl WaylandConnection {
         flush_host(&host, &connection, &flush_retry);
     }
 
+    pub(crate) fn prepare_graphics(&self) {
+        let mut state = self.0.borrow_mut();
+        if state.early_gpu.is_none() && state.gpu_context.borrow().is_none() {
+            state.early_gpu =
+                gpui_wgpu::EarlyGpu::start(state.compositor_gpu, gpui_wgpu::outranks_opengl);
+        }
+    }
+
     pub(crate) fn trim_memory(&self) {
         if let Ok(state) = self.0.try_borrow() {
             for window in state.windows.values() {
@@ -2854,12 +2864,14 @@ impl WaylandConnection {
 
         let appearance = state.common.borrow().appearance;
         let compositor_gpu = state.compositor_gpu.take();
+        let early_gpu = state.early_gpu.take();
 
         let focus = params.focus && params.show;
         let (window, surface_id) = WaylandWindow::new(
             handle,
             state.globals.clone(),
             state.gpu_context.clone(),
+            early_gpu,
             compositor_gpu,
             WaylandClientStatePtr(Rc::downgrade(&self.0)),
             params,

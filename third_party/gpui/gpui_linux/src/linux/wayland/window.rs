@@ -699,6 +699,7 @@ impl WaylandWindowState {
         client: WaylandClientStatePtr,
         globals: Globals,
         gpu_context: gpui_wgpu::GpuContext,
+        early_gpu: Option<gpui_wgpu::EarlyGpu>,
         compositor_gpu: Option<CompositorGpuHint>,
         options: WindowParams,
         parent: Option<WaylandWindowStatePtr>,
@@ -722,7 +723,7 @@ impl WaylandWindowState {
                 // Prefer Mailbox to avoid blocking. Falls back to FIFO if Mailbox is unsupported.
                 preferred_present_mode: Some(wgpu::PresentMode::Mailbox),
             };
-            WgpuRenderer::new(gpu_context, &raw_window, config, compositor_gpu)
+            WgpuRenderer::new(gpu_context, early_gpu, &raw_window, config, compositor_gpu)
         };
         let renderer = match renderer {
             Ok(renderer) => renderer,
@@ -1556,6 +1557,7 @@ impl WaylandWindow {
         handle: AnyWindowHandle,
         globals: Globals,
         gpu_context: gpui_wgpu::GpuContext,
+        early_gpu: Option<gpui_wgpu::EarlyGpu>,
         compositor_gpu: Option<CompositorGpuHint>,
         client: WaylandClientStatePtr,
         params: WindowParams,
@@ -1639,6 +1641,7 @@ impl WaylandWindow {
                 client,
                 globals,
                 gpu_context,
+                early_gpu,
                 compositor_gpu,
                 params,
                 parent,

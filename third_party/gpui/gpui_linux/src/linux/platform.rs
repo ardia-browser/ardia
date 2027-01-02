@@ -1095,6 +1095,10 @@ impl Platform for LinuxPlatform {
         self.with_common(|common| common.signal.stop());
     }
 
+    fn prepare_graphics(&self) {
+        self.connection.borrow().prepare_graphics();
+    }
+
     fn set_initial_windowing(&self, request: WindowingRequest) {
         *self.initial_windowing.borrow_mut() = Some(request);
     }

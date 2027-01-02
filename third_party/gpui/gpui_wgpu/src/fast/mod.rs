@@ -16,6 +16,8 @@ pub(crate) mod deferred;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) mod device_recovery;
 pub(crate) mod dynamic_textures;
+#[cfg(not(target_family = "wasm"))]
+pub(crate) mod early_gpu;
 pub(crate) mod emoji_fonts;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) mod error_scopes;

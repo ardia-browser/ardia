@@ -534,6 +534,7 @@ impl X11WindowState {
         client: X11ClientStatePtr,
         executor: ForegroundExecutor,
         gpu_context: gpui_wgpu::GpuContext,
+        early_gpu: Option<gpui_wgpu::EarlyGpu>,
         compositor_gpu: Option<CompositorGpuHint>,
         params: WindowParams,
         xcb: &Rc<XCBConnection>,
@@ -858,7 +859,7 @@ impl X11WindowState {
                     transparent: false,
                     preferred_present_mode: Some(wgpu::PresentMode::Mailbox),
                 };
-                WgpuRenderer::new(gpu_context, &raw_window, config, compositor_gpu)?
+                WgpuRenderer::new(gpu_context, early_gpu, &raw_window, config, compositor_gpu)?
             };
 
             renderer.set_subpixel_layout(is_bgr);
@@ -1069,6 +1070,7 @@ impl X11Window {
         client: X11ClientStatePtr,
         executor: ForegroundExecutor,
         gpu_context: gpui_wgpu::GpuContext,
+        early_gpu: Option<gpui_wgpu::EarlyGpu>,
         compositor_gpu: Option<CompositorGpuHint>,
         params: WindowParams,
         xcb: &Rc<XCBConnection>,
@@ -1098,6 +1100,7 @@ impl X11Window {
                 client,
                 executor,
                 gpu_context,
+                early_gpu,
                 compositor_gpu,
                 params,
                 xcb,

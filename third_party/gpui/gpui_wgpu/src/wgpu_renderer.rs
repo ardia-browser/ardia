@@ -344,6 +344,7 @@ impl WgpuRenderer {
     #[cfg(not(target_family = "wasm"))]
     pub fn new<W>(
         gpu_context: GpuContext,
+        early_gpu: Option<crate::fast::early_gpu::EarlyGpu>,
         window: &W,
         config: WgpuSurfaceConfig,
         compositor_gpu: Option<CompositorGpuHint>,
@@ -356,33 +357,40 @@ impl WgpuRenderer {
             .map_err(|e| anyhow::anyhow!("Failed to get window handle: {e}"))?;
         let is_x11 = crate::fast::present_mode::is_x11(window_handle.as_raw());
 
-        let target = wgpu::SurfaceTargetUnsafe::RawHandle {
-            // Fall back to the display handle already provided via InstanceDescriptor::display.
-            raw_display_handle: None,
-            raw_window_handle: window_handle.as_raw(),
-        };
+        crate::fast::wgpu_context::note_gpu_context(&gpu_context);
+        let mut ctx_ref = gpu_context.borrow_mut();
+        let surface_configured = ctx_ref.is_none();
+        let mut loaded = early_gpu
+            .filter(|_| surface_configured)
+            .and_then(crate::fast::early_gpu::EarlyGpu::wait);
+        if let Some((surface, context)) = loaded
+            .as_mut()
+            .and_then(|loaded| loaded.open(window, &config, is_x11))
+        {
+            let context = ctx_ref.insert(context);
+            let atlas = Arc::new(WgpuAtlas::from_context(context));
+            return Self::new_internal(
+                Some(Rc::clone(&gpu_context)),
+                context,
+                surface,
+                config,
+                true,
+                compositor_gpu,
+                atlas,
+                is_x11,
+            );
+        }
 
         // Use the existing context's instance if available, otherwise create a new one.
         // The surface must be created with the same instance that will be used for
         // adapter selection, otherwise wgpu will panic.
-        let instance = gpu_context
-            .borrow()
+        let instance = ctx_ref
             .as_ref()
             .map(|ctx| ctx.instance.clone())
             .unwrap_or_else(|| WgpuContext::instance(Some(Box::new(window.clone()))));
+        let display = ctx_ref.as_ref().and_then(WgpuContext::raw_display_handle);
+        let surface = create_surface(&instance, display, window_handle.as_raw())?;
 
-        // Safety: The caller guarantees that the window handle is valid for the
-        // lifetime of this renderer. In practice, the RawWindow struct is created
-        // from the native window handles and the surface is dropped before the window.
-        let surface = unsafe {
-            instance
-                .create_surface_unsafe(target)
-                .map_err(|e| anyhow::anyhow!("Failed to create surface: {e}"))?
-        };
-
-        crate::fast::wgpu_context::note_gpu_context(&gpu_context);
-        let mut ctx_ref = gpu_context.borrow_mut();
-        let surface_configured = ctx_ref.is_none();
         let context = match ctx_ref.as_mut() {
             Some(context) => {
                 context.check_compatible_with_surface(&surface)?;
@@ -2291,23 +2299,26 @@ impl WgpuRenderer {
     /// and recreates the native window).  Keeps the device, queue, atlas, and
     /// all pipelines intact so cached `AtlasTextureId`s remain valid.
     ///
-    /// The `instance` **must** be the same [`wgpu::Instance`] that was used to
-    /// create the adapter and device (i.e. from the [`WgpuContext`]).  Using a
-    /// different instance will cause a "Device does not exist" panic because
+    /// The `context` **must** be the [`WgpuContext`] that was used to create the
+    /// adapter and device.  Using a different instance will cause a "Device does not exist" panic because
     /// the wgpu device is bound to its originating instance.
     #[cfg(not(target_family = "wasm"))]
     pub fn replace_surface<W: HasWindowHandle>(
         &mut self,
         window: &W,
         config: WgpuSurfaceConfig,
-        instance: &wgpu::Instance,
+        context: &WgpuContext,
     ) -> anyhow::Result<()> {
         let window_handle = window
             .window_handle()
             .map_err(|e| anyhow::anyhow!("Failed to get window handle: {e}"))?;
         let is_x11 = crate::fast::present_mode::is_x11(window_handle.as_raw());
 
-        let surface = create_surface(instance, window_handle.as_raw())?;
+        let surface = create_surface(
+            &context.instance,
+            context.raw_display_handle(),
+            window_handle.as_raw(),
+        )?;
 
         let width = (config.size.width.0 as u32).max(1);
         let height = (config.size.height.0 as u32).max(1);
@@ -2441,7 +2452,7 @@ impl WgpuRenderer {
         let surface = if needs_new_context {
             self.state = RendererState::Released;
             let instance = WgpuContext::instance(Some(Box::new(window.clone())));
-            let surface = create_surface(&instance, window_handle.as_raw())?;
+            let surface = create_surface(&instance, None, window_handle.as_raw())?;
             let new_context = WgpuContext::recreate(
                 instance,
                 &surface,
@@ -2454,8 +2465,12 @@ impl WgpuRenderer {
             surface
         } else {
             let ctx_ref = gpu_context.borrow();
-            let instance = &ctx_ref.as_ref().unwrap().instance;
-            create_surface(instance, window_handle.as_raw())?
+            let context = ctx_ref.as_ref().unwrap();
+            create_surface(
+                &context.instance,
+                context.raw_display_handle(),
+                window_handle.as_raw(),
+            )?
         };
 
         let gpu_context = Rc::clone(gpu_context);
@@ -2877,13 +2892,13 @@ fn instance_range(range: Range<usize>) -> Range<u32> {
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn create_surface(
     instance: &wgpu::Instance,
+    raw_display_handle: Option<raw_window_handle::RawDisplayHandle>,
     raw_window_handle: raw_window_handle::RawWindowHandle,
 ) -> anyhow::Result<wgpu::Surface<'static>> {
     unsafe {
         instance
             .create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
-                // Fall back to the display handle already provided via InstanceDescriptor::display.
-                raw_display_handle: None,
+                raw_display_handle,
                 raw_window_handle,
             })
             .map_err(|e| anyhow::anyhow!("{e}"))

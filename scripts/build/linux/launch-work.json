@@ -3,9 +3,9 @@
   "ceilings": {
     "fontFilesParsed": 0,
     "filesFlushed": 0,
-    "threadsJoined": 5
+    "threadsJoined": 6
   },
   "justifications": {
-    "threadsJoined": "Four threads read saved files in load_state and one loads the plugins, as measured when this budget was added (#13782)"
+    "threadsJoined": "Four threads read saved files in load_state and one loads the plugins (#13782). The sixth loads the GPU driver while they run, which the main thread did by itself before (#20173)"
   }
 }

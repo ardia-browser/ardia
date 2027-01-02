@@ -353,7 +353,7 @@ pub fn all_engines(
             .map(|e| SearchEngine {
                 id: e.id,
                 name: e.name,
-                keyword: e.keyword,
+                keyword: e.keyword.trim().to_owned(),
                 url: e.url,
                 suggest_url: None,
                 custom: true,

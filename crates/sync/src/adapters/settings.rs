@@ -1010,6 +1010,47 @@ mod tests {
     }
 
     #[test]
+    fn synced_search_shortcuts_reserve_the_same_keyword_in_both_record_orders() {
+        use state::ProfileId;
+        use state::omnibox::engines::validate_engine;
+
+        let url = "https://docs.example/?q=%s";
+        let list = json!([{ "id": "manual", "name": "Manual", "keyword": " Docs ", "url": url }]);
+        let records = [
+            ("set:searchEngine", json!({ "v": "manual" })),
+            ("set:customSearchEngines", json!({ "v": list })),
+        ];
+        for order in [[0, 1], [1, 0]] {
+            let transport = MemoryTransport::default();
+            let (cx, _) = fake::context(BrowserState::default(), "AAAA");
+            let mut scope = ScopeState {
+                joined: true,
+                ..ScopeState::default()
+            };
+            for index in order {
+                transport.inject_at("app", "BBBB", 1000, vec![records[index].clone()]);
+                run_cycle_with_clock(
+                    &transport,
+                    "app",
+                    &mut scope,
+                    "AAAA",
+                    vec![adapter(&cx)],
+                    &|| 2000,
+                );
+            }
+            let state = cx.host.state();
+            let profile = ProfileId::default_profile();
+            assert_eq!(state.default_search_engine(&profile).id, "manual");
+            assert_eq!(
+                state.settings.get("customSearchEngines"),
+                Some(list.clone())
+            );
+            let engines = state.search_engines(&profile);
+            assert!(validate_engine("Other", "docs", url, &engines, None).is_err());
+        }
+    }
+
+    #[test]
     fn two_macs_converge_on_settings_and_leave_unknown_records_alone() {
         let transport = MemoryTransport::default();
         let (a, _) = fake::context(

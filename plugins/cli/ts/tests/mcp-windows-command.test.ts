@@ -1,15 +1,16 @@
 import { afterEach, expect, test } from "bun:test";
 import "./libc-loaded.ts";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { type Installed, savedCommand } from "../src/mcp/command.ts";
+import { type Installed, savedCommand, windowsExtensions } from "../src/mcp/command.ts";
 import { MCP_HELP } from "../src/mcp/index.ts";
-import { CLIENTS, configPaths, manage, type ManageArgs, outcomeLine, tomlEntry } from "../src/mcp/install.ts";
+import { CLIENTS, configPaths, manage, type ManageArgs, manageMain, outcomeLine, tomlEntry } from "../src/mcp/install.ts";
 
 const WINDOWS = process.platform === "win32";
 const windows = test.skipIf(!WINDOWS);
+const posix = test.skipIf(WINDOWS);
 const SELF = "C:\\Tools\\ardia-cli-0.1.0\\bin\\ardia.exe";
 const folders: string[] = [];
 
@@ -66,21 +67,176 @@ test("status points out a bare name only on Windows", () => {
   const entry = { ...outcome, entry: { command: "ardia", args: ["mcp"] } };
   expect(outcomeLine(entry, "status", false, true)).toContain("run ardia mcp install");
   expect(outcomeLine(entry, "status", false, false)).toBe("✓ Claude Code: ardia mcp (/c.json)");
-  expect(outcomeLine({ ...entry, entry: { command: process.execPath, args: ["mcp"] } }, "status", false, true)).toBe(`✓ Claude Code: ${process.execPath} mcp (/c.json)`);
+  expect(outcomeLine({ ...entry, entry: { command: SELF, args: ["mcp"] } }, "status", false, true, { exists: (file) => file === SELF })).toBe(`✓ Claude Code: ${SELF} mcp (/c.json)`);
+  const missingSelf = outcomeLine({ ...entry, entry: { command: SELF, args: ["mcp"] } }, "status", false, true, { exists: () => false });
+  expect(missingSelf).toStartWith("✗");
+  expect(missingSelf).toContain("executable not found");
+  expect(outcomeLine({ ...entry, entry: { command: process.execPath, args: ["mcp"] } }, "status", false)).toBe(`✓ Claude Code: ${process.execPath} mcp (/c.json)`);
   expect(MCP_HELP.includes("-- ardia mcp")).toBe(!WINDOWS);
+});
+
+test("status flags missing, quoted, and PATHEXT-unmatched absolute commands across platforms", () => {
+  const status = (command: string, isWin: boolean, check?: { exists?: (file: string) => boolean; pathext?: string }) =>
+    outcomeLine({ client: "claude", name: "Claude Code", path: "/c.json", change: "unchanged", written: false, matches: false, entry: { command, args: ["mcp"] } }, "status", false, isWin, check);
+
+  const present = new Set([
+    "C:\\Tools\\ardia.exe",
+    "C:\\Tools\\ardia.cmd",
+    "C:\\Tools\\ardia.bat",
+    "C:\\Tools\\ardia.com",
+    "C:\\Tools\\ardia.ps1",
+    "C:\\Tools\\ardia.v2.exe",
+    "C:/Tools/ardia.exe",
+    "\\\\?\\C:\\Tools\\ardia.exe",
+    "C:\\root\\tools\\ardia.exe",
+    "C:\\Tools\\.exe",
+    "C:\\Tools\\ardia.exe.cmd",
+    "/opt/ardia/bin/ardia",
+    "/opt/tools/ardia",
+  ]);
+  const has = (file: string) => present.has(file);
+
+  for (const good of ["C:\\Tools\\ardia.exe", "C:\\Tools\\ardia.cmd", "C:\\Tools\\ardia.bat", "C:\\Tools\\ardia.com", "C:/Tools/ardia.exe", "\\\\?\\C:\\Tools\\ardia.exe"]) {
+    expect(status(good, true, { exists: has })).toStartWith("✓");
+  }
+  expect(status("C:\\Tools\\ARDIA.EXE", true, { exists: (file) => file.toLowerCase() === "c:\\tools\\ardia.exe" })).toStartWith("✓");
+  expect(status("C:\\Missing\\ardia.exe", true, { exists: has })).toStartWith("✗");
+  expect(status("C:\\root\\tools;previous\\ardia.exe", true, { exists: has })).toStartWith("✗");
+  expect(status("C:\\root\\tools;previous\\ardia.exe", true, { exists: (file) => file === "C:\\root\\tools;previous\\ardia.exe" })).toStartWith("✓");
+
+  expect(status("C:\\Tools\\ardia", true, { exists: (file) => file === "C:\\Tools\\ardia.exe", pathext: "" })).toStartWith("✓");
+  expect(status("C:\\Tools\\ardia", true, { exists: (file) => file === "C:\\Tools\\ardia.cmd", pathext: ".COM;.EXE;.BAT;.CMD" })).toStartWith("✓");
+  expect(status("C:\\Tools\\ardia", true, { exists: has, pathext: ".PS1;.CMD" })).toStartWith("✓");
+  expect(status("C:\\Tools\\ardia", true, { exists: (file) => file === "C:\\Tools\\ardia.exe", pathext: ".PS1;.CMD" })).toStartWith("✗");
+  expect(status("C:\\Tools\\ardia.v2", true, { exists: has })).toStartWith("✓");
+  expect(status("C:\\Tools\\ardia.exe", true, { exists: (file) => file === "C:\\Tools\\ardia.exe.cmd" })).toStartWith("✗");
+  expect(status("C:\\Tools\\", true, { exists: has })).toStartWith("✗");
+  expect(windowsExtensions("")).toEqual([".com", ".exe", ".bat", ".cmd"]);
+  expect(windowsExtensions(" ; bad; .PS1 ; .cmd ; .CMD ; no-dot ")).toEqual([".ps1", ".cmd"]);
+  expect(windowsExtensions(" ; bad; no-dot ")).toEqual([".com", ".exe", ".bat", ".cmd"]);
+
+  for (const quoted of ['"C:\\Tools\\ardia.exe"', "'C:\\Tools\\ardia.exe'"]) {
+    expect(status(quoted, true, { exists: has })).toStartWith("✗");
+  }
+  const checked: string[] = [];
+  for (const skipped of [".\\tools\\ardia.exe", "tools\\ardia.exe", "\\tools\\ardia.exe", "C:tools\\ardia.exe", "\\\\server\\share\\ardia.exe", "\\\\?\\UNC\\server\\share\\ardia.exe"]) {
+    expect(status(skipped, true, { exists: (file) => { checked.push(file); return false; } })).toStartWith("✓");
+  }
+  expect(checked).toEqual([]);
+
+  const missingPosix = status("/opt/ardia/bin/missing", false, { exists: has });
+  expect(missingPosix).toStartWith("✗");
+  expect(missingPosix).toContain("executable not found");
+  expect(missingPosix).toContain("run ardia mcp install to update it");
+  expect(status("/opt/ardia/bin/ardia", false, { exists: has })).toStartWith("✓");
+  expect(status("/opt/tools;previous/ardia", false, { exists: has })).toStartWith("✗");
+  expect(status("/opt/tools;previous/ardia", false, { exists: (file) => file === "/opt/tools;previous/ardia" })).toStartWith("✓");
+  for (const quoted of ['"/opt/ardia/bin/ardia"', "'/opt/ardia/bin/ardia'"]) {
+    expect(status(quoted, false, { exists: has })).toStartWith("✗");
+  }
+  for (const blank of ["", "   "]) {
+    expect(status(blank, false, { exists: has })).toStartWith("✗");
+  }
+  for (const relative of ["ardia", "./ardia", "bin/ardia"]) {
+    expect(status(relative, false, { exists: has })).toStartWith("✓");
+  }
+});
+
+posix("status checks real executables, modes, directories, and symlinks on macOS and Linux", () => {
+  const root = scratch();
+  const status = (command: string) => outcomeLine({ client: "claude", name: "Claude Code", path: "/c.json", change: "unchanged", written: false, matches: false, entry: { command, args: ["mcp"] } }, "status", false, false);
+  const decoy = join(root, "tools", "ardia");
+  mkdirSync(dirname(decoy), { recursive: true });
+  writeFileSync(decoy, "");
+  chmodSync(decoy, 0o755);
+
+  const toolDir = join(root, "tools;previous");
+  const tool = join(toolDir, "ardia");
+  expect(status(tool)).toStartWith("✗");
+  expect(status(tool)).toContain("executable not found");
+
+  mkdirSync(tool, { recursive: true });
+  expect(status(tool)).toStartWith("✗");
+  rmSync(tool, { recursive: true, force: true });
+
+  writeFileSync(tool, "");
+  chmodSync(tool, 0o644);
+  expect(status(tool)).toStartWith("✗");
+
+  chmodSync(tool, 0o755);
+  expect(status(tool)).toStartWith("✓");
+  expect(status(`"${tool}"`)).toStartWith("✗");
+
+  const validLink = join(root, "valid-link");
+  symlinkSync(tool, validLink);
+  expect(status(validLink)).toStartWith("✓");
+
+  const brokenLink = join(root, "broken-link");
+  symlinkSync(join(root, "does-not-exist"), brokenLink);
+  expect(status(brokenLink)).toStartWith("✗");
+
+  const plainFile = join(root, "plain");
+  writeFileSync(plainFile, "");
+  chmodSync(plainFile, 0o644);
+  const plainLink = join(root, "plain-link");
+  symlinkSync(plainFile, plainLink);
+  expect(status(plainLink)).toStartWith("✗");
+
+  const loopA = join(root, "loop-a");
+  const loopB = join(root, "loop-b");
+  symlinkSync(loopB, loopA);
+  symlinkSync(loopA, loopB);
+  expect(status(loopA)).toStartWith("✗");
+  expect(status("./tools/ardia")).toStartWith("✓");
+
+  const paths = configs(root);
+  manage(install({ command: tool }), paths, (given) => savedCommand(given, false), false);
+  rmSync(tool);
+  let textOut = "";
+  expect(manageMain({ action: "status", clients: [...CLIENTS], dryRun: false, json: false, command: null, help: false }, (text) => (textOut += text), paths, (given) => savedCommand(given, false))).toBe(0);
+  const statusLines = textOut.trim().split("\n");
+  expect(statusLines).toHaveLength(3);
+  for (const line of statusLines) {
+    expect(line).toStartWith("✗");
+    expect(line).toContain("executable not found");
+  }
+  let jsonOut = "";
+  expect(manageMain({ action: "status", clients: [...CLIENTS], dryRun: false, json: true, command: null, help: false }, (text) => (jsonOut += text), paths, (given) => savedCommand(given, false))).toBe(0);
+  const parsed = JSON.parse(jsonOut) as { success: boolean; action: string; clients: { client: string }[] };
+  expect(parsed.success).toBe(true);
+  expect(parsed.action).toBe("status");
+  expect(parsed.clients.map((item) => item.client)).toEqual([...CLIENTS]);
 });
 
 windows("status checks the exact saved executable after a standalone install moves", () => {
   const root = scratch();
   const status = (command: string) => outcomeLine({ client: "claude", name: "Claude Code", path: "/c.json", change: "unchanged", written: false, matches: false, entry: { command, args: ["mcp"] } }, "status", false, true);
-  const tool = join(root, "tools;previous", "ardia.exe");
+  const toolDir = join(root, "tools;previous");
+  const tool = join(toolDir, "ardia.exe");
+  const withoutExt = join(toolDir, "ardia");
   mkdirSync(join(root, "tools"));
   writeFileSync(join(root, "tools", "ardia.exe"), "");
   expect(status(tool)).toContain("run ardia mcp install");
-  mkdirSync(dirname(tool));
+  mkdirSync(tool, { recursive: true });
+  expect(status(tool)).toStartWith("✗");
+  rmSync(tool, { recursive: true, force: true });
   writeFileSync(tool, "");
   expect(status(tool)).toStartWith("✓");
+  expect(status(`"${tool}"`)).toStartWith("✗");
+  expect(status(withoutExt)).toStartWith("✓");
+  rmSync(tool);
+  expect(status(withoutExt)).toStartWith("✗");
   expect(status(".\\tools\\ardia.exe")).toStartWith("✓");
+});
+
+windows("a managed launcher in a folder with a semicolon is still found", () => {
+  const root = scratch();
+  const self = store(join(root, "ours;v1"));
+  const decoy = join(root, "ours", "ardia.exe");
+  mkdirSync(dirname(decoy), { recursive: true });
+  writeFileSync(decoy, "");
+  const ours = launcher(join(root, "ours;v1", "bin"), "..\\ProgramsV3\\");
+  expect(savedCommand(null, true, installed(self, null))).toBe(ours);
 });
 
 function launcher(folder: string, climb: string): string {

@@ -421,7 +421,11 @@ export class Controller {
   }
 
   sync(): Promise<void | null> {
-    return this.run("Syncing", () => this.syncQuietly());
+    return this.run("Syncing", async () => {
+      if (!this.vault) throw new Error("sign in first");
+      if (!this.vault.unlocked) throw new Error("unlock Cloud Vault first");
+      await this.syncQuietly();
+    });
   }
 
   list(query: string): Summary[] {

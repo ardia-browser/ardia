@@ -1,0 +1,16 @@
+id: saved-folder-by-window-id
+language: rust
+severity: error
+message: A folder's saved ID names it in one window only. Find the open folder with ClosedGroup::open_parent or ClosedGroupInfo::open_copy, which also match the key its copies share.
+files:
+  - crates/state/src/actions/group_ops.rs
+  - crates/state/src/actions/reopen.rs
+rule:
+  any:
+    - pattern: $ENTRY.group.parent_id
+    - pattern: $GROUPS.get(&$SAVED.id)
+constraints:
+  GROUPS:
+    regex: groups$
+  SAVED:
+    regex: ^info$

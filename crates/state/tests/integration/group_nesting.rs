@@ -424,3 +424,145 @@ fn reopening_an_older_copy_keeps_the_live_chromium_group_as_import_target() {
         check_invariants(&w.state);
     }
 }
+
+fn group_in(w: &World, window: &state::WindowId, name: &str) -> state::groups::TabGroup {
+    let mut groups = w.state.groups.values();
+    let found = groups.find(|g| g.name == name && g.window_id == *window);
+    state::groups::TabGroup::clone(found.expect("the group in that window"))
+}
+
+fn restore_hotels_after_its_window_closed(trip_pinned: bool, from_keyboard: bool) {
+    let case = format!("pinned {trip_pinned}, from the keyboard {from_keyboard}");
+    let mut w = World::new();
+    let [here, there] = [w.open(), w.open()];
+    w.set_setting("shareTabsAcrossWindows", true);
+    let hotel = w.open_tab(&here, "https://hotels.example/");
+    let flight = w.open_tab(&here, "https://flights.example/");
+    w.open_tab(&here, "https://last.example/");
+    w.act(Action::GroupTabs {
+        tabs: vec![hotel.clone(), flight],
+        name: "Trip".into(),
+        pinned: trip_pinned,
+    });
+    group(&mut w, &[&hotel], "Hotels");
+
+    let hotels = group_in(&w, &there, "Hotels").id;
+    w.act(Action::CloseGroup { group: hotels });
+    w.act(Action::CloseWindow {
+        window: there.clone(),
+    });
+    assert!(!w.state.windows.contains_key(&there), "{case}");
+
+    if from_keyboard {
+        while !w.state.closed.groups.is_empty() {
+            w.act(Action::ReopenClosed {
+                window: Some(here.clone()),
+            });
+        }
+    } else {
+        let mut closed = w.state.closed.groups.iter();
+        let entry = closed.find(|g| g.group.name == "Hotels");
+        let id = entry.expect("Hotels in Recently Closed").id.clone();
+        w.act(Action::RestoreClosed {
+            id,
+            window: Some(here.clone()),
+        });
+    }
+    check_invariants(&w.state);
+
+    let folders = w.state.groups.values();
+    let named_hotels = folders.filter(|g| g.name == "Hotels").count();
+    assert_eq!(named_hotels, w.state.windows.len(), "{case}");
+    for window in w.state.windows.keys() {
+        let trip = group_in(&w, window, "Trip");
+        let hotels = group_in(&w, window, "Hotels");
+        assert_eq!(hotels.parent_id.as_ref(), Some(&trip.id), "{case}");
+        assert_eq!(hotels.pinned, trip_pinned, "{case}");
+        assert_eq!(trip.tab_ids.len(), 2, "{case}");
+        assert!(
+            hotels.tab_ids.iter().all(|t| trip.tab_ids.contains(t)),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn a_pinned_subfolder_restored_after_its_window_closed_goes_inside_its_open_parent() {
+    for from_keyboard in [false, true] {
+        restore_hotels_after_its_window_closed(true, from_keyboard);
+    }
+}
+
+#[test]
+fn a_shared_subfolder_restored_after_its_window_closed_goes_inside_its_open_parent() {
+    for from_keyboard in [false, true] {
+        restore_hotels_after_its_window_closed(false, from_keyboard);
+    }
+}
+
+#[test]
+fn a_tab_restored_after_its_window_closed_goes_back_into_the_open_pinned_folder() {
+    let mut w = World::new();
+    let [here, there] = [w.open(), w.open()];
+    w.set_setting("shareTabsAcrossWindows", true);
+    let hotel = w.open_tab(&here, "https://hotels.example/");
+    let flight = w.open_tab(&here, "https://flights.example/");
+    w.open_tab(&here, "https://last.example/");
+    w.act(Action::GroupTabs {
+        tabs: vec![hotel, flight],
+        name: "Trip".into(),
+        pinned: true,
+    });
+
+    let removed = group_in(&w, &there, "Trip").tab_ids[1].clone();
+    w.act(Action::CloseTabs {
+        tabs: vec![removed.clone()],
+        last_closes_window: false,
+    });
+    w.act(Action::RemoveClosedPin { tab: removed });
+    w.act(Action::CloseWindow { window: there });
+    w.act(Action::ReopenClosed {
+        window: Some(here.clone()),
+    });
+    check_invariants(&w.state);
+
+    assert_eq!(w.state.groups.len(), 1);
+    assert_eq!(group_in(&w, &here, "Trip").tab_ids.len(), 2);
+}
+
+#[test]
+fn a_subfolder_stays_findable_after_its_parents_copies_are_joined() {
+    let mut w = World::new();
+    let [here, there, third] = [w.open(), w.open(), w.open()];
+    w.set_setting("shareTabsAcrossWindows", true);
+    let hotel = w.open_tab(&here, "https://hotels.example/");
+    let flight = w.open_tab(&here, "https://flights.example/");
+    w.open_tab(&here, "https://last.example/");
+    w.act(Action::GroupTabs {
+        tabs: vec![hotel.clone(), flight],
+        name: "Trip".into(),
+        pinned: false,
+    });
+    group(&mut w, &[&hotel], "Hotels");
+
+    let hotels = group_in(&w, &here, "Hotels").id;
+    w.act(Action::CloseGroup { group: hotels });
+    let moved = group_in(&w, &there, "Trip").id;
+    w.act(Action::MoveGroupToWindow {
+        group: moved,
+        window: here.clone(),
+    });
+    w.act(Action::CloseWindow { window: here });
+    let mut closed = w.state.closed.groups.iter();
+    let entry = closed.find(|g| g.group.name == "Hotels");
+    let id = entry.expect("Hotels in Recently Closed").id.clone();
+    w.act(Action::RestoreClosed {
+        id,
+        window: Some(third.clone()),
+    });
+    check_invariants(&w.state);
+
+    let trip = group_in(&w, &third, "Trip");
+    let hotels = group_in(&w, &third, "Hotels");
+    assert_eq!(hotels.parent_id, Some(trip.id));
+}

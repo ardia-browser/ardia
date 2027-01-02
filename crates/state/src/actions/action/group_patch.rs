@@ -72,6 +72,19 @@ fn rejoin(group: &mut TabGroup, key: &str, was_pinned: bool, open: &OpenCopies, 
     }
 }
 
+fn open_folder(
+    groups: &groups::Groups,
+    id: &GroupId,
+    key: &str,
+    window: &WindowId,
+    profile: &ProfileId,
+) -> Option<GroupId> {
+    let here = |g: &&Arc<TabGroup>| g.window_id == *window && g.profile_id == *profile;
+    let copy = || groups.values().filter(here).find(|g| g.pin_key() == key);
+    let found = groups.get(id).filter(here).or_else(copy);
+    found.map(|g| g.id.clone())
+}
+
 fn take_look(group: &mut TabGroup, from: &TabGroup) {
     group.name = from.name.clone();
     group.icon = from.icon.clone();
@@ -101,15 +114,33 @@ impl Tx<'_> {
 }
 
 impl ClosedGroupInfo {
+    fn saved_key(&self) -> &str {
+        let saved = self.extra.get(CLOSED_KEY).and_then(|key| key.as_str());
+        saved.unwrap_or(self.id.as_str())
+    }
+
+    pub(in crate::actions) fn open_copy(
+        &self,
+        groups: &groups::Groups,
+        window: &WindowId,
+        profile: &ProfileId,
+    ) -> Option<GroupId> {
+        open_folder(groups, &self.id, self.saved_key(), window, profile)
+    }
+
     pub(in crate::actions) fn rejoin_open_copies(
         &self,
         group: &mut TabGroup,
         groups: &groups::Groups,
         ids: &IdGen,
     ) {
-        let saved = self.extra.get(CLOSED_KEY).and_then(|key| key.as_str());
-        let key = saved.unwrap_or(self.id.as_str());
-        rejoin(group, key, self.pinned, &open_copies(groups), ids);
+        rejoin(
+            group,
+            self.saved_key(),
+            self.pinned,
+            &open_copies(groups),
+            ids,
+        );
     }
 
     pub(in crate::actions) fn was_joined_with(&mut self, kept: &GroupId) {
@@ -139,6 +170,39 @@ impl OriginGroup {
     pub(in crate::actions) fn was_joined_with(&mut self, kept: &GroupId) {
         let was = std::mem::replace(&mut self.id, kept.clone());
         self.pin_key.get_or_insert_with(|| was.to_string());
+    }
+}
+
+impl ClosedGroup {
+    fn saved_key<'a>(&'a self, id: &'a GroupId) -> &'a str {
+        let keys = self
+            .extra
+            .get(CLOSED_KEYS)
+            .and_then(|keys| keys.as_object());
+        let saved = keys.and_then(|keys| keys.get(id.as_str())?.as_str());
+        saved.unwrap_or(id.as_str())
+    }
+
+    pub(in crate::actions) fn open_parent(
+        &self,
+        groups: &groups::Groups,
+        window: &WindowId,
+        profile: &ProfileId,
+    ) -> Option<GroupId> {
+        let parent = self.group.parent_id.as_ref()?;
+        open_folder(groups, parent, self.saved_key(parent), window, profile)
+    }
+
+    pub(in crate::actions) fn parent_was_joined_with(&mut self, kept: &GroupId) {
+        let Some(was) = self.group.parent_id.replace(kept.clone()) else {
+            return;
+        };
+        let key = self.saved_key(&was).to_owned();
+        let keys = self.extra.entry(CLOSED_KEYS);
+        let keys = keys.or_insert_with(|| Fields::new().into());
+        if let Some(keys) = keys.as_object_mut() {
+            keys.entry(kept.to_string()).or_insert_with(|| key.into());
+        }
     }
 }
 
@@ -188,15 +252,10 @@ impl TabGroup {
         ids: &'a IdGen,
     ) -> impl FnMut(&mut TabGroup, &GroupId) + 'a {
         let mut restore_chromium_id = Self::chromium_id_restorer(groups, &entry.extra);
-        let saved = entry
-            .extra
-            .get(CLOSED_KEYS)
-            .and_then(|keys| keys.as_object());
         let open = open_copies(groups);
         move |group, original| {
             restore_chromium_id(group, original);
-            let key = saved.and_then(|keys| keys.get(original.as_str())?.as_str());
-            let key = key.unwrap_or(original.as_str());
+            let key = entry.saved_key(original);
             rejoin(group, key, entry.group.pinned, &open, ids);
         }
     }

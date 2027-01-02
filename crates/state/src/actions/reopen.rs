@@ -441,12 +441,8 @@ impl Tx<'_> {
             }
         }
         if let Some(info) = &entry.group {
-            let existing = self
-                .s
-                .groups
-                .get(&info.id)
-                .filter(|g| g.window_id == window)
-                .map(|g| g.id.clone());
+            let profile = self.s.tabs[&id].profile_id.clone();
+            let existing = info.open_copy(&self.s.groups, &window, &profile);
             match existing {
                 Some(group) => {
                     let mut holders = groups::ancestors(&self.s.groups, group.as_str());
@@ -466,7 +462,6 @@ impl Tx<'_> {
                 None if info.auto_ungroup && !info.pinned => {}
                 None => {
                     let gid = TabGroup::reopened_id(&self.s.groups, &info.id, self.ids);
-                    let profile = self.s.tabs[&id].profile_id.clone();
                     let mut group = TabGroup::new(
                         gid.clone(),
                         window.clone(),

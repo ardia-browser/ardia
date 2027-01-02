@@ -107,9 +107,9 @@ impl Tx<'_> {
             }
             let folders = closed.groups.iter_mut();
             for folder in folders.chain(closed.deleted_groups.iter_mut()) {
-                let parent = &mut folder.group.parent_id;
-                if let Some(kept) = parent.as_ref().and_then(|p| joined.get(p)) {
-                    *parent = Some(kept.clone());
+                let parent = folder.group.parent_id.as_ref();
+                if let Some(kept) = parent.and_then(|p| joined.get(p)) {
+                    folder.parent_was_joined_with(kept);
                 }
             }
         }

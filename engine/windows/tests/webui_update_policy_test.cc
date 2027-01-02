@@ -84,6 +84,14 @@ void TestFeedsAndUrls() {
   assert(!ValidPublishedUnder("https://example.test/updates"));
   assert(!ValidPublishedUnder("https:///updates/"));
   assert(!ValidPublishedUnder("https://.example.test/updates/"));
+  assert(!ValidPublishedUnder("https://github..com/f/"));
+  assert(!ValidPublishedUnder("https://-example.com/f/"));
+  assert(!ValidPublishedUnder("https://example-.com/f/"));
+  assert(!ValidPublishedUnder("https://example.-com/f/"));
+  assert(!ValidPublishedUnder("https://example.com./f/"));
+  assert(!ValidPublishedUnder("https://bad_host.com/f/"));
+  assert(ValidPublishedUnder("https://a.feed-2." + std::string(63, 'x') + "/f/"));
+  assert(!ValidPublishedUnder("https://a.feed-2." + std::string(64, 'x') + "/f/"));
   assert(!ValidPublishedUnder("ftp://example.test/updates/"));
   assert(!ValidPublishedUnder("https://example.test//updates/"));
   assert(!ValidPublishedUnder("https://example.test/../updates/"));

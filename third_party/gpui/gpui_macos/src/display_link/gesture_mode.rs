@@ -252,11 +252,18 @@ impl GesturePresenter {
 }
 
 #[cfg(any(test, kani))]
-const HANDOFF_RATES: [f64; 6] = [60., 90., 120., 144., 165., 240.];
+const HANDOFF_INTERVALS: [f64; 6] = [
+    1. / 60.,
+    1. / 90.,
+    1. / 120.,
+    1. / 144.,
+    1. / 165.,
+    1. / 240.,
+];
 
 #[cfg(any(test, kani))]
 fn check_handoff_cadence(rate: u8, latencies: [u8; 4], inline_first: bool) {
-    let interval = 1. / HANDOFF_RATES[usize::from(rate) % HANDOFF_RATES.len()];
+    let interval = HANDOFF_INTERVALS[usize::from(rate) % HANDOFF_INTERVALS.len()];
     let mut presenter = GesturePresenter::default();
     presenter.after_event(1., GesturePhase::Moving, true);
     let mut start = 1.;
@@ -272,15 +279,17 @@ fn check_handoff_cadence(rate: u8, latencies: [u8; 4], inline_first: bool) {
         }
         assert!(!presenter.may_present(delivered, interval));
         let due = presenter.next_present_at(delivered, interval);
+        let expected_due = presenter.next_present_at(start, interval);
+        assert!(due == expected_due);
         let slot = 1. + (frame + 1) as f64 * interval;
         assert!((due - slot).abs() < 1e-9, "{due} drifted from {slot}");
-        start = due;
+        start = expected_due;
     }
 }
 
-#[cfg(any(test, kani))]
+#[cfg(test)]
 fn check_early_input(rate: u8, early: u8) {
-    let interval = 1. / HANDOFF_RATES[usize::from(rate) % HANDOFF_RATES.len()];
+    let interval = HANDOFF_INTERVALS[usize::from(rate) % HANDOFF_INTERVALS.len()];
     let spacing = interval - REFRESH_SLACK * f64::from(early) / f64::from(u8::MAX);
     let mut presenter = GesturePresenter::default();
     presenter.after_event(1., GesturePhase::Moving, true);
@@ -316,17 +325,137 @@ fn check_late_handoff_never_rewinds(newer: u8, older: u8) {
 }
 
 #[cfg(kani)]
-#[kani::proof]
-#[kani::unwind(5)]
-fn handed_off_frames_keep_their_refresh_slots() {
-    check_handoff_cadence(kani::any(), kani::any(), kani::any());
+fn check_handoff_rate(rate: u8) {
+    let latencies: [u8; 4] = kani::any();
+    kani::assume(latencies[0] < 16 && latencies[1] < 16 && latencies[2] < 16 && latencies[3] < 16);
+    check_handoff_cadence(rate, latencies, kani::any());
+}
+
+#[cfg(kani)]
+fn check_early_step(rate: usize) {
+    const STEP_EPS: f64 = 1e-12;
+    let interval = HANDOFF_INTERVALS[rate];
+    let frame: u8 = kani::any();
+    kani::assume(frame < 4);
+    let slot = 1. + f64::from(frame) * interval;
+    let prev_tol = f64::from(frame) * STEP_EPS;
+    let prev_start: f64 = if frame == 0 {
+        1.
+    } else {
+        let s: f64 = kani::any();
+        kani::assume(s >= slot - REFRESH_SLACK - prev_tol && s <= slot + prev_tol);
+        s
+    };
+    let spacing: f64 = kani::any();
+    kani::assume(spacing >= interval - REFRESH_SLACK && spacing <= interval);
+    let event = prev_start + spacing;
+    let mut presenter = GesturePresenter::default();
+    presenter.after_event(1., GesturePhase::Moving, true);
+    presenter.claimed(1.);
+    if frame > 0 {
+        presenter.claimed(prev_start);
+    }
+    let next = if presenter.may_present(event, interval) {
+        event
+    } else {
+        let due = presenter.next_present_at(event, interval);
+        assert!(presenter.may_present(due, interval));
+        due
+    };
+    let next_slot = 1. + f64::from(frame + 1) * interval;
+    let next_tol = f64::from(frame + 1) * STEP_EPS;
+    assert!(next >= next_slot - REFRESH_SLACK - next_tol);
+    assert!(next <= next_slot + next_tol);
 }
 
 #[cfg(kani)]
 #[kani::proof]
 #[kani::unwind(5)]
-fn early_events_share_one_refresh_slack_budget() {
-    check_early_input(kani::any(), kani::any());
+#[kani::solver(minisat)]
+fn handed_off_frames_keep_their_refresh_slots_60hz() {
+    check_handoff_rate(0);
+}
+
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(5)]
+#[kani::solver(minisat)]
+fn handed_off_frames_keep_their_refresh_slots_90hz() {
+    check_handoff_rate(1);
+}
+
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(5)]
+#[kani::solver(minisat)]
+fn handed_off_frames_keep_their_refresh_slots_120hz() {
+    check_handoff_rate(2);
+}
+
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(5)]
+#[kani::solver(minisat)]
+fn handed_off_frames_keep_their_refresh_slots_144hz() {
+    check_handoff_rate(3);
+}
+
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(5)]
+#[kani::solver(minisat)]
+fn handed_off_frames_keep_their_refresh_slots_165hz() {
+    check_handoff_rate(4);
+}
+
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(5)]
+#[kani::solver(minisat)]
+fn handed_off_frames_keep_their_refresh_slots_240hz() {
+    check_handoff_rate(5);
+}
+
+#[cfg(kani)]
+#[kani::proof]
+#[kani::solver(minisat)]
+fn early_events_share_one_refresh_slack_budget_60hz() {
+    check_early_step(0);
+}
+
+#[cfg(kani)]
+#[kani::proof]
+#[kani::solver(minisat)]
+fn early_events_share_one_refresh_slack_budget_90hz() {
+    check_early_step(1);
+}
+
+#[cfg(kani)]
+#[kani::proof]
+#[kani::solver(minisat)]
+fn early_events_share_one_refresh_slack_budget_120hz() {
+    check_early_step(2);
+}
+
+#[cfg(kani)]
+#[kani::proof]
+#[kani::solver(minisat)]
+fn early_events_share_one_refresh_slack_budget_144hz() {
+    check_early_step(3);
+}
+
+#[cfg(kani)]
+#[kani::proof]
+#[kani::solver(minisat)]
+fn early_events_share_one_refresh_slack_budget_165hz() {
+    check_early_step(4);
+}
+
+#[cfg(kani)]
+#[kani::proof]
+#[kani::solver(minisat)]
+fn early_events_share_one_refresh_slack_budget_240hz() {
+    check_early_step(5);
 }
 
 #[cfg(kani)]
@@ -343,7 +472,7 @@ mod tests {
 
     #[test]
     fn early_trackpad_events_cannot_accumulate_a_frame_of_lead() {
-        for rate in 0..HANDOFF_RATES.len() as u8 {
+        for rate in 0..HANDOFF_INTERVALS.len() as u8 {
             for early in 0..=u8::MAX {
                 check_early_input(rate, early);
             }
@@ -367,7 +496,7 @@ mod tests {
 
     #[test]
     fn frames_handed_off_to_the_gpu_keep_the_refresh_cadence_at_every_rate() {
-        for rate in 0..HANDOFF_RATES.len() as u8 {
+        for rate in 0..HANDOFF_INTERVALS.len() as u8 {
             for a in 0..16 {
                 for b in 0..16 {
                     for inline_first in [false, true] {

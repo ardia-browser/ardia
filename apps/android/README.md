@@ -142,6 +142,19 @@ isn't heard (#13833).
 Sort Tabs saves the new order, which the grid keeps. The stacked view orders tabs by last use, so there a sort shows only
 until Tabs opens again (#20528).
 
+## The last tab
+
+With no tabs left, Start is the home screen, as on iPhone. Tabs gives way to it once it has nothing to show: no regular
+tab in any Space, and on the Incognito side no Incognito tab either. That holds for closing, archiving, turning Incognito
+off and leaving a search (#20109). Only Close All Tabs closes the Incognito tabs as well. When only
+Incognito tabs are open, holding + on Start offers Incognito Tabs, which opens them. Start's left button stays as it is.
+Reached this way, Start shows its icon and not the keyboard, also when Home Opens is New Tab.
+
+## History on the start page
+
+Recent History is off for a new install, and iPhone's start page has no such section. A profile that finished onboarding
+or visited a page before this default keeps it on. The first launch saves which one applies, and a saved choice is never changed (#20530).
+
 ## Pictures of tabs
 
 A tab's picture is a file in `files/pictures`. Pictures of Incognito tabs stay in memory (`PictureShelf`), and every

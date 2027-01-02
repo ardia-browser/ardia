@@ -360,7 +360,7 @@ fun DeckTransitionPageBar(browser: Browser, tab: Tab, modifier: Modifier) {
         PageBar(
             model = model,
             recentTabs = emptyList(),
-            onTabs = browser::showDeck,
+            onTabs = browser::showTabs,
             onPickTab = browser::showTab,
             onNewTab = { browser.newTabLike(tab) },
             onCloseTab = { browser.closeTab(tab.id) },

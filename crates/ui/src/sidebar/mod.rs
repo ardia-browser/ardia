@@ -878,7 +878,7 @@ fn empty_divider_align(c: &Chrome, profile: &ProfileId) -> f32 {
 }
 
 fn divider_toolbar_align(c: &Chrome) -> f32 {
-    if c.layout.layout != state::model::EffectiveLayout::Sidebar || c.layout.toolbar <= 0.0 {
+    if c.layout.layout != state::model::EffectiveLayout::Sidebar || c.layout.toolbar_row <= 0.0 {
         return 0.0;
     }
     let full_toolbar_row = theme::layout::toolbar::row(c.state.settings.compact_toolbar).height;

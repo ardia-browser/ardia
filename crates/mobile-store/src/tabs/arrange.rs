@@ -202,7 +202,7 @@ impl TabsData {
                 |opener| opener.space_id.clone(),
             );
         let mut lifecycle = self.to_lifecycle();
-        let transition = lifecycle.apply(TabCommand::Open(OpenTab {
+        let open = OpenTab {
             id: id.clone(),
             scope: if request.is_private {
                 TabScope::Private
@@ -213,7 +213,12 @@ impl TabsData {
             space_id: inherited_space,
             selecting: request.selecting,
             now,
-        }));
+        };
+        let transition = lifecycle.apply(if request.origin == TabOrigin::Link {
+            TabCommand::OpenLink(open)
+        } else {
+            TabCommand::Open(open)
+        });
         let opened = transition.opened.as_ref();
         let is_private = opened.is_some_and(|entry| entry.scope == TabScope::Private);
         let position = opened.map_or(0.0, |entry| entry.position);
@@ -272,6 +277,7 @@ impl TabsData {
             self.touch(touched_id, *ts, delta);
         }
         self.spaces = lifecycle.space_filter;
+        self.openers = lifecycle.openers;
         self.selected_id = transition.selected_id;
         self.find(&tab_id).cloned().unwrap_or(tab)
     }

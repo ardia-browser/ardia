@@ -35,11 +35,7 @@ data class BlockingOverview(
     val blocksTrackers: Boolean,
     val hidesCookieBanners: Boolean,
     val trustedSites: List<String>,
-    val listCount: Int,
-    val ruleCount: Int,
     val isUpdating: Boolean,
-    val isOffline: Boolean,
-    val lastUpdated: Long?,
     val problem: String?,
 )
 
@@ -150,11 +146,7 @@ class AndroidBlocking(context: Context, private val store: CoreStore, private va
             blocksTrackers = chosen.blocksTrackers,
             hidesCookieBanners = chosen.hidesCookieBanners,
             trustedSites = chosen.exemptHosts.sorted(),
-            listCount = listed.enabledLists.size,
-            ruleCount = listed.enabledRuleCount,
             isUpdating = listed.isUpdating,
-            isOffline = listed.isOffline,
-            lastUpdated = listed.lastUpdated,
             problem = (engineState as? ContentBlockerState.Failed)?.message ?: listed.buildError,
         )
     }

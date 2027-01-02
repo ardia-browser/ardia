@@ -342,6 +342,8 @@ fn a_partial_expo_database_imports_what_it_has() {
         .execute_batch(
             "CREATE TABLE preferences (key TEXT, value TEXT);
              INSERT INTO preferences VALUES ('browsing.swipeNavigation', 'off');
+             INSERT INTO preferences VALUES ('blocking.exemptHosts', '[\"a.example\",\"\"]');
+             INSERT INTO preferences VALUES ('filters.selection', 'not a list');
              PRAGMA user_version = 1;",
         )
         .unwrap();
@@ -353,6 +355,35 @@ fn a_partial_expo_database_imports_what_it_has() {
     assert_eq!(
         store.setting(SettingKey::SwipeNavigation),
         SettingValue::Text("disabled".into())
+    );
+    assert_eq!(
+        store.setting(SettingKey::BlockingExemptHosts),
+        SettingValue::Text(r#"["a.example"]"#.into())
+    );
+    let stored = || -> String {
+        store.flush().unwrap();
+        Connection::open(dir.path().join(mobile_store::DATABASE_FILE))
+            .unwrap()
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'blocking.exemptHosts'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(stored(), r#"["a.example",""]"#);
+    let key = SettingKey::BlockingExemptHosts;
+    store
+        .import_setting(key, r#"["b.example",null,"c.example"]"#)
+        .unwrap();
+    assert!(store.import_setting(key, "not a list").is_err());
+    store
+        .set_setting(key, &SettingValue::Text(r#"["c.example"]"#.into()))
+        .unwrap();
+    assert_eq!(stored(), r#"["c.example",null]"#);
+    assert_eq!(
+        store.setting(SettingKey::FilterSelection),
+        SettingValue::Unset
     );
 }
 
@@ -558,6 +589,48 @@ fn a_commit_updates_the_tab_and_records_one_visit_however_often_it_repeats() {
     assert!(next.navigation.can_go_back);
     assert_eq!(store.navigation_of(&tab), Some(next.navigation));
     assert_eq!(visits(&store).len(), 2);
+}
+
+#[test]
+fn typing_another_address_ends_a_run_of_links_and_following_a_link_does_not() {
+    for (shown_before, transition, expected) in [
+        (true, Transition::Link, ["page", "first", "second"]),
+        (true, Transition::Typed, ["page", "second", "first"]),
+        (false, Transition::Typed, ["page", "first", "second"]),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open_store(dir.path());
+        let page = open_tab(&store, "https://start.example/", false);
+        let open_link = |url: &str| {
+            let request = OpenRequest {
+                after: Some(page.clone()),
+                selecting: false,
+                ..OpenRequest::new(url, TabOrigin::Link)
+            };
+            store.apply(TabAction::Open { request }, 2).unwrap();
+        };
+        if shown_before {
+            store
+                .commit_navigation(commit(&page, 1, "https://start.example/", ""))
+                .unwrap();
+        }
+        open_link("https://first.example/");
+        let first = store.deck_order().into_iter().nth(1).unwrap().id;
+        let id = Some(first);
+        store.apply(TabAction::Select { id }, 3).unwrap();
+        store
+            .commit_navigation(NavigationCommit {
+                transition,
+                ..commit(&page, 2, "https://page.example/", "")
+            })
+            .unwrap();
+        open_link("https://second.example/");
+        let order: Vec<String> = store.deck_order().into_iter().map(|t| t.url).collect();
+        assert_eq!(
+            order,
+            expected.map(|name| format!("https://{name}.example/"))
+        );
+    }
 }
 
 #[test]

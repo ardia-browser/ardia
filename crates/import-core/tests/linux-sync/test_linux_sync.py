@@ -1,4 +1,5 @@
 import base64
+import concurrent.futures
 import json
 import os
 import pathlib
@@ -57,16 +58,37 @@ class LinuxSyncVectorTests(unittest.TestCase):
         if compiler is None:
             unavailable('C++ compiler is unavailable')
         cls.scratch = tempfile.TemporaryDirectory(prefix='ardia-linux-sync-')
-        cls.binary = pathlib.Path(cls.scratch.name) / 'linux-sync-vectors'
-        headers = pathlib.Path(cls.scratch.name) / 'headers'
-        (headers / 'ardia/core_rs').mkdir(parents=True)
-        (headers / 'ardia/core_rs/include').symlink_to(CORE_RS / 'crates/engine-ffi/include', target_is_directory=True)
-        library = core_library()
-        sanitize = ['-fsanitize=address,undefined', '-fno-omit-frame-pointer'] if platform.system() == 'Linux' else []
-        built = subprocess.run([compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', '-g', *sanitize, '-I', str(LINUX),
-                                '-I', str(headers), *map(str, SOURCES), '-o', str(cls.binary), *library],
-                               capture_output=True, text=True, timeout=300)
-        assert built.returncode == 0, built.stderr
+        try:
+            cls.binary = pathlib.Path(cls.scratch.name) / 'linux-sync-vectors'
+            headers = pathlib.Path(cls.scratch.name) / 'headers'
+            (headers / 'ardia/core_rs').mkdir(parents=True)
+            (headers / 'ardia/core_rs/include').symlink_to(CORE_RS / 'crates/engine-ffi/include', target_is_directory=True)
+            sanitize = ['-fsanitize=address,undefined', '-fno-omit-frame-pointer'] if platform.system() == 'Linux' else []
+            objects = [pathlib.Path(cls.scratch.name) / f'{idx}-{src.stem}.o' for idx, src in enumerate(SOURCES)]
+
+            def compile_one(pair):
+                src, obj = pair
+                return subprocess.run(
+                    [compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', '-g', *sanitize,
+                     '-I', str(LINUX), '-I', str(headers), '-c', str(src), '-o', str(obj)],
+                    capture_output=True, text=True, timeout=300,
+                )
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(SOURCES) + 1) as pool:
+                lib_future = pool.submit(core_library)
+                obj_futures = [pool.submit(compile_one, pair) for pair in zip(SOURCES, objects)]
+                compiled = [future.result() for future in obj_futures]
+                library = lib_future.result()
+            for done in compiled:
+                assert done.returncode == 0, done.stderr
+            built = subprocess.run(
+                [compiler, '-g', *sanitize, *map(str, objects), '-o', str(cls.binary), *library],
+                capture_output=True, text=True, timeout=300,
+            )
+            assert built.returncode == 0, built.stderr
+        except BaseException:
+            cls.scratch.cleanup()
+            raise
 
     @classmethod
     def tearDownClass(cls):

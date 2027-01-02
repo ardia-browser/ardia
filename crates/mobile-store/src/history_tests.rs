@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use omnibox::suggest::page_key;
 use proptest::prelude::*;
 
 use super::*;
@@ -34,6 +35,14 @@ fn store_of(visits: &[(u8, bool, i64)]) -> Connection {
 fn plan_of(conn: &Connection, sql: &str) -> String {
     let mut statement = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
     let steps = statement.raw_query().mapped(|row| row.get::<_, String>(3));
+    steps.map(Result::unwrap).collect::<Vec<_>>().join("; ")
+}
+
+fn plan_of_params<P: rusqlite::Params>(conn: &Connection, sql: &str, params: P) -> String {
+    let mut statement = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+    let steps = statement
+        .query_map(params, |row| row.get::<_, String>(3))
+        .unwrap();
     steps.map(Result::unwrap).collect::<Vec<_>>().join("; ")
 }
 
@@ -92,6 +101,40 @@ fn expected(conn: &Connection, limit: usize) -> Vec<HistoryRow> {
     rows
 }
 
+fn expected_by_page_key(conn: &Connection, limit: usize) -> Vec<HistoryRow> {
+    let mut by_key: BTreeMap<String, (HistoryRow, bool)> = BTreeMap::new();
+    for visit in newest(conn, u32::MAX).unwrap() {
+        let key = page_key(&visit.url);
+        let non_anchor =
+            !visit.url.contains('#') || !omnibox::suggest::route_of(&visit.url).is_empty();
+        let (row, has_plain) = by_key.entry(key).or_insert((
+            HistoryRow {
+                url: visit.url.clone(),
+                title: String::new(),
+                visits: 0,
+                last_visit_ms: visit.visited_ms,
+            },
+            non_anchor,
+        ));
+        row.visits += 1;
+        if non_anchor && !*has_plain {
+            row.url.clone_from(&visit.url);
+            *has_plain = true;
+        }
+        if row.title.is_empty() {
+            row.title.clone_from(&visit.title);
+        }
+    }
+    let mut rows: Vec<HistoryRow> = by_key.into_values().map(|(row, _)| row).collect();
+    rows.sort_by(|a, b| {
+        b.last_visit_ms
+            .cmp(&a.last_visit_ms)
+            .then_with(|| a.url.cmp(&b.url))
+    });
+    rows.truncate(limit);
+    rows
+}
+
 #[test]
 fn a_site_is_named_as_the_history_row_names_it() {
     for (url, site) in [
@@ -112,6 +155,56 @@ fn a_site_is_named_as_the_history_row_names_it() {
     }
 }
 
+const VARIANT_URLS: &[&str] = &[
+    "https://a.example/page",
+    "https://a.example/page/",
+    "https://a.example/page//",
+    "https://a.example/page#",
+    "https://a.example/page#!",
+    "https://a.example/page#intro",
+    "https://a.example/page/#details",
+    "https://a.example/page//#top",
+    "https://a.example/page#/inbox",
+    "https://a.example/page/#/inbox",
+    "https://a.example/page//#/inbox",
+    "https://a.example/page#/a#b",
+    "https://a.example/page#a#/b",
+    "https://a.example/page#!/settings",
+    "https://a.example/page/#!/settings",
+    "https://a.example/page?tab=1",
+    "https://a.example/page?tab=1#top",
+    "https://a.example/page?tab=1/#top",
+    "https://a.example/other",
+    "https://a.example/other/",
+];
+
+fn store_of_variants(visits: &[(usize, bool, i64)]) -> Connection {
+    let mut conn = Connection::open_in_memory().unwrap();
+    crate::schema::migrate(&mut conn).unwrap();
+    let tx = conn.transaction().unwrap();
+    for (n, (url, titled, at)) in visits.iter().enumerate() {
+        let title = if *titled {
+            format!("Title {n}")
+        } else {
+            String::new()
+        };
+        record(
+            &tx,
+            &VisitInput {
+                url: VARIANT_URLS[*url].to_owned(),
+                title,
+                transition: Transition::Link,
+                space_id: None,
+                visited_ms: *at,
+                is_private: false,
+            },
+        )
+        .unwrap();
+    }
+    tx.commit().unwrap();
+    conn
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(128))]
 
@@ -129,6 +222,197 @@ proptest! {
             prop_assert_eq!(summary_of(&conn, &row.url).unwrap(), Some(row.clone()));
         }
         prop_assert_eq!(summary_of(&conn, "https://missing.example/").unwrap(), None);
+    }
+
+    #[test]
+    fn the_page_key_summary_matches_a_walk_over_every_visit(
+        visits in prop::collection::vec((0usize..VARIANT_URLS.len(), any::<bool>(), 0i64..40), 0..120),
+        limit in 0u32..20,
+    ) {
+        let conn = store_of_variants(&visits);
+        let all = expected_by_page_key(&conn, usize::MAX);
+        prop_assert_eq!(
+            page_key_summary(&conn, limit).unwrap(),
+            expected_by_page_key(&conn, limit as usize)
+        );
+        for url in VARIANT_URLS {
+            let want = all
+                .iter()
+                .find(|row| page_key(&row.url) == page_key(url))
+                .cloned();
+            prop_assert_eq!(page_key_summary_of(&conn, url).unwrap(), want);
+        }
+        prop_assert_eq!(page_key_summary_of(&conn, "https://missing.example/").unwrap(), None);
+    }
+}
+
+#[test]
+fn summary_of_uses_the_url_index_for_anchors_and_spa_routes() {
+    let conn = store_of(&[]);
+    let plain_plan = plan_of_params(
+        &conn,
+        SUMMARY_OF_DOCUMENT,
+        params!["https://a.example/page"],
+    );
+    assert!(plain_plan.contains("visits_url_visited"), "{plain_plan}");
+    assert!(!plain_plan.contains("SCAN visits"), "{plain_plan}");
+
+    let route_plan = plan_of_params(
+        &conn,
+        SUMMARY_OF_ROUTE,
+        params!["https://a.example/page", "#/inbox"],
+    );
+    assert!(route_plan.contains("visits_url_visited"), "{route_plan}");
+    assert!(!route_plan.contains("SCAN visits"), "{route_plan}");
+
+    let bang_route_plan = plan_of_params(
+        &conn,
+        SUMMARY_OF_ROUTE,
+        params!["https://a.example/page", "#!/settings"],
+    );
+    assert!(
+        bang_route_plan.contains("visits_url_visited"),
+        "{bang_route_plan}"
+    );
+    assert!(
+        !bang_route_plan.contains("SCAN visits"),
+        "{bang_route_plan}"
+    );
+}
+
+#[test]
+fn summary_merges_anchors_and_trailing_slashes_while_keeping_spa_routes_separate() {
+    let conn = store_with(&[
+        visit_at(1, "https://a.example/page#intro", "Intro", 10),
+        visit_at(2, "https://a.example/page/", "", 20),
+        visit_at(3, "https://a.example/page#/inbox", "Inbox", 15),
+        visit_at(4, "https://a.example/page/#/inbox", "", 25),
+        visit_at(5, "https://a.example/page#!/settings", "Settings", 18),
+        visit_at(6, "https://a.example/page/#!/settings", "", 30),
+    ]);
+    let rows = page_key_summary(&conn, 10).unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            HistoryRow {
+                url: "https://a.example/page/#!/settings".to_owned(),
+                title: "Settings".to_owned(),
+                visits: 2,
+                last_visit_ms: 30,
+            },
+            HistoryRow {
+                url: "https://a.example/page/#/inbox".to_owned(),
+                title: "Inbox".to_owned(),
+                visits: 2,
+                last_visit_ms: 25,
+            },
+            HistoryRow {
+                url: "https://a.example/page/".to_owned(),
+                title: "Intro".to_owned(),
+                visits: 2,
+                last_visit_ms: 20,
+            },
+        ]
+    );
+    assert_eq!(
+        page_key_summary_of(&conn, "https://a.example/page").unwrap(),
+        Some(rows[2].clone())
+    );
+    assert_eq!(
+        page_key_summary_of(&conn, "https://a.example/page#other").unwrap(),
+        Some(rows[2].clone())
+    );
+    assert_eq!(
+        page_key_summary_of(&conn, "https://a.example/page#/inbox").unwrap(),
+        Some(rows[1].clone())
+    );
+    assert_eq!(
+        page_key_summary_of(&conn, "https://a.example/page#!/settings").unwrap(),
+        Some(rows[0].clone())
+    );
+}
+
+#[test]
+fn summary_preserves_fragment_variants_for_exact_url_deletion() {
+    let one = "https://www.google.com/search?q=secret#one";
+    let two = "https://www.google.com/search?q=secret#two";
+    let mut conn = store_with(&[
+        visit_at(1, one, "secret", 10),
+        visit_at(2, two, "secret", 20),
+    ]);
+    let mut urls = Vec::new();
+    for rows in every_summary(&conn, 10) {
+        let found: Vec<&str> = rows.iter().map(|row| row.url.as_str()).collect();
+        assert_eq!(found, vec![two, one]);
+        urls = rows.into_iter().map(|row| row.url).collect();
+    }
+    let tx = conn.transaction().unwrap();
+    let (removed, _) = delete_urls(&tx, &urls, None).unwrap();
+    tx.commit().unwrap();
+    assert_eq!(removed, 2);
+    assert_eq!(summary(&conn, 10).unwrap(), Vec::<HistoryRow>::new());
+    assert_eq!(
+        page_key_summary(&conn, 10).unwrap(),
+        Vec::<HistoryRow>::new()
+    );
+}
+
+#[test]
+fn page_key_summary_prefers_newest_non_anchor_url_when_anchor_is_newest() {
+    let plain = "https://a.example/alpha";
+    let anchored = "https://a.example/alpha#overview";
+    let conn = store_with(&[
+        visit_at(1, plain, "Alpha", 10),
+        visit_at(2, anchored, "Alpha Overview", 20),
+    ]);
+    let want = HistoryRow {
+        url: plain.to_owned(),
+        title: "Alpha Overview".to_owned(),
+        visits: 2,
+        last_visit_ms: 20,
+    };
+    assert_eq!(page_key_summary(&conn, 10).unwrap(), vec![want.clone()]);
+    assert_eq!(
+        page_key_summary_of(&conn, plain).unwrap(),
+        Some(want.clone())
+    );
+    assert_eq!(page_key_summary_of(&conn, anchored).unwrap(), Some(want));
+}
+
+#[test]
+fn summary_skips_pure_bidi_title_on_newer_variant_and_keeps_summed_visits() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    crate::schema::migrate(&mut conn).unwrap();
+    conn.execute(
+        "INSERT INTO visits (id, url, title, visited_ms, space_id, transition) VALUES (?1, ?2, ?3, ?4, NULL, 'link')",
+        params![1, "https://invoice.example/page#section", "Invoice \u{202e}1234", 10],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO visits (id, url, title, visited_ms, space_id, transition) VALUES (?1, ?2, ?3, ?4, NULL, 'link')",
+        params![2, "https://invoice.example/page/", "\u{202e}\u{2066}", 20],
+    )
+    .unwrap();
+    let expected_row = HistoryRow {
+        url: "https://invoice.example/page/".to_owned(),
+        title: "Invoice 1234".to_owned(),
+        visits: 2,
+        last_visit_ms: 20,
+    };
+    assert_eq!(
+        page_key_summary(&conn, 10).unwrap(),
+        vec![expected_row.clone()]
+    );
+    for query in [
+        "https://invoice.example/page",
+        "https://invoice.example/page/",
+        "https://invoice.example/page#section",
+    ] {
+        assert_eq!(
+            page_key_summary_of(&conn, query).unwrap(),
+            Some(expected_row.clone()),
+            "{query}"
+        );
     }
 }
 

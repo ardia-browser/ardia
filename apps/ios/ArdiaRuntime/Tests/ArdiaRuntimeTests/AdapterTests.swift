@@ -1093,6 +1093,8 @@ struct AdapterRuleTests {
     #expect(SettingsBridge.appValue(.text("off"), for: .telemetrySharing) == .bool(false))
     #expect(SettingsBridge.hosts(SettingsBridge.hostsValue(["a.example", "b.example"])) == ["a.example", "b.example"])
     #expect(SettingsBridge.hosts(.text("not json")) == [])
+    let most = (0..<10_000).map { "a-rather-long-site-name-\($0).example" }
+    #expect(SettingsBridge.hosts(SettingsBridge.hostsValue(most)) == most)
   }
 
   @Test("Errors become short messages with no codes", arguments: [

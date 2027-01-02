@@ -353,7 +353,7 @@ internal class WebViewPage(
 
     override fun close() = engine.close(id)
 
-    override fun load(url: String) {
+    override fun load(url: String, kind: VisitKind) {
         processRecovery.personOpened()
         failedUrl = null
         update { it.copy(failure = null) }
@@ -382,7 +382,7 @@ internal class WebViewPage(
             beginInitialLoad(web)
             return
         }
-        navigate(web, url, VisitKind.Typed)
+        navigate(web, url, kind)
     }
 
     override fun reload() {

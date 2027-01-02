@@ -1,10 +1,14 @@
+pub mod links;
 pub mod position;
 pub mod selection;
 
 mod arrange;
 mod ops;
 
+use std::collections::HashMap;
+
 use crate::archive::AutoArchiveInterval;
+pub use links::{end_of_links, switch_keeps_links};
 pub use position::{POSITION_STEP, end_position, position_between};
 pub use selection::{CloseSide, ReopenFallback, after_close, after_reopen};
 
@@ -117,6 +121,7 @@ pub struct OpenTab {
 #[derive(Clone, Debug, PartialEq)]
 pub enum TabCommand {
     Open(OpenTab),
+    OpenLink(OpenTab),
     Select {
         id: Option<String>,
         now: i64,
@@ -184,6 +189,7 @@ pub struct TabLifecycle {
     pub privates: Vec<TabEntry>,
     pub selected_id: Option<String>,
     pub undo: Vec<Vec<UndoEntry>>,
+    pub openers: HashMap<String, String>,
     pub space_filter: SpaceFilter,
     pub policy: LifecyclePolicy,
 }

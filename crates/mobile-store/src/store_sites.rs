@@ -6,7 +6,7 @@ use omnibox::site_search::CustomSiteSearch;
 
 use crate::hidden_elements::{self, HiddenElement};
 use crate::reading_list::{self, MOST_READING_ITEMS, ReadingItem};
-use crate::settings::{self, StoredSiteSearches, adaptive_dark_sites_from};
+use crate::settings::{self, StoredSiteSearches};
 use crate::{SettingKey, SettingValue, Store, StoreError, StoreResult};
 
 const NIGHT_SHADE_OFF: &str = "disabled";
@@ -20,8 +20,7 @@ fn text_of(value: &SettingValue) -> &str {
 }
 
 fn sites_in(settings: &settings::Settings) -> BTreeMap<String, bool> {
-    adaptive_dark_sites_from(text_of(&settings.get(SettingKey::AdaptiveDarkSites)))
-        .unwrap_or_default()
+    serde_json::from_str(text_of(&settings.get(SettingKey::AdaptiveDarkSites))).unwrap_or_default()
 }
 
 fn adapts_everywhere(settings: &settings::Settings) -> bool {

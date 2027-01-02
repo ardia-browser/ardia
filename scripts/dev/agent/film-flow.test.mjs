@@ -58,6 +58,7 @@ const cli = join(here, "film-flow");
 
 const EXPECTED_SCENARIOS = [
   "settings-page",
+  "settings-tab-keys",
   "sidebar-grain",
   "omnibox",
   "sidebar",

@@ -363,7 +363,7 @@ fun PageLayer(browser: Browser, page: Page?) {
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(tone?.let { Color(it) } ?: scheme.surface))
             Box(Modifier.fillMaxWidth().weight(1f)) {
-                if (page != null) PinchPageHost(page, browser.reading, swipe, browser::showDeck)
+                if (page != null) PinchPageHost(page, browser.reading, swipe, browser::showTabs)
             }
         }
     }
@@ -568,7 +568,7 @@ internal fun BrowsingBar(
                             PageBar(
                                 model = model,
                                 recentTabs = recent,
-                                onTabs = browser::showDeck,
+                                onTabs = browser::showTabs,
                                 onPickTab = browser::showTab,
                                 onNewTab = { browser.newTabLike(tab) },
                                 onCloseTab = { browser.closeTab(tab.id) },

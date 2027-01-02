@@ -3,6 +3,7 @@ package com.ardia.phone
 import android.content.Context
 import com.ardia.browser.SiteOrigin
 import com.ardia.browser.SitePermission
+import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -122,5 +123,98 @@ class SitePermissionStoreTest {
         assertNull(SiteOrigin.of("not a url"))
         assertTrue(SiteOrigin.overlaps(SitePermission.CameraAndMicrophone, setOf(SitePermission.Microphone)))
         assertFalse(SiteOrigin.overlaps(SitePermission.Camera, setOf(SitePermission.Microphone, SitePermission.Location)))
+    }
+
+    @Test
+    fun unreadableEntriesHideOnlyThemselvesAndSurviveRememberAndRevoke() {
+        val odd = listOf(
+            """{"origin":"https://future.example","host":"future.example","permissions":["telepathy"],"grantedAt":1}""",
+            """{"origin":42,"host":"num.example","permissions":["camera"],"grantedAt":1}""",
+            """{"origin":"https://badhost.example","host":["a"],"permissions":["camera"],"grantedAt":1}""",
+            """{"origin":"https://badperms.example","host":"badperms.example","permissions":[{"kind":"camera"}],"grantedAt":1}""",
+            """{"origin":"https://badtime.example","host":"badtime.example","permissions":["camera"],"grantedAt":"soon"}""",
+            "7",
+        )
+        val ok = """{"origin":"https://a.example","host":"a.example","permissions":["camera"],"grantedAt":10}"""
+        preferences.edit().putString(SitePermissionStore.KEY, (odd + ok).joinToString(",", "[", "]")).commit()
+        val sites = store()
+        assertEquals(listOf("https://a.example"), sites.grants.map { it.origin })
+        sites.remember("https://b.example", "b.example", SitePermission.Location)
+        assertEquals(listOf("https://a.example", "https://b.example"), sites.grants.map { it.origin })
+        sites.revoke("https://a.example", null)
+        sites.revoke("https://b.example", null)
+        assertTrue(sites.grants.isEmpty())
+        assertEquals(odd.joinToString(",", "[", "]"), preferences.getString(SitePermissionStore.KEY, null))
+    }
+
+    @Test
+    fun mixedKnownAndUnknownPermissionsSurviveRememberAndRevoke() {
+        preferences.edit().putString(
+            SitePermissionStore.KEY,
+            """[{"origin":"https://meet.example","host":"meet.example","permissions":["camera","telepathy"],"grantedAt":10}]""",
+        ).commit()
+        val sites = store()
+        assertEquals(setOf(SiteCapability.Camera), sites.grants.single().permissions)
+        sites.remember("https://meet.example", "meet.example", SitePermission.Microphone)
+        val afterRemember = JSONArray(checkNotNull(preferences.getString(SitePermissionStore.KEY, null))).getJSONObject(0).getJSONArray("permissions")
+        assertEquals(listOf("camera", "microphone", "telepathy"), (0 until afterRemember.length()).map { afterRemember.getString(it) })
+        sites.revoke("https://meet.example", null)
+        assertTrue(sites.grants.isEmpty())
+        val afterRevoke = JSONArray(checkNotNull(preferences.getString(SitePermissionStore.KEY, null)))
+        assertEquals(1, afterRevoke.length())
+        val kept = afterRevoke.getJSONObject(0)
+        assertEquals("https://meet.example", kept.getString("origin"))
+        val keptPerms = kept.getJSONArray("permissions")
+        assertEquals(listOf("telepathy"), (0 until keptPerms.length()).map { keptPerms.getString(it) })
+        assertTrue(store().grants.isEmpty())
+
+        sites.remember("https://meet.example", "meet.example", SitePermission.Camera)
+        val afterReallow = JSONArray(checkNotNull(preferences.getString(SitePermissionStore.KEY, null)))
+        assertEquals(1, afterReallow.length())
+        val merged = afterReallow.getJSONObject(0)
+        assertEquals("https://meet.example", merged.getString("origin"))
+        val mergedPerms = merged.getJSONArray("permissions")
+        assertEquals(listOf("camera", "telepathy"), (0 until mergedPerms.length()).map { mergedPerms.getString(it) })
+
+        val loadedFuture = """{"origin":"https://meet.example","host":"meet.example","permissions":["telepathy"],"grantedAt":1}"""
+        val otherFuture = """{"origin":"https://other.example","host":"other.example","permissions":["telepathy"],"grantedAt":1}"""
+        preferences.edit().putString(SitePermissionStore.KEY, "[$loadedFuture,$otherFuture]").commit()
+        val reloaded = store()
+        assertTrue(reloaded.grants.isEmpty())
+        reloaded.remember("https://meet.example", "meet.example", SitePermission.Camera)
+        val savedRaw = checkNotNull(preferences.getString(SitePermissionStore.KEY, null))
+        val reloadedArray = JSONArray(savedRaw)
+        val meetEntries = (0 until reloadedArray.length())
+            .map { reloadedArray.getJSONObject(it) }
+            .filter { it.getString("origin") == "https://meet.example" }
+        assertEquals(1, meetEntries.size)
+        val reloadedPerms = meetEntries.single().getJSONArray("permissions")
+        assertEquals(listOf("camera", "telepathy"), (0 until reloadedPerms.length()).map { reloadedPerms.getString(it) })
+        assertTrue(savedRaw.contains(otherFuture))
+    }
+
+    @Test
+    fun grantsPastTheLimitStayStoredAndNonArrayTextIsKept() {
+        val count = SitePermissionStore.LIMIT + 2
+        val seeded = (0 until count).map { index ->
+            """{"origin":"https://s$index.example","host":"s$index.example","permissions":["location"],"grantedAt":$index}"""
+        }
+        preferences.edit().putString(SitePermissionStore.KEY, seeded.joinToString(",", "[", "]")).commit()
+        val sites = store()
+        assertEquals(SitePermissionStore.LIMIT, sites.grants.size)
+        sites.revoke("https://s0.example", null)
+        assertEquals(SitePermissionStore.LIMIT, sites.grants.size)
+        assertTrue(sites.grants.any { it.origin == "https://s200.example" })
+        assertEquals(count - 1, JSONArray(checkNotNull(preferences.getString(SitePermissionStore.KEY, null))).length())
+
+        for (raw in listOf("nope", "{broken", """{"origin":"https://a.example"}""", "\"text\"")) {
+            preferences.edit().putString(SitePermissionStore.KEY, raw).commit()
+            val recovered = store()
+            assertTrue(recovered.grants.isEmpty())
+            recovered.remember("https://a.example", "a.example", SitePermission.Camera)
+            val saved = JSONArray(checkNotNull(preferences.getString(SitePermissionStore.KEY, null)))
+            assertEquals(raw, saved.getString(0))
+            assertEquals(listOf("https://a.example"), store().grants.map { it.origin })
+        }
     }
 }

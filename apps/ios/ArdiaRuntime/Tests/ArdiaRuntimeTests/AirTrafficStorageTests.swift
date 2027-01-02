@@ -1,3 +1,4 @@
+import ArdiaCoreKit
 import ArdiaShell
 import ArdiaTestSupport
 import Foundation
@@ -20,5 +21,16 @@ struct AirTrafficStorageTests {
     for text in ["", " ", "[]", "nope", "{broken", "[1] 2", #"{"id":"a"}"#, #"[{"id":"a"},null,7,"x"]"#] {
       #expect(SimpleAirTrafficMatcher().storedEntries(in: text) == LiveAirTrafficMatcher().storedEntries(in: text))
     }
+  }
+
+  @Test func `site store keeps an unreadable permission entry verbatim through the shared core`() throws {
+    let defaults = ScratchDefaults()
+    let future = #"{ "origin" : "https://future.example", "ratio" : 0.10, "big" : 1e999, "permissions" : ["telepathy"] }"#
+    let readable = #"{"origin":"https://a.example","host":"a.example","permissions":["camera"],"grantedAt":1}"#
+    defaults.set(Data("[\(future),\(readable)]".utf8), forKey: "browsing.sitePermissions")
+    let store = SiteStore(defaults: defaults, storedEntries: { storedListEntries(text: $0) })
+    #expect(store.grants.map(\.origin) == ["https://a.example"])
+    store.revoke(nil, host: "a.example")
+    #expect(defaults.data(forKey: "browsing.sitePermissions") == Data("[\(future)]".utf8))
   }
 }

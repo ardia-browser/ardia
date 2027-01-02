@@ -161,4 +161,134 @@ struct SiteStoreTests {
     #expect(SiteStore.normalize(String(repeating: "a", count: 300)) == "")
     #expect(SiteStore.normalize(" www.Example.org. ") == "example.org")
   }
+
+  @Test func unreadablePermissionEntryHidesOnlyItselfAndSurvivesAllowAndRevoke() throws {
+    let futureOnly = #"{"grantedAt":1,"host":"future.example","origin":"https://future.example","permissions":["telepathy"]}"#
+    let badOrigin = #"{"grantedAt":1,"host":"empty.example","origin":"","permissions":["camera"]}"#
+    let badType = #"{"grantedAt":"soon","host":"bad.example","origin":"https://bad.example","permissions":["camera"]}"#
+    let valid = #"{"grantedAt":10,"host":"meet.google.com","origin":"https://meet.google.com","permissions":["camera"]}"#
+    defaults.set(Data("[\(futureOnly),\(valid),\(badOrigin),7,\(badType)]".utf8), forKey: "browsing.sitePermissions")
+    let store = SiteStore(defaults: defaults, now: { Date(timeIntervalSince1970: 20) })
+    #expect(store.grants.map(\.host) == ["meet.google.com"])
+    #expect(store.allows([.camera], origin: "https://meet.google.com"))
+    store.allow([.location], origin: "https://maps.example", host: "maps.example")
+    #expect(store.grants.map(\.host) == ["maps.example", "meet.google.com"])
+    store.revoke(nil, host: "meet.google.com")
+    store.revoke(nil, host: "maps.example")
+    #expect(store.grants.isEmpty)
+    let saved = String(decoding: try #require(defaults.data(forKey: "browsing.sitePermissions")), as: UTF8.self)
+    #expect(saved == "[\(futureOnly),\(badOrigin),7,\(badType)]")
+  }
+
+  @Test func mixedKnownAndUnknownPermissionsSurviveAllowAndRevoke() throws {
+    let mixed = #"{"grantedAt":10,"host":"meet.google.com","origin":"https://meet.google.com","permissions":["camera","telepathy"]}"#
+    defaults.set(Data("[\(mixed)]".utf8), forKey: "browsing.sitePermissions")
+    let store = SiteStore(defaults: defaults, now: { Date(timeIntervalSince1970: 20) })
+    #expect(store.permissions(for: "meet.google.com") == [.camera])
+    store.allow([.microphone], origin: "https://meet.google.com", host: "meet.google.com")
+    let allowData = try #require(defaults.data(forKey: "browsing.sitePermissions"))
+    let afterAllow = try #require(try JSONSerialization.jsonObject(with: allowData) as? [[String: Any]])
+    #expect((afterAllow.first?["permissions"] as? [String]) == ["camera", "microphone", "telepathy"])
+    store.revoke(.camera, host: "meet.google.com")
+    store.revoke(.microphone, host: "meet.google.com")
+    #expect(store.grants.isEmpty)
+    let revokeData = try #require(defaults.data(forKey: "browsing.sitePermissions"))
+    let afterRevoke = try #require(try JSONSerialization.jsonObject(with: revokeData) as? [[String: Any]])
+    #expect(afterRevoke.count == 1)
+    #expect((afterRevoke.first?["origin"] as? String) == "https://meet.google.com")
+    #expect((afterRevoke.first?["permissions"] as? [String]) == ["telepathy"])
+    #expect(SiteStore(defaults: defaults).grants.isEmpty)
+  }
+
+  @Test func allowingOnFutureOnlyOriginMergesIntoSingleEntry() throws {
+    let mixed = #"{"grantedAt":10,"host":"meet.example","origin":"https://meet.example","permissions":["camera","telepathy"]}"#
+    defaults.set(Data("[\(mixed)]".utf8), forKey: "browsing.sitePermissions")
+    let store = SiteStore(defaults: defaults, now: { Date(timeIntervalSince1970: 20) })
+    store.revoke(nil, host: "meet.example")
+    #expect(store.grants.isEmpty)
+    store.allow([.camera], origin: "https://meet.example", host: "meet.example")
+    let afterReallowData = try #require(defaults.data(forKey: "browsing.sitePermissions"))
+    let afterReallow = try #require(try JSONSerialization.jsonObject(with: afterReallowData) as? [[String: Any]])
+    #expect(afterReallow.count == 1)
+    #expect((afterReallow.first?["origin"] as? String) == "https://meet.example")
+    #expect((afterReallow.first?["permissions"] as? [String]) == ["camera", "telepathy"])
+
+    let loadedFuture = #"{"grantedAt":1,"host":"meet.example","origin":"https://meet.example","permissions":["telepathy"]}"#
+    let otherFuture = #"{"grantedAt":1,"host":"other.example","origin":"https://other.example","permissions":["telepathy"]}"#
+    defaults.set(Data("[\(loadedFuture),\(otherFuture)]".utf8), forKey: "browsing.sitePermissions")
+    let reloaded = SiteStore(defaults: defaults, now: { Date(timeIntervalSince1970: 30) })
+    #expect(reloaded.grants.isEmpty)
+    reloaded.allow([.camera], origin: "https://meet.example", host: "meet.example")
+    let reloadedData = try #require(defaults.data(forKey: "browsing.sitePermissions"))
+    let reloadedList = try #require(try JSONSerialization.jsonObject(with: reloadedData) as? [[String: Any]])
+    let meetEntries = reloadedList.filter { ($0["origin"] as? String) == "https://meet.example" }
+    #expect(meetEntries.count == 1)
+    #expect((meetEntries.first?["permissions"] as? [String]) == ["camera", "telepathy"])
+    let savedText = String(decoding: reloadedData, as: UTF8.self)
+    #expect(savedText.contains(otherFuture))
+  }
+
+  @Test func unreadableSiteSettingsHideOnlyThemselvesAndSurviveUpdates() throws {
+    let raw = #"{"example.com":{"pageZoom":1.25},"future.example":42,"onlyfuture.example":{"readerFont":"serif"},"v2.example":["v2"]}"#
+    defaults.set(Data(raw.utf8), forKey: "browsing.sites")
+    let store = SiteStore(defaults: defaults)
+    #expect(store.sites == ["example.com": SiteEntry(pageZoom: 1.25)])
+    store.update("other.example", isPrivate: false) { $0.desktopSite = true }
+    store.update("example.com", isPrivate: false) { $0.pageZoom = nil }
+    store.update("other.example", isPrivate: false) { $0.desktopSite = nil }
+    #expect(store.sites.isEmpty)
+    let savedData = try #require(defaults.data(forKey: "browsing.sites"))
+    let saved = try #require(try JSONSerialization.jsonObject(with: savedData) as? [String: Any])
+    #expect(saved["future.example"] as? Int == 42)
+    #expect(saved["v2.example"] as? [String] == ["v2"])
+    #expect((saved["onlyfuture.example"] as? [String: String]) == ["readerFont": "serif"])
+    #expect(saved["example.com"] == nil)
+    #expect(saved["other.example"] == nil)
+  }
+
+  @Test func overflowAndCorruptTopLevelStorageAreHandledCleanly() throws {
+    for corrupt in ["nope", "{broken", "[1,2]", "42"] {
+      defaults.set(Data(corrupt.utf8), forKey: "browsing.sites")
+      let store = SiteStore(defaults: defaults)
+      #expect(store.sites.isEmpty)
+      store.setNightShade(.always, for: "example.com", isPrivate: false)
+      #expect(SiteStore(defaults: defaults).nightShade(for: "example.com", isPrivate: false, default: .disabled) == .always)
+    }
+
+    for raw in ["nope", "{broken", #"{"origin":"https://a.example"}"#] {
+      defaults.set(Data(raw.utf8), forKey: "browsing.sitePermissions")
+      let store = SiteStore(defaults: defaults, now: { Date(timeIntervalSince1970: 1) })
+      #expect(store.grants.isEmpty)
+      store.allow([.camera], origin: "https://a.example", host: "a.example")
+      let rawData = try #require(defaults.data(forKey: "browsing.sitePermissions"))
+      let list = try #require(try JSONSerialization.jsonObject(with: rawData) as? [Any])
+      #expect(list.first as? String == raw)
+      #expect(SiteStore(defaults: defaults).grants.map(\.origin) == ["https://a.example"])
+    }
+
+    let extraGrants = (0..<(SiteStore.grantLimit + 2)).map { index in
+      #"{"grantedAt":\#(index),"host":"s\#(index).example","origin":"https://s\#(index).example","permissions":["location"]}"#
+    }
+    defaults.set(Data("[\(extraGrants.joined(separator: ","))]".utf8), forKey: "browsing.sitePermissions")
+    let grantStore = SiteStore(defaults: defaults, now: { Date(timeIntervalSince1970: 999) })
+    #expect(grantStore.grants.count == SiteStore.grantLimit)
+    grantStore.revoke(nil, host: "s0.example")
+    #expect(grantStore.grants.count == SiteStore.grantLimit)
+    #expect(grantStore.grants.contains { $0.host == "s200.example" })
+    let grantsData = try #require(defaults.data(forKey: "browsing.sitePermissions"))
+    let storedGrants = try #require(try JSONSerialization.jsonObject(with: grantsData) as? [Any])
+    #expect(storedGrants.count == SiteStore.grantLimit + 1)
+
+    let extraSites = (0..<(SiteStore.siteLimit + 2)).map { index in
+      #""s\#(String(format: "%03d", index)).example":{"desktopSite":true}"#
+    }
+    defaults.set(Data("{\(extraSites.joined(separator: ","))}".utf8), forKey: "browsing.sites")
+    let siteStore = SiteStore(defaults: defaults)
+    #expect(siteStore.sites.count == SiteStore.siteLimit)
+    siteStore.update("s000.example", isPrivate: false) { $0.pageZoom = 1.5 }
+    let sitesData = try #require(defaults.data(forKey: "browsing.sites"))
+    let storedSites = try #require(try JSONSerialization.jsonObject(with: sitesData) as? [String: Any])
+    #expect(storedSites.count == SiteStore.siteLimit + 2)
+    #expect(storedSites["s501.example"] != nil)
+  }
 }

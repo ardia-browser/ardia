@@ -57,7 +57,7 @@ public final class LiveSettings: SettingsServices {
 
   public init(
     runtime: CoreRuntime, sync: SyncCoordinator, vault: LiveLoginVault, bundledLists: [String], offers: SettingsOffers,
-    customLists: CustomFilterLists = .standard(), sites: SiteStore = SiteStore()
+    customLists: CustomFilterLists = .standard(), sites: SiteStore = SiteStore(storedEntries: { storedListEntries(text: $0) })
   ) {
     self.runtime = runtime
     coordinator = sync

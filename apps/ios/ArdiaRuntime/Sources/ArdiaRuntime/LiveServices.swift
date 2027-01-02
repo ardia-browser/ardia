@@ -60,7 +60,7 @@ public final class LiveServices {
     self.sync = sync
     self.deckSource = deckSource
     self.vault = vault
-    let sites = SiteStore()
+    let sites = SiteStore(storedEntries: { storedListEntries(text: $0) })
     let nightShade = NightShadeController.live(sites: sites, runtime: runtime, web: web, model: model)
     self.sites = sites
     self.nightShade = nightShade

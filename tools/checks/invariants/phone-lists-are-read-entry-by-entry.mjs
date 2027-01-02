@@ -5,7 +5,6 @@ import { read, root, withoutComments } from "../../../scripts/lib/gpui-source.mj
 
 const READS_WHOLE_LIST = {
   "apps/ios/ArdiaRuntime/Sources/ArdiaRuntime/CustomFilterLists.swift": 1,
-  "apps/ios/ArdiaUI/Sources/ArdiaShell/Core/SiteStore.swift": 2,
   "mobile/shared/android/src/main/java/com/ardia/blocking/FilterLists.kt": 1,
 };
 const wholeLists = (code) =>

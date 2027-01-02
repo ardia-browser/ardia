@@ -65,27 +65,52 @@ public final class SiteStore {
   public static let grantLimit = 200
   nonisolated static let longestHost = 253
 
+  private struct GrantEntry {
+    var text: String
+    var grant: SiteGrant?
+    var futureOrigin: String? = nil
+    var unknownPermissions: [String] = []
+  }
+
+  private struct RawSiteGrant: Codable {
+    var origin: String
+    var host: String
+    var permissions: [String]
+    var grantedAt: Date?
+  }
+
   public private(set) var sites: [String: SiteEntry]
   public private(set) var grants: [SiteGrant]
   public private(set) var revision = 0
   private var privateSites: [String: SiteEntry] = [:]
 
+  @ObservationIgnored private var keptSiteEntries: [String: String]
+  @ObservationIgnored private var grantEntries: [GrantEntry]
   @ObservationIgnored private let defaults: UserDefaults
   @ObservationIgnored private let now: () -> Date
 
-  public init(defaults: UserDefaults = UserDefaults(suiteName: SiteStore.suiteName) ?? .standard, now: @escaping () -> Date = Date.init) {
+  public init(
+    defaults: UserDefaults = UserDefaults(suiteName: SiteStore.suiteName) ?? .standard,
+    now: @escaping () -> Date = Date.init,
+    storedEntries: (String) -> [String] = SiteStore.splitEntries
+  ) {
     self.defaults = defaults
     self.now = now
     let decoder = JSONDecoder()
-    let storedSites = defaults.data(forKey: Self.sitesKey).flatMap { try? decoder.decode([String: SiteEntry].self, from: $0) } ?? [:]
-    var cleanSites: [String: SiteEntry] = [:]
-    for (host, entry) in storedSites {
-      let key = Self.normalize(host)
-      if !key.isEmpty, !entry.isEmpty, cleanSites.count < Self.siteLimit { cleanSites[key] = entry }
+    let loadedSites = Self.loadSites(from: defaults.data(forKey: Self.sitesKey), decoder: decoder)
+    sites = loadedSites.0
+    keptSiteEntries = loadedSites.1
+    let loadedGrants = Self.loadGrants(from: defaults.data(forKey: Self.permissionsKey), decoder: decoder, storedEntries: storedEntries)
+    grantEntries = loadedGrants
+    grants = Self.shownGrants(loadedGrants)
+  }
+
+  nonisolated public static func splitEntries(_ text: String) -> [String] {
+    guard !text.allSatisfy(\.isWhitespace) else { return [] }
+    let list = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [Any] ?? [text]
+    return list.compactMap { entry in
+      (try? JSONSerialization.data(withJSONObject: entry, options: [.fragmentsAllowed, .sortedKeys, .withoutEscapingSlashes])).map { String(decoding: $0, as: UTF8.self) }
     }
-    sites = cleanSites
-    let storedGrants = defaults.data(forKey: Self.permissionsKey).flatMap { try? decoder.decode([SiteGrant].self, from: $0) } ?? []
-    grants = Self.sorted(Array(storedGrants.filter { !$0.permissions.isEmpty && !$0.origin.isEmpty }.prefix(Self.grantLimit)))
   }
 
   nonisolated public static func normalize(_ host: String) -> String {
@@ -143,9 +168,7 @@ public final class SiteStore {
     var next = sites
     next[key] = value.isEmpty ? nil : value
     if next.count > Self.siteLimit, let drop = next.keys.sorted().first(where: { $0 != key }) { next[drop] = nil }
-    sites = next
-    revision += 1
-    if let data = try? JSONEncoder().encode(next) { defaults.set(data, forKey: Self.sitesKey) }
+    saveSites(next)
   }
 
   public func permissions(for host: String) -> [SitePermissionKind] {
@@ -162,37 +185,155 @@ public final class SiteStore {
 
   public func allow(_ granted: Set<SitePermissionKind>, origin: String, host: String) {
     guard !granted.isEmpty, !origin.isEmpty, !Self.normalize(host).isEmpty else { return }
-    var next = grants
-    if let index = next.firstIndex(where: { $0.origin == origin }) {
-      next[index].permissions.formUnion(granted)
-      next[index].grantedAt = now()
+    var next = grantEntries
+    let visible = Array(next.indices.filter { next[$0].grant != nil }.prefix(Self.grantLimit))
+    if let existing = next.firstIndex(where: { $0.grant?.origin == origin }), var grant = next[existing].grant {
+      grant.permissions.formUnion(granted)
+      grant.grantedAt = now()
+      let unknown = next[existing].unknownPermissions
+      guard let text = Self.encodeGrant(grant, unknownPermissions: unknown) else { return }
+      let entry = GrantEntry(text: text, grant: grant, unknownPermissions: unknown)
+      if visible.contains(existing) {
+        next[existing] = entry
+      } else {
+        next.remove(at: existing)
+        if let oldest = visible.min(by: { next[$0].grant!.grantedAt < next[$1].grant!.grantedAt }) {
+          next[oldest] = entry
+        } else {
+          next.append(entry)
+        }
+      }
     } else {
-      next.append(SiteGrant(origin: origin, host: host.lowercased(), permissions: granted, grantedAt: now()))
+      var unknown: [String] = []
+      for item in next where item.grant == nil && item.futureOrigin == origin {
+        for name in item.unknownPermissions where !unknown.contains(name) {
+          unknown.append(name)
+        }
+      }
+      let grant = SiteGrant(origin: origin, host: host.lowercased(), permissions: granted, grantedAt: now())
+      guard let text = Self.encodeGrant(grant, unknownPermissions: unknown) else { return }
+      let entry = GrantEntry(text: text, grant: grant, unknownPermissions: unknown)
+      next.removeAll { $0.grant == nil && $0.futureOrigin == origin }
+      let remainingVisible = Array(next.indices.filter { next[$0].grant != nil }.prefix(Self.grantLimit))
+      if remainingVisible.count >= Self.grantLimit,
+        let oldest = remainingVisible.min(by: { next[$0].grant!.grantedAt < next[$1].grant!.grantedAt })
+      {
+        next[oldest] = entry
+      } else {
+        next.append(entry)
+      }
     }
-    if next.count > Self.grantLimit, let oldest = next.filter({ $0.origin != origin }).min(by: { $0.grantedAt < $1.grantedAt }) {
-      next.removeAll { $0.origin == oldest.origin }
-    }
-    save(next)
+    saveGrants(next)
   }
 
   public func revoke(_ kind: SitePermissionKind?, host: String) {
     let key = Self.normalize(host)
     guard !key.isEmpty else { return }
-    var next: [SiteGrant] = []
-    for var grant in grants {
-      if Self.normalize(grant.host) == key {
-        if let kind { grant.permissions.remove(kind) } else { grant.permissions.removeAll() }
+    let visible = Set(grantEntries.indices.filter { grantEntries[$0].grant != nil }.prefix(Self.grantLimit))
+    var changed = false
+    var next: [GrantEntry] = []
+    next.reserveCapacity(grantEntries.count)
+    for (index, entry) in grantEntries.enumerated() {
+      guard visible.contains(index), var grant = entry.grant, Self.normalize(grant.host) == key else {
+        next.append(entry)
+        continue
       }
-      if !grant.permissions.isEmpty { next.append(grant) }
+      let before = grant.permissions
+      if let kind { grant.permissions.remove(kind) } else { grant.permissions.removeAll() }
+      guard grant.permissions != before else {
+        next.append(entry)
+        continue
+      }
+      changed = true
+      if grant.permissions.isEmpty {
+        if !entry.unknownPermissions.isEmpty, let text = Self.encodeGrant(grant, unknownPermissions: entry.unknownPermissions) {
+          next.append(GrantEntry(text: text, grant: nil, futureOrigin: grant.origin, unknownPermissions: entry.unknownPermissions))
+        }
+      } else if let text = Self.encodeGrant(grant, unknownPermissions: entry.unknownPermissions) {
+        next.append(GrantEntry(text: text, grant: grant, unknownPermissions: entry.unknownPermissions))
+      }
     }
-    guard next != grants else { return }
-    save(next)
+    guard changed else { return }
+    saveGrants(next)
   }
 
-  private func save(_ next: [SiteGrant]) {
-    grants = Self.sorted(next)
+  private func saveSites(_ next: [String: SiteEntry]) {
+    sites = next
     revision += 1
-    if let data = try? JSONEncoder().encode(grants) { defaults.set(data, forKey: Self.permissionsKey) }
+    keptSiteEntries = keptSiteEntries.filter { key, _ in next[Self.normalize(key)] == nil }
+    let encoder = JSONEncoder()
+    var pairs = keptSiteEntries
+    for (host, entry) in next {
+      if let data = try? encoder.encode(entry) {
+        pairs[host] = String(decoding: data, as: UTF8.self)
+      }
+    }
+    let body = pairs.keys.sorted().compactMap { key -> String? in
+      guard let keyData = try? encoder.encode(key), let value = pairs[key] else { return nil }
+      return "\(String(decoding: keyData, as: UTF8.self)):\(value)"
+    }.joined(separator: ",")
+    defaults.set(Data("{\(body)}".utf8), forKey: Self.sitesKey)
+  }
+
+  private func saveGrants(_ next: [GrantEntry]) {
+    grantEntries = next
+    grants = Self.shownGrants(next)
+    revision += 1
+    defaults.set(Data("[\(next.map(\.text).joined(separator: ","))]".utf8), forKey: Self.permissionsKey)
+  }
+
+  private static func loadSites(from data: Data?, decoder: JSONDecoder) -> ([String: SiteEntry], [String: String]) {
+    guard let data, let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return ([:], [:]) }
+    var clean: [String: SiteEntry] = [:]
+    var kept: [String: String] = [:]
+    for rawHost in object.keys.sorted() {
+      guard let rawValue = object[rawHost],
+        let valueData = try? JSONSerialization.data(withJSONObject: rawValue, options: [.fragmentsAllowed, .sortedKeys, .withoutEscapingSlashes])
+      else { continue }
+      let valueText = String(decoding: valueData, as: UTF8.self)
+      let key = normalize(rawHost)
+      if !key.isEmpty, rawValue is [String: Any], let entry = try? decoder.decode(SiteEntry.self, from: valueData), !entry.isEmpty {
+        if clean[key] == nil, clean.count < siteLimit {
+          clean[key] = entry
+        } else if clean[key] == nil {
+          kept[rawHost] = valueText
+        }
+      } else {
+        kept[rawHost] = valueText
+      }
+    }
+    return (clean, kept)
+  }
+
+  private static func loadGrants(from data: Data?, decoder: JSONDecoder, storedEntries: (String) -> [String]) -> [GrantEntry] {
+    guard let data else { return [] }
+    var seen = Set<String>()
+    return storedEntries(String(decoding: data, as: UTF8.self)).compactMap { text in
+      guard let raw = try? decoder.decode(RawSiteGrant.self, from: Data(text.utf8)), !raw.origin.isEmpty else {
+        return GrantEntry(text: text, grant: nil)
+      }
+      let known = Set(raw.permissions.compactMap(SitePermissionKind.init(rawValue:)))
+      let unknown = raw.permissions.filter { SitePermissionKind(rawValue: $0) == nil }
+      if known.isEmpty {
+        if !unknown.isEmpty {
+          return GrantEntry(text: text, grant: nil, futureOrigin: raw.origin, unknownPermissions: unknown)
+        }
+        return GrantEntry(text: text, grant: nil)
+      }
+      guard seen.insert(raw.origin).inserted else { return nil }
+      let grant = SiteGrant(origin: raw.origin, host: raw.host, permissions: known, grantedAt: raw.grantedAt ?? .distantPast)
+      return GrantEntry(text: text, grant: grant, unknownPermissions: unknown)
+    }
+  }
+
+  private static func shownGrants(_ entries: [GrantEntry]) -> [SiteGrant] {
+    sorted(Array(entries.compactMap(\.grant).prefix(grantLimit)))
+  }
+
+  private static func encodeGrant(_ grant: SiteGrant, unknownPermissions: [String]) -> String? {
+    let permissions = SitePermissionKind.allCases.filter(grant.permissions.contains).map(\.rawValue) + unknownPermissions
+    let raw = RawSiteGrant(origin: grant.origin, host: grant.host, permissions: permissions, grantedAt: grant.grantedAt)
+    return (try? JSONEncoder().encode(raw)).map { String(decoding: $0, as: UTF8.self) }
   }
 
   private static func sorted(_ list: [SiteGrant]) -> [SiteGrant] {

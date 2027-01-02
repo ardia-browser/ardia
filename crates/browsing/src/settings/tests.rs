@@ -252,6 +252,68 @@ fn site_searches_over_the_visible_limit_survive_a_removal() {
 }
 
 #[test]
+fn removing_site_searches_drops_every_copy_and_nothing_else_from_any_short_list() {
+    use omnibox::site_search::MAX_CUSTOM_SITE_SEARCHES;
+
+    let entry = |id: &str, keyword: &str, scheme: &str| {
+        format!(
+            r#"{{"id":"{id}","name":"Docs","keyword":"{keyword}","url":"{scheme}://docs.example/?q=%s"}}"#
+        )
+    };
+    let choices = [
+        (entry("a", "one", "https"), Some("a")),
+        (entry(" a ", "two", "https"), Some("a")),
+        (entry("b", "one", "https"), Some("b")),
+        (entry("b", "two", "https"), Some("b")),
+        (entry("c", "three", "https"), Some("c")),
+        (entry("a", "one", "future"), None),
+        ("null".to_owned(), None),
+    ];
+    let others: Vec<_> = (0..MAX_CUSTOM_SITE_SEARCHES - 1)
+        .map(|i| (entry(&format!("s{i}"), &format!("docs{i}"), "https"), None))
+        .collect();
+    for (before, longest) in [(&[][..], 4), (&others[..], 2)] {
+        for length in 0..=longest {
+            for mut code in 0..choices.len().pow(length) {
+                let mut stored: Vec<_> = before.iter().collect();
+                for _ in 0..length {
+                    stored.push(&choices[code % choices.len()]);
+                    code /= choices.len();
+                }
+                let texts = |removed: &[&str]| -> Vec<&str> {
+                    let left = stored
+                        .iter()
+                        .filter(|(_, id)| id.is_none_or(|id| !removed.contains(&id)));
+                    left.map(|(text, _)| text.as_str()).collect()
+                };
+                let raw = format!("[{}]", texts(&[]).join(","));
+                let sites = super::StoredSiteSearches::read(&raw).unwrap().sites();
+                for removed in [&[][..], &["a"], &["b"], &["c"], &["a", "b", "c"]] {
+                    if removed.len() == 1 && sites.iter().all(|site| site.id != removed[0]) {
+                        continue;
+                    }
+                    let shown = |id: &&str| sites.iter().any(|site| site.id == **id);
+                    let removed: Vec<_> = removed.iter().copied().filter(shown).collect();
+                    let mut left = sites.clone();
+                    left.retain(|site| !removed.contains(&site.id.as_str()));
+                    let saved = super::StoredSiteSearches::read(&raw).unwrap();
+                    let saved = saved.saving(&left).unwrap();
+                    let mut entries: Vec<&serde_json::value::RawValue> =
+                        serde_json::from_str(&saved).unwrap();
+                    entries.sort_by_key(|entry| entry.get());
+                    let entries: Vec<_> = entries.iter().map(|entry| entry.get()).collect();
+                    let mut expected = texts(&removed);
+                    expected.sort_unstable();
+                    assert_eq!(entries, expected, "{raw} without {removed:?}");
+                    let next = super::StoredSiteSearches::read(&saved).unwrap().sites();
+                    assert!(left.iter().all(|site| next.contains(site)), "{raw}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn every_setting_that_holds_a_list_reads_it_entry_by_entry() {
     let whole: Vec<_> = SettingKey::ALL
         .iter()

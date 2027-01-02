@@ -4789,9 +4789,12 @@
     {
       "id": "mobile-core:customSiteSearches",
       "source": "phone-legacy",
-      "guard": "Imported site searches must fit a 256 KiB array. Only the first 100 readable searches with distinct IDs and shortcuts and valid HTTP(S) templates can become active. Configured engines keep their shortcuts. Editing the list preserves unreadable entries.",
+      "guard": "Imported site searches must fit a 256 KiB array. Only the first 100 readable searches with distinct IDs and shortcuts and valid HTTP(S) templates can become active. Configured engines keep their shortcuts. Editing the list preserves unreadable entries, and removing a search removes every readable copy with its ID.",
       "checks": [
         "crates/browsing/src/settings/site_searches.rs#pub fn read(",
+        "crates/browsing/src/settings/site_searches.rs#pub fn saving(",
+        "crates/browsing/src/settings/tests.rs#fn removing_site_searches_drops_every_copy_and_nothing_else_from_any_short_list(",
+        "crates/mobile-store/tests/integration/sites.rs#fn a_removed_search_stays_gone_after_a_restart_when_its_list_held_it_twice(",
         "crates/omnibox/src/site_search.rs#pub fn readable_site_searches",
         "crates/mobile-store/tests/integration/sites.rs#fn an_unreadable_site_search_hides_only_itself_and_survives_every_save(",
         "crates/mobile/src/browsing_tests.rs#fn recovered_site_searches_leave_configured_engine_shortcuts_alone("

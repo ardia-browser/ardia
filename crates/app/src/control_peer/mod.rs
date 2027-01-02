@@ -390,137 +390,13 @@ pub fn started_of(token: &PeerToken) -> u64 {
     (u64::from(token.0[6]) << 32) | u64::from(token.0[7])
 }
 
-const SHELLS: &[&str] = &[
-    "sh", "ash", "bash", "dash", "zsh", "ksh", "mksh", "fish", "tcsh", "csh", "busybox", "toybox",
-    "env",
-];
-
-const INTERPRETERS: &[&str] = &[
-    "python",
-    "pypy",
-    "node",
-    "nodejs",
-    "bun",
-    "deno",
-    "perl",
-    "ruby",
-    "jruby",
-    "php",
-    "php-cgi",
-    "php-fpm",
-    "lua",
-    "luajit",
-    "tclsh",
-    "wish",
-    "expect",
-    "java",
-    "mono",
-    "dotnet",
-    "pwsh",
-    "rscript",
-    "julia",
-    "qjs",
-    "gjs",
-    "guile",
-    "racket",
-    "escript",
-    "erl",
-    "elixir",
-    "osascript",
-    "swift",
-    "swift-frontend",
-];
-
-const CODE_HOSTS: &[&str] = &[
-    "valgrind",
-    "gdb",
-    "gdb-multiarch",
-    "lldb",
-    "electron",
-    "box64",
-    "box86",
-    "fex",
-    "fexinterpreter",
-    "fexloader",
-    "fexbash",
-    "rosetta",
-    "wine",
-    "wine-preloader",
-    "wine64-preloader",
-];
-
-const RELAYS: &[&str] = &[
-    "socat",
-    "nc",
-    "ncat",
-    "netcat",
-    "websocat",
-    "curl",
-    "ssh",
-    "sshd",
-    "sshd-session",
-    "sshd-auth",
-    "dropbear",
-    "dbclient",
-    "systemd-socket-proxyd",
-];
-
-const WINDOWS_HOSTS: &[&str] = &[
-    "cmd",
-    "powershell",
-    "powershell_ise",
-    "wsl",
-    "conhost",
-    "openconsole",
-    "py",
-    "pyw",
-    "py_d",
-    "pyw_d",
-    "python_d",
-    "pythonw",
-    "pythonw_d",
-    "javaw",
-    "wscript",
-    "cscript",
-    "mshta",
-    "php-win",
-    "rubyw",
-    "wperl",
-    "rundll32",
-    "regsvr32",
-    "dllhost",
-    "msbuild",
-    "installutil",
-    "regasm",
-    "regsvcs",
-    "cdb",
-    "ntsd",
-    "windbg",
-    "plink",
-];
-
-const WINDOWS_HOST_PREFIX: &str = "autohotkey";
-
-const LOADER_AND_EMULATOR_PREFIXES: &[&str] = &["ld-", "ld.so", "qemu-"];
-
-const ABI_LETTERS: &[char] = &['t', 'd', 'm', 'u'];
-
-fn is_version_suffix(rest: &str) -> bool {
-    let rest = rest.strip_suffix("-dbg").unwrap_or(rest);
-    if rest.is_empty() {
-        return true;
-    }
-    let numbered = rest.strip_prefix(['-', '_']).unwrap_or(rest);
-    let unsuffixed = numbered.trim_end_matches(ABI_LETTERS);
-    numbered.len() - unsuffixed.len() <= 2
-        && unsuffixed.starts_with(|c: char| c.is_ascii_digit())
-        && unsuffixed.ends_with(|c: char| c.is_ascii_digit())
-        && unsuffixed
-            .chars()
-            .all(|c| c.is_ascii_digit() || matches!(c, '-' | '_'))
-}
+mod runners;
 
 pub fn acts_for_others(path: &str) -> bool {
+    use runners::{
+        CODE_HOSTS, INTERPRETERS, LOADER_AND_EMULATOR_PREFIXES, RELAYS, SHELLS,
+        WINDOWS_HOST_PREFIX, WINDOWS_HOSTS, is_version_suffix,
+    };
     let name = file_name(path).to_ascii_lowercase();
     if LOADER_AND_EMULATOR_PREFIXES
         .iter()
@@ -757,6 +633,9 @@ pub(crate) mod tests {
             "/usr/bin/socat-dbg",
             "/usr/bin/python3-dbg",
             "/usr/bin/python3_12",
+            "/usr/bin/coreutils",
+            "/opt/homebrew/bin/coreutils",
+            "/usr/bin/coreutils-0.10",
         ] {
             assert!(acts_for_others(path), "{path}");
         }
@@ -830,6 +709,7 @@ pub(crate) mod tests {
             r"C:\php\php-win.exe",
             r"C:\Ruby33-x64\bin\rubyw.exe",
             r"C:\Strawberry\perl\bin\wperl.exe",
+            r"C:\Tools\coreutils.exe",
             r"\\server\share\wscript.exe",
         ] {
             assert_eq!(at(path).approval_key(), None, "{path}");
@@ -1284,6 +1164,7 @@ pub(crate) mod tests {
                 "/Applications/Visual Studio Code.app/Contents/MacOS/Electron",
                 "com.microsoft.VSCode",
             ),
+            signed(Signer::Other, "/opt/homebrew/bin/coreutils", "coreutils"),
             signed(
                 Signer::Other,
                 "/opt/homebrew/Cellar/socat/1.8.0.3/bin/socat",

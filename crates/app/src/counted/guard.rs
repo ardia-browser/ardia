@@ -44,10 +44,6 @@ const REVIEWED: &[(&str, &str)] = &[
     ("control_signals.rs watch_user_idle thread", "per-event"),
     ("coordinator/ui_host.rs intro_music thread", "no-telemetry"),
     (
-        "coordinator/ui_host.rs save_onboarding thread",
-        "no-telemetry",
-    ),
-    (
         "dev_hot_tokens/mod.rs start_relay executor",
         "token-captured",
     ),

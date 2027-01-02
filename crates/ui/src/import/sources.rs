@@ -85,10 +85,6 @@ impl ImportWindowView {
             return;
         }
         cx.stop_propagation();
-        if back {
-            window.focus_prev(cx);
-        } else {
-            window.focus_next(cx);
-        }
+        crate::primitives::focus_reveal::tab(None, back, window, cx);
     }
 }

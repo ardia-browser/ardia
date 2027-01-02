@@ -87,6 +87,8 @@ export async function cmdRecord(ctx: Ctx, argv: string[]): Promise<Result> {
   const [, args] = parse(argv);
   need(args, 1, "record start <path.webm> [url] | stop | restart <path.webm> [url]");
   const action = args[0] as string;
+  if (action !== "start" && action !== "stop" && action !== "restart") throw new Usage(`Unknown record action: ${action}`);
+  if (action === "start" || action === "restart") need(args, 2, `record ${action} <path.webm> [url]`);
   if (action === "stop" || action === "restart") {
     const stopped = await stopRecording(ctx);
     if (action === "stop") {
@@ -94,8 +96,6 @@ export async function cmdRecord(ctx: Ctx, argv: string[]): Promise<Result> {
       return new Result({ path: stopped }, `✓ Recording saved to ${stopped}`);
     }
   }
-  if (action !== "start" && action !== "restart") throw new Usage(`Unknown record action: ${action}`);
-  need(args, 2, `record ${action} <path.webm> [url]`);
   const capture = captureOf(ctx.state);
   if (capture.recording !== null) throw new BrowseError("A recording is already running; stop it first");
   const ffmpeg = Bun.which("ffmpeg", { PATH: process.env["PATH"] ?? ":/bin:/usr/bin" });

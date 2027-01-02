@@ -17,6 +17,7 @@ pub struct Applied {
     pub zoom: f64,
     pub pinned: bool,
     pub asleep: bool,
+    pub(crate) frozen_refusals: u8,
     pub contents_background: Option<engine::Rgba>,
 }
 
@@ -27,6 +28,7 @@ impl Default for Applied {
             zoom: 1.0,
             pinned: false,
             asleep: false,
+            frozen_refusals: 0,
             contents_background: None,
         }
     }
@@ -310,6 +312,7 @@ pub struct Bridge {
     pub tabs: crate::maps::MirroredBiMap<TabId, EngineTabId>,
     pub tab_bindings: HashMap<TabId, TabBinding>,
     pub(crate) tab_runtime: HashMap<TabId, TabRuntime>,
+    pub(crate) frozen_retry_pending: bool,
     pub(crate) pending_openings: HashMap<TabId, Option<state::new_tab_extensions::NewTabChoice>>,
     pub(crate) link_peek_count: usize,
     pub(super) may_have_reloads: bool,

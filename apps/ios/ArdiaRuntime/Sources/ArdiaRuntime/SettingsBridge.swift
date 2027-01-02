@@ -116,7 +116,7 @@ nonisolated enum SettingsBridge {
   }
 
   static func hosts(_ value: SettingValue) -> [String] {
-    guard case .text(let raw) = value, raw.utf8.count <= 256 * 1024, let data = raw.data(using: .utf8),
+    guard case .text(let raw) = value, let data = raw.data(using: .utf8),
       let hosts = try? JSONDecoder().decode([String].self, from: data)
     else { return [] }
     return hosts

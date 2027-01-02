@@ -287,6 +287,9 @@ class Browser(
                 (regularPages - open).forEach(::leaveClosedPage)
             }
         }
+        scope.launch(Dispatchers.Main) {
+            combine(store.snapshot, incognito, searchState) { _, _, _ -> }.collect { leaveEmptyDeck() }
+        }
         val selected = store.snapshot.value.selected()
         if (selected != null) {
             showTab(selected.id)
@@ -305,6 +308,22 @@ class Browser(
         if (surfaceState.value != Surface.Browsing) return
         val next = store.snapshot.value.selected()
         if (next != null) showTab(next.id) else showDeck()
+    }
+
+    private val hasNothingToShow: Boolean
+        get() = store.snapshot.value.let { it.open.isEmpty() && (!incognito.value || it.privates.isEmpty()) }
+
+    private var startReplacedTabs = false
+
+    internal fun startMayOpenSearch(): Boolean = !startReplacedTabs.also { startReplacedTabs = false }
+
+    private fun showStartInsteadOfTabs() {
+        showStart()
+        startReplacedTabs = true
+    }
+
+    private fun leaveEmptyDeck() {
+        if (surfaceState.value == Surface.Deck && searchState.value == null && hasNothingToShow) showStartInsteadOfTabs()
     }
 
     fun runAutoArchive() {
@@ -390,7 +409,17 @@ class Browser(
 
     private var deckEntryToken = 0L
 
+    fun showTabs() {
+        if (hasNothingToShow && store.snapshot.value.privates.isNotEmpty()) setIncognito(true)
+        showDeck()
+    }
+
     fun showDeck() {
+        if (hasNothingToShow) {
+            searchState.value = null
+            showStartInsteadOfTabs()
+            return
+        }
         endPeek(lingers = false)
         val page = shownPageState.value
         closeTransient()
@@ -426,6 +455,7 @@ class Browser(
     }
 
     fun showStart() {
+        startReplacedTabs = false
         endPeek(lingers = false)
         closeTransient()
         surfaceState.value = Surface.Start
@@ -437,6 +467,7 @@ class Browser(
 
     fun toggleDeckIncognito() {
         setIncognito(!incognito.value)
+        leaveEmptyDeck()
     }
 
     private fun closeTransient() {
@@ -587,6 +618,7 @@ class Browser(
         store.apply(TabAction.Close(id))
         forgetPage(id)
         pictures.forget(id)
+        leaveEmptyDeck()
         if (!wasSelected) return
         val next = store.snapshot.value.selected()?.takeIf { it.isPrivate == tab?.isPrivate }
         if (surfaceState.value == Surface.Browsing) {
@@ -603,6 +635,7 @@ class Browser(
             clearPrivateSession()
             setIncognito(false)
         }
+        leaveEmptyDeck()
     }
 
     private fun clearPrivateSession() {
@@ -618,7 +651,7 @@ class Browser(
         ids.forEach { forgetPage(it); pictures.forget(it) }
         clearPrivateSession()
         setIncognito(false)
-        if (surfaceState.value == Surface.Browsing) showDeck()
+        if (surfaceState.value == Surface.Browsing) showDeck() else leaveEmptyDeck()
     }
 
     fun reopenLastClosed() {
@@ -755,7 +788,7 @@ class Browser(
                         closeTab(tab.id)
                         return false
                     }
-                    else -> showDeck()
+                    else -> showTabs()
                 }
                 true
             }

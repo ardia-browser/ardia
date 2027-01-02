@@ -94,7 +94,6 @@ fn linux_names_its_own_executable_by_path_without_reading_it() {
 }
 
 pub(crate) mod programs {
-    use std::io::Write;
     use std::path::{Path, PathBuf};
     use std::process::{Child, Command, Stdio};
     use std::time::{Duration, Instant};
@@ -109,18 +108,17 @@ pub(crate) mod programs {
         pub(crate) token: PeerToken,
     }
 
+    impl Program {
+        pub(crate) fn still_running(&mut self) -> bool {
+            self.child.try_wait().expect("try_wait").is_none()
+        }
+    }
+
     impl Drop for Program {
         fn drop(&mut self) {
             let _ = self.child.kill();
             let _ = self.child.wait();
         }
-    }
-
-    fn system_sleep() -> &'static str {
-        ["/usr/bin/sleep", "/bin/sleep"]
-            .into_iter()
-            .find(|path| Path::new(path).is_file())
-            .expect("a sleep binary")
     }
 
     fn shell(script: &str, source: &str, path: &Path) {
@@ -140,7 +138,7 @@ pub(crate) mod programs {
     }
 
     pub(crate) fn install_as(folder: &Path, name: &str) -> PathBuf {
-        copy_as(system_sleep(), folder, name)
+        crate::test_programs::install_as(folder, name)
     }
 
     pub(crate) fn copy_as(source: &str, folder: &Path, name: &str) -> PathBuf {
@@ -151,28 +149,19 @@ pub(crate) mod programs {
     }
 
     pub(crate) fn change(path: &Path) {
-        shell(r#"printf '\n' >> "$2""#, system_sleep(), path);
-    }
-
-    fn write_in_a_child(script: &str, path: &Path, input: &[u8]) {
-        let mut child = Command::new("sh")
-            .args(["-c", script, "sh"])
-            .arg(path)
-            .stdin(Stdio::piped())
-            .spawn()
-            .expect("sh");
-        let mut stdin = child.stdin.take().expect("its input");
-        stdin.write_all(input).expect("write");
-        drop(stdin);
-        assert!(child.wait().expect("wait").success(), "{script}");
+        append(path, b"\n");
     }
 
     pub(crate) fn write(path: &Path, body: &str) {
-        write_in_a_child(r#"cat > "$1" && chmod 755 "$1""#, path, body.as_bytes());
+        crate::test_programs::write_in_a_child(
+            r#"cat > "$1" && chmod 755 "$1""#,
+            path,
+            body.as_bytes(),
+        );
     }
 
     pub(crate) fn append(path: &Path, bytes: &[u8]) {
-        write_in_a_child(r#"cat >> "$1""#, path, bytes);
+        crate::test_programs::write_in_a_child(r#"cat >> "$1""#, path, bytes);
     }
 
     pub(crate) fn hash_of(path: &Path) -> String {
@@ -214,9 +203,7 @@ pub(crate) mod programs {
     }
 
     pub(crate) fn run(path: &Path) -> Program {
-        use std::os::unix::process::CommandExt;
-        let child = crate::spawn::spawn(Command::new(path).arg0("sleep").arg("60")).expect("spawn");
-        program(child)
+        program(crate::test_programs::spawn_waiting(path))
     }
 }
 
@@ -304,17 +291,19 @@ fn a_changed_linux_program_is_not_let_in_by_the_old_programs_approval() {
 fn a_linux_program_whose_file_is_gone_or_replaced_can_only_be_allowed_once() {
     let dir = tempfile::tempdir().expect("dir");
     let deleted = programs::install(&dir.path().join("deleted"));
-    let running = programs::run(&deleted);
+    let mut running = programs::run(&deleted);
     std::fs::remove_file(&deleted).expect("remove");
     let peer = resolve(&running.token);
+    assert!(running.still_running());
     assert_eq!((peer.path.as_deref(), peer.cdhash.as_deref()), (None, None));
     assert_eq!(peer.approval_key(), None);
     let replaced = programs::install(&dir.path().join("replaced"));
-    let running = programs::run(&replaced);
+    let mut running = programs::run(&replaced);
     let other = programs::install(&dir.path().join("other"));
     programs::change(&other);
     std::fs::rename(&other, &replaced).expect("rename");
     let peer = resolve(&running.token);
+    assert!(running.still_running());
     assert_eq!(peer.cdhash, None);
     assert_eq!(peer.approval_key(), None);
 }
@@ -332,17 +321,51 @@ fn a_linux_program_that_acts_for_others_is_never_remembered() {
         "gdb",
         "electron",
         "toybox",
+        "coreutils",
         "box64",
         "FEXInterpreter",
         "wine64-preloader",
     ] {
         let path = programs::install_as(&dir.path().join(name), name);
-        let running = programs::run(&path);
+        let mut running = programs::run(&path);
         let peer = resolve(&running.token);
+        assert!(running.still_running(), "{name}");
         assert_eq!(peer.path.as_deref(), path.to_str(), "{name}");
         assert_eq!(peer.cdhash, None, "{name}");
         assert_eq!(peer.approval_key(), None, "{name}");
     }
+}
+
+#[test]
+fn a_private_dir_test_program_survives_rename_and_unlink_without_matching_runners() {
+    let dir = crate::test_folders::tempdir().expect("private dir");
+    let agent = programs::install_as(dir.path(), "agent");
+    let mut running = programs::run(&agent);
+    assert!(running.still_running());
+    let peer = resolve(&running.token);
+    let hash = programs::hash_of(&agent);
+    assert_eq!(peer.path.as_deref(), agent.to_str());
+    assert_eq!(peer.cdhash.as_deref(), Some(hash.as_str()));
+    assert!(peer.approval_key().is_some());
+    let meta = std::fs::metadata(&agent).expect("meta");
+    for runner in ["env", "coreutils"] {
+        let runners = crate::test_folders::tempdir().expect("runners");
+        programs::install_as(runners.path(), runner);
+        let folders = [runners.path().canonicalize().expect("canonical")];
+        assert_eq!(
+            linux::copies_a_runner(&folders, &meta, &hash).ok(),
+            Some(true),
+            "{runner}"
+        );
+    }
+    std::fs::remove_file(&agent).expect("remove");
+    assert!(running.still_running());
+    let unlinked = resolve(&running.token);
+    assert_eq!(
+        (unlinked.path.as_deref(), unlinked.cdhash.as_deref()),
+        (None, None)
+    );
+    assert!(running.still_running());
 }
 
 #[test]

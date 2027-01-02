@@ -7,9 +7,9 @@ use crate::primitives::a11y::{Accessible, InSet, Role};
 use crate::scale::px;
 use engine::DownloadCommand;
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, Entity, IntoElement, MouseButton, ObjectFit,
-    ParentElement, Pixels, Point, RenderOnce, SharedString, Styled, Window, anchored, deferred,
-    div, img, prelude::*,
+    AnyElement, App, ClickEvent, Entity, IntoElement, MouseButton, ObjectFit, ParentElement,
+    Pixels, Point, RenderOnce, SharedString, Styled, Window, anchored, deferred, div, img,
+    prelude::*,
 };
 use state::downloads::{Download, DownloadList, DownloadState, TrashRequest};
 use state::windows::WindowKind;
@@ -27,7 +27,7 @@ use crate::primitives::controls::{
 };
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::list::{self, ListRow, group_frame};
-use crate::primitives::text_input::{InputEvent, InputStyle, TextInput};
+use crate::primitives::text_input::TextInput;
 use crate::primitives::virtual_list::{self, VirtualItem, virtual_list};
 use crate::window::chrome::Chrome;
 
@@ -270,6 +270,7 @@ pub fn download_menu(
 
 pub struct DownloadsUi {
     pub search: Entity<TextInput>,
+    pub(super) window: WindowId,
     pub menu: Option<(String, Point<Pixels>)>,
     filtered: Option<Filtered>,
 }
@@ -284,6 +285,15 @@ struct Filtered {
 }
 
 impl DownloadsUi {
+    pub(super) fn from_remembered(search: Entity<TextInput>, window: WindowId) -> Self {
+        DownloadsUi {
+            search,
+            window,
+            menu: None,
+            filtered: None,
+        }
+    }
+
     fn filtered(&mut self, shown: &ShownDownloads, query: &str) -> &Filtered {
         let stale = self
             .filtered
@@ -423,32 +433,8 @@ impl RenderOnce for DownloadsPage {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = self.p;
         let key = list_key(&self.window, &self.tab);
-        let forget_key = key.clone();
-        let ui = window.use_keyed_state(
-            ElementId::Name(SharedString::from(format!("downloads-ui:{}", self.tab))),
-            cx,
-            move |_, cx| {
-                virtual_list::forget(&forget_key);
-                recheck_files();
-                let style = InputStyle::palette(&p);
-                let search = cx.new(|cx| {
-                    let mut input = TextInput::new("Search downloads", cx);
-                    input.set_style(style, cx);
-                    input
-                });
-                cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
-                    if matches!(event, InputEvent::Changed { .. }) {
-                        cx.notify();
-                    }
-                })
-                .detach();
-                DownloadsUi {
-                    search,
-                    menu: None,
-                    filtered: None,
-                }
-            },
-        );
+        let (ui, search, query) =
+            super::tab_search_memory::mount_downloads_ui(&self.tab, &self.window, &p, window, cx);
         let ctx = Ctx {
             tab: self.tab.clone(),
             window: self.window.clone(),
@@ -456,8 +442,6 @@ impl RenderOnce for DownloadsPage {
             ui: ui.clone(),
             p,
         };
-        let search = ui.read(cx).search.clone();
-        let query = search.read(cx).text().to_owned();
         let (revision, indices, items, clearable) = ui.update(cx, |ui, _| {
             let filtered = ui.filtered(&self.downloads, &query);
             (
@@ -1001,6 +985,7 @@ mod tests {
         let browser = crate::tests::support::Browser::open(cx);
         let ui = cx.new(|cx| DownloadsUi {
             search: cx.new(|cx| TextInput::new("Search downloads", cx)),
+            window: browser.window.clone(),
             menu: None,
             filtered: None,
         });

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { STATUS_CODES } from "node:http";
 import path from "node:path";
 import { dumps, Float, type Value } from "../../json.ts";
 import { Cancelled, shield, sleep } from "../cdp/cancel.ts";
@@ -392,6 +393,8 @@ async function networkHar(ctx: Ctx, argv: string[]): Promise<Result> {
 async function networkRoute(ctx: Ctx, argv: string[]): Promise<Result> {
   const [options, args] = parse(argv, { "--abort": "bool", "--body": "value", "--resource-type": "value", "--status": "value", "--content-type": "value" });
   need(args, 1, "network route <url> [--abort | --body <json>] [--resource-type <csv>]");
+  const status = options["status"] !== undefined ? intArg(options["status"] as string) : 200;
+  if (status < 100 || status > 599) throw new Usage("--status takes an HTTP status code from 100 to 599");
   const page = await ctx.state.page();
   refuseOnBorrowed(ctx, page, "reroute the requests of");
   const capture = captureOf(ctx.state);
@@ -399,9 +402,9 @@ async function networkRoute(ctx: Ctx, argv: string[]): Promise<Result> {
   const route: Route = {
     pattern: args[0] as string,
     abort: Boolean(options["abort"]),
-    body: (options["body"] as string | undefined) ?? null,
+    body: (options["body"] as string | undefined) ?? (options["status"] !== undefined || options["content_type"] !== undefined ? "" : null),
     types: types.length > 0 ? new Set(types) : null,
-    status: options["status"] ? intArg(options["status"] as string) : 200,
+    status,
     contentType: (options["content_type"] as string | undefined) ?? null,
   };
   await intercept(ctx, page, { patterns: ROUTE_PATTERNS }, (error) => error.during("network route"));
@@ -509,15 +512,21 @@ export async function handlePaused(ctx: Ctx, page: Page, params: Json): Promise<
       }
       if (route.body !== null) {
         const body = route.body;
-        await page.send("Fetch.fulfillRequest", {
-          requestId,
-          responseCode: route.status,
-          responseHeaders: [
-            { name: "Content-Type", value: contentTypeOf(route, body) },
-            { name: "Access-Control-Allow-Origin", value: "*" },
-          ],
-          body: Buffer.from(body, "utf8").toString("base64"),
-        });
+        try {
+          await page.send("Fetch.fulfillRequest", {
+            requestId,
+            responseCode: route.status,
+            ...(route.status === 200 ? {} : { responsePhrase: STATUS_CODES[route.status] ?? "Status" }),
+            responseHeaders: [
+              { name: "Content-Type", value: contentTypeOf(route, body) },
+              { name: "Access-Control-Allow-Origin", value: "*" },
+            ],
+            body: Buffer.from(body, "utf8").toString("base64"),
+          });
+        } catch (error) {
+          if (!(error instanceof BrowseError)) throw error;
+          await page.send("Fetch.failRequest", { requestId, errorReason: "Failed" });
+        }
         return;
       }
       break;

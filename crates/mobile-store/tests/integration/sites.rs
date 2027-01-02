@@ -212,28 +212,36 @@ const WIKI: &str =
 const NEWS: &str =
     r#"{"id":"s3","name":"News","keyword":"news","url":"https://news.example/?q=%s"}"#;
 
-fn store_holding_site_searches(dir: &Path, stored: &str) -> Store {
+fn store_holding(dir: &Path, key: SettingKey, stored: &str) -> Store {
     drop(watched_store(dir).0);
     rusqlite::Connection::open(dir.join(DATABASE_FILE))
         .unwrap()
         .execute(
-            "INSERT OR REPLACE INTO settings (key, value) VALUES ('search.customSiteSearches', ?1)",
-            [stored],
+            "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
+            [key.key(), stored],
         )
         .unwrap();
     watched_store(dir).0
 }
 
-fn stored_site_searches(store: &Store, dir: &Path) -> String {
+fn stored_text(store: &Store, dir: &Path, key: SettingKey) -> String {
     store.flush().unwrap();
     rusqlite::Connection::open(dir.join(DATABASE_FILE))
         .unwrap()
         .query_row(
-            "SELECT value FROM settings WHERE key = 'search.customSiteSearches'",
-            [],
+            "SELECT value FROM settings WHERE key = ?1",
+            [key.key()],
             |row| row.get(0),
         )
         .unwrap()
+}
+
+fn store_holding_site_searches(dir: &Path, stored: &str) -> Store {
+    store_holding(dir, SettingKey::CustomSiteSearches, stored)
+}
+
+fn stored_site_searches(store: &Store, dir: &Path) -> String {
+    stored_text(store, dir, SettingKey::CustomSiteSearches)
 }
 
 fn site_search(json: &str) -> CustomSiteSearch {
@@ -370,6 +378,102 @@ fn site_searches_that_are_not_a_list_or_are_too_long_are_never_overwritten() {
         );
         assert_eq!(store.custom_site_searches().len(), readable);
         assert_eq!(stored_site_searches(&store, dir.path()), stored);
+    }
+}
+
+#[test]
+fn an_unreadable_host_or_filter_id_hides_only_itself_and_survives_every_save() {
+    let long = format!("\"{}\"", "a".repeat(254));
+    let unreadable = [
+        r#""""#,
+        "null",
+        r#"{"id": 7, "later" : [1.50, "\ud800"]}"#,
+        r#""a\u0000b""#,
+        &long,
+    ];
+    let text = |raw: &str| SettingValue::Text(raw.to_owned());
+    for key in [SettingKey::BlockingExemptHosts, SettingKey::FilterSelection] {
+        for bad in unreadable {
+            for at in 0..=3 {
+                let mut entries = vec![r#""a.example""#, r#""b.example""#, r#""c.example""#];
+                entries.insert(at, bad);
+                let dir = tempfile::tempdir().unwrap();
+                let store = store_holding(dir.path(), key, &format!("[{}]", entries.join(",")));
+                assert_eq!(
+                    store.setting(key),
+                    text(r#"["a.example","b.example","c.example"]"#),
+                    "{bad} at {at}"
+                );
+                for saved in [r#"["a.example","d.example"]"#, "[]", r#"["b.example"]"#] {
+                    store.set_setting(key, &text(saved)).unwrap();
+                    assert_eq!(store.setting(key), text(saved));
+                    let comma = if saved == "[]" { "" } else { "," };
+                    let kept = format!("{}{comma}{bad}]", &saved[..saved.len() - 1]);
+                    assert_eq!(stored_text(&store, dir.path(), key), kept);
+                }
+                drop(store);
+                let reopened = watched_store(dir.path()).0;
+                assert_eq!(reopened.setting(key), text(r#"["b.example"]"#));
+            }
+        }
+    }
+}
+
+#[test]
+fn an_unreadable_dark_page_choice_hides_only_itself_and_survives_every_save() {
+    let key = SettingKey::AdaptiveDarkSites;
+    let dir = tempfile::tempdir().unwrap();
+    let bad = r#""a b":true,"n.example":{"on" : 1.50}"#;
+    let store = store_holding(
+        dir.path(),
+        key,
+        &format!(r#"{{"c.example":true,{bad},"z.example":false}}"#),
+    );
+    let sites = |store: &Store| store.adaptive_dark_sites().into_iter().collect::<Vec<_>>();
+    let (c, d, z) = ("c.example".into(), "d.example".into(), "z.example".into());
+    assert_eq!(sites(&store), [(c, true), (z, false)]);
+    store
+        .toggle_adaptive_dark_site("https://d.example/")
+        .unwrap();
+    assert!(store.reset_adaptive_dark_site("c.example").unwrap());
+    assert_eq!(
+        stored_text(&store, dir.path(), key),
+        r#"{"a b":true,"d.example":true,"n.example":{"on" : 1.50},"z.example":false}"#
+    );
+    drop(store);
+    let store = watched_store(dir.path()).0;
+    assert_eq!(sites(&store), [(d, true), ("z.example".into(), false)]);
+    store
+        .toggle_adaptive_dark_site("https://n.example/")
+        .unwrap();
+    assert_eq!(
+        stored_text(&store, dir.path(), key),
+        r#"{"a b":true,"d.example":true,"n.example":true,"z.example":false}"#
+    );
+}
+
+#[test]
+fn stored_text_that_is_no_list_at_all_is_kept_by_the_next_save() {
+    let list = r#"["a.example"]"#;
+    for (key, saved, unread) in [
+        (SettingKey::BlockingExemptHosts, list, "[]"),
+        (SettingKey::FilterSelection, list, ""),
+        (SettingKey::AdaptiveDarkSites, r#"{"a.example":true}"#, "{}"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let broken = r#"["b.example","#;
+        let store = store_holding(dir.path(), key, broken);
+        let empty = match unread {
+            "" => SettingValue::Unset,
+            text => SettingValue::Text(text.into()),
+        };
+        assert_eq!(store.setting(key), empty);
+        assert_eq!(stored_text(&store, dir.path(), key), broken);
+        let saved = SettingValue::Text(saved.into());
+        store.set_setting(key, &saved).unwrap();
+        assert!(stored_text(&store, dir.path(), key).contains(r#"[\"b.example\","#));
+        drop(store);
+        assert_eq!(watched_store(dir.path()).0.setting(key), saved);
     }
 }
 

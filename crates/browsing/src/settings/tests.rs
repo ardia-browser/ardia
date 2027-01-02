@@ -3,9 +3,8 @@ use std::collections::{BTreeMap, HashSet};
 use crate::archive::AutoArchiveInterval;
 
 use super::{
-    LONGEST_SITE_SEARCHES, SettingError, SettingKey, SettingValue, Settings,
-    adaptive_dark_sites_from, clamp_number, engine_id, format_number, host_list, id_list,
-    keyboard_heights, language_code, stored_search_engines,
+    LONGEST_SITE_SEARCHES, SettingError, SettingKey, SettingValue, Settings, clamp_number,
+    engine_id, format_number, keyboard_heights, language_code, stored_search_engines,
 };
 
 #[test]
@@ -164,17 +163,19 @@ fn list_and_pattern_validators_enforce_bounds_and_syntax() {
     assert!(!keyboard_heights("39000x844=336"));
     assert!(!keyboard_heights("390x844=abc"));
 
-    assert!(host_list("[]"));
-    assert!(host_list(r#"["example.com","sub.example.com"]"#));
-    assert!(!host_list(r#"[""]"#));
-    assert!(!host_list(&format!(r#"["{}"]"#, "a".repeat(254))));
-    assert!(!host_list("not-json"));
+    let hosts = |raw: &str| SettingKey::BlockingExemptHosts.parse(raw).is_some();
+    assert!(hosts("[]"));
+    assert!(hosts(r#"["example.com","sub.example.com"]"#));
+    assert!(!hosts(r#"[""]"#));
+    assert!(!hosts(&format!(r#"["{}"]"#, "a".repeat(254))));
+    assert!(!hosts("not-json"));
 
-    assert!(id_list("[]"));
-    assert!(id_list(r#"["easylist","ublock-filters"]"#));
-    assert!(!id_list(r#"[""]"#));
-    assert!(!id_list(r#"["bad\u0000id"]"#));
-    assert!(!id_list(&format!(r#"["{}"]"#, "a".repeat(129))));
+    let ids = |raw: &str| SettingKey::FilterSelection.parse(raw).is_some();
+    assert!(ids("[]"));
+    assert!(ids(r#"["easylist","ublock-filters"]"#));
+    assert!(!ids(r#"[""]"#));
+    assert!(!ids(r#"["bad\u0000id"]"#));
+    assert!(!ids(&format!(r#"["{}"]"#, "a".repeat(129))));
 
     assert!(engine_id("google"));
     assert!(engine_id("duckduckgo-1"));
@@ -191,11 +192,6 @@ fn list_and_pattern_validators_enforce_bounds_and_syntax() {
 
 #[test]
 fn adaptive_dark_sites_only_take_clean_sites_and_site_searches_only_a_list() {
-    let parsed = adaptive_dark_sites_from(r#"{"a.example":true,"b.example":false}"#).unwrap();
-    assert_eq!(
-        parsed,
-        BTreeMap::from([("a.example".into(), true), ("b.example".into(), false)])
-    );
     assert_eq!(
         SettingKey::AdaptiveDarkSites.parse(r#"{"a.example":true,"b.example":false}"#),
         Some(SettingValue::Text(
@@ -252,6 +248,63 @@ fn site_searches_over_the_visible_limit_survive_a_removal() {
         next.last().unwrap().id,
         format!("s{MAX_CUSTOM_SITE_SEARCHES}")
     );
+}
+
+#[test]
+fn every_setting_that_holds_a_list_reads_it_entry_by_entry() {
+    let whole: Vec<_> = SettingKey::ALL
+        .iter()
+        .filter(|key| matches!(key.kind(), super::Kind::Pattern(_)))
+        .filter(|key| key.parse("[]").is_some() || key.parse("{}").is_some())
+        .filter(|key| key.parse("not a list").is_none())
+        .collect();
+    assert_eq!(
+        whole,
+        [
+            &SettingKey::CustomSearchEngines,
+            &SettingKey::CustomSiteSearches
+        ],
+        "use Kind::Entries: one unreadable entry must not empty the list"
+    );
+}
+
+#[test]
+fn hosts_and_dark_pages_past_the_limit_stay_stored() {
+    let sites: Vec<_> = (0..=10_000).map(|i| format!("s{i:05}.example")).collect();
+    let all = serde_json::to_string(&sites).unwrap();
+    let mut settings = Settings::from_pairs([("blocking.exemptHosts", &all)]);
+    let key = SettingKey::BlockingExemptHosts;
+    let shown = serde_json::to_string(&sites[..10_000]).unwrap();
+    assert_eq!(settings.get(key), SettingValue::Text(shown));
+    let fewer = serde_json::to_string(&sites[1..10_000]).unwrap();
+    let saved = settings.set(key, &SettingValue::Text(fewer)).unwrap();
+    assert_eq!(saved, serde_json::to_string(&sites[1..]).ok());
+    for chosen in [&sites[1..], &sites[1..10_000]] {
+        let chosen = serde_json::to_string(chosen).unwrap();
+        let saved = settings.set(key, &SettingValue::Text(chosen.clone()));
+        assert_eq!(saved, Ok(Some(chosen)));
+    }
+
+    let key = SettingKey::AdaptiveDarkSites;
+    let choices = |sites: &[String]| {
+        let on: BTreeMap<_, _> = sites.iter().map(|site| (site, true)).collect();
+        serde_json::to_string(&on).unwrap()
+    };
+    let most = crate::adaptive_dark::MAX_SITES;
+    let mut settings = Settings::from_pairs([(key.key(), choices(&sites[..=most]))]);
+    assert_eq!(
+        settings.get(key),
+        SettingValue::Text(choices(&sites[..most]))
+    );
+    let fewer = SettingValue::Text(choices(&sites[1..most]));
+    assert_eq!(
+        settings.set(key, &fewer).unwrap(),
+        Some(choices(&sites[1..=most]))
+    );
+    for chosen in [&sites[1..=most], &sites[1..most]] {
+        let saved = settings.set(key, &SettingValue::Text(choices(chosen)));
+        assert_eq!(saved, Ok(Some(choices(chosen))));
+    }
 }
 
 #[test]

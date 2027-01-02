@@ -169,12 +169,9 @@ pub fn open_store(config: &LaunchConfig) -> anyhow::Result<(Arc<BrowserStore>, b
     let mark_onboarding = saved.is_none() && has_saved_session;
     let onboarding = crate::onboarding_launch::wanted_at_boot(
         config.startup.onboarding,
-        saved
-            .as_ref()
-            .map(|doc| crate::onboarding_launch::SavedOnboarding {
-                completed: doc.completed(),
-                at_intro: doc.step.as_deref().is_none_or(|step| step == "intro"),
-            }),
+        saved.as_ref().map(|doc| {
+            crate::onboarding_launch::SavedOnboarding::of_step(doc.completed(), doc.step.as_deref())
+        }),
         has_saved_session,
     );
     log::info!(

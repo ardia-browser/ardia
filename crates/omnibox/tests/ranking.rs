@@ -277,3 +277,86 @@ fn redirect_permutations_leave_history_first_and_unused_bookmarks_last() {
         }
     }
 }
+
+#[test]
+fn anchor_and_trailing_slash_variants_sum_visits_while_spa_routes_stay_separate() {
+    let anchor_split = [
+        page("https://example.com/alpha", "Alpha", 1, 0),
+        page("https://example.com/alpine/team", "Alpine Team", 3, 1),
+        page(
+            "https://example.com/alpha#overview",
+            "Alpha Overview",
+            100,
+            2,
+        ),
+    ];
+    let anchor_result = answer("example.com/al", &anchor_split, true);
+    assert_eq!(anchor_result.completion, "pha", "{:?}", anchor_result.items);
+    assert!(!page_urls(&anchor_result.items).contains(&"https://example.com/alpha#overview"));
+
+    let slash_split = [
+        page("https://example.com/alpha", "Alpha", 1, 0),
+        page("https://example.com/alpine/team", "Alpine Team", 3, 1),
+        page("https://example.com/alpha/", "Alpha Slash", 100, 2),
+    ];
+    let slash_result = answer("example.com/al", &slash_split, true);
+    assert_eq!(slash_result.completion, "pha", "{:?}", slash_result.items);
+    assert!(!page_urls(&slash_result.items).contains(&"https://example.com/alpha/"));
+
+    let spa_route = [
+        page("https://example.com/alpha", "Alpha", 1, 0),
+        page("https://example.com/alpine/team", "Alpine Team", 3, 1),
+        page("https://example.com/alpha#/inbox", "Alpha Inbox", 100, 2),
+        page(
+            "https://example.com/alpha#!/settings",
+            "Alpha Settings",
+            50,
+            3,
+        ),
+    ];
+    let spa_result = answer("example.com/al", &spa_route, true);
+    let spa_urls = page_urls(&spa_result.items);
+    assert!(
+        spa_urls.contains(&"https://example.com/alpha")
+            && spa_urls.contains(&"https://example.com/alpha#/inbox")
+            && spa_urls.contains(&"https://example.com/alpha#!/settings"),
+        "{spa_urls:?}"
+    );
+    let spa_ranked = answer("alpha", &spa_route, false);
+    assert_eq!(
+        page_urls(&spa_ranked.items),
+        [
+            "https://example.com/alpha#/inbox",
+            "https://example.com/alpha#!/settings",
+            "https://example.com/alpha"
+        ]
+    );
+
+    let duplicate_url = [
+        page("https://example.com/alpha", "Alpha", 2, 0),
+        page("https://example.com/alpha", "Alpha Again", 2, 0),
+        page("https://example.com/alpine/team", "Alpine Team", 3, 1),
+    ];
+    let duplicate_result = answer("example.com/al", &duplicate_url, true);
+    assert_eq!(
+        duplicate_result.completion, "pine/",
+        "{:?}",
+        duplicate_result.items
+    );
+
+    let anchor_newest = [
+        page("https://example.com/alpha#overview", "Alpha Overview", 1, 0),
+        page("https://example.com/alpine/team", "Alpine Team", 3, 1),
+        page("https://example.com/alpha", "Alpha", 100, 2),
+    ];
+    let anchor_newest_result = answer("example.com/al", &anchor_newest, true);
+    assert_eq!(
+        anchor_newest_result.completion, "pha",
+        "{:?}",
+        anchor_newest_result.items
+    );
+    assert_eq!(
+        anchor_newest_result.items.first().and_then(Suggestion::url),
+        Some("https://example.com/alpha")
+    );
+}

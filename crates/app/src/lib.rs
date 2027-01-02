@@ -275,6 +275,8 @@ pub mod telemetry_snapshot;
 mod test_fixtures;
 #[cfg(test)]
 mod test_folders;
+#[cfg(test)]
+mod test_programs;
 mod text_prompts;
 pub mod text_services;
 pub mod theme_preset_counts;

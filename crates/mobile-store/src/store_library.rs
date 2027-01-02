@@ -174,6 +174,19 @@ impl Store {
         self.db.read(|conn| history::summary_of(conn, url))
     }
 
+    pub fn history_page_key_summary(&self, limit: u32) -> StoreResult<Vec<history::HistoryRow>> {
+        self.db.writer().flush()?;
+        self.db.read(|conn| history::page_key_summary(conn, limit))
+    }
+
+    pub fn history_page_key_summary_of(
+        &self,
+        url: &str,
+    ) -> StoreResult<Option<history::HistoryRow>> {
+        self.db.writer().flush()?;
+        self.db.read(|conn| history::page_key_summary_of(conn, url))
+    }
+
     pub fn delete_history_urls(
         &self,
         urls: Vec<String>,
@@ -423,6 +436,22 @@ impl Store {
 
     pub fn set_setting(&self, key: SettingKey, value: &SettingValue) -> StoreResult<()> {
         self.update_setting(key, |_| Ok((Some(value.clone()), ())))
+    }
+
+    pub fn import_setting(&self, key: SettingKey, raw: &str) -> StoreResult<()> {
+        if !key.can_import(raw) {
+            return Err(StoreError::Invalid("setting value"));
+        }
+        {
+            let mut settings = self.settings.write();
+            let stored = raw.to_owned();
+            self.db
+                .writer()
+                .enqueue(move |tx| settings::write_setting(tx, key, Some(&stored)))?;
+            settings.insert_loaded(key.key(), raw);
+        }
+        self.emit(StoreEvent::SettingsChanged { keys: vec![key] });
+        Ok(())
     }
 
     pub fn update_setting<T>(

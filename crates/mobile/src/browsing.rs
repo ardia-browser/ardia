@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use browsing::adaptive_dark::SiteChoice;
 use browsing::air_traffic::LinkCondition;
+use browsing::tab_sort::{TabSort, TabSortKey};
 use mobile_store::hidden_elements::HiddenElement;
 use mobile_store::now_ms;
 use mobile_store::reading_list::ReadingItem;
@@ -117,6 +118,16 @@ impl Tabs {
     #[must_use]
     pub fn duplicate_tab_ids(&self, in_use: Vec<String>) -> Vec<String> {
         self.inner.store.duplicate_tab_ids(&in_use)
+    }
+
+    #[must_use]
+    pub fn sort_plan(&self, tab_ids: Vec<String>, by: TabSortKey) -> Option<TabSort> {
+        self.inner.store.sort_plan(&tab_ids, by)
+    }
+
+    #[must_use]
+    pub fn sort_undo(&self, sort: TabSort) -> Option<Vec<String>> {
+        self.inner.store.sort_undo(&sort)
     }
 }
 

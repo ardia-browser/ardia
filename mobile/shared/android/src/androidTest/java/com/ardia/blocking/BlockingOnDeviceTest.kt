@@ -46,7 +46,7 @@ class BlockingOnDeviceTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             val store = InMemoryBlockingStore()
-            val blocker = ContentBlocker(BlockingSettings(store), FilterLists(directory, store, HttpFilterListDownloader(), scope = scope), scope)
+            val blocker = ContentBlocker(BlockingSettings(store), FilterLists(directory, store, HttpFilterListDownloader(AndroidNetworkStatus(context)), scope = scope), scope)
             val urls = listOf(
                 "https://securepubads.g.doubleclick.net/tag/js/gpt.js",
                 "https://www.google-analytics.com/g/collect?v=2&tid=G-1&cid=1.2",

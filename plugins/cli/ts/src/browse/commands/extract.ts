@@ -499,9 +499,12 @@ function submitLine(submits: readonly SubmitControl[]): string {
 }
 
 export async function cmdForm(ctx: Ctx, argv: string[]): Promise<Result> {
-  const [options, args] = parse(argv, { "--selector": "value", "--all": "bool", "--scroll": "bool", "--no-scroll": "bool" }, { "-s": "--selector" });
-  if (args.length > 1) throw new Usage("Usage: ardia browse form [<selector>] [-s <selector>] [--all] [--scroll]");
-  const scope = (options["selector"] as string | undefined) ?? args[0] ?? null;
+  const [options, args] = parse(argv, { "--selector": "multi", "--all": "bool", "--scroll": "bool", "--no-scroll": "bool" }, { "-s": "--selector" });
+  const selectors = (options["selector"] as string[] | undefined) ?? [];
+  if (selectors.length + args.length > 1) throw new Usage("Usage: ardia browse form [<selector> | -s <selector>] [--all] [--scroll]");
+  if (selectors.length === 1 && (selectors[0] === "" || selectors[0] === "--")) throw new Usage("-s/--selector needs a selector");
+  if (args.length === 1 && args[0] === "") throw new Usage("Usage: ardia browse form [<selector> | -s <selector>] [--all] [--scroll]");
+  const scope = selectors[0] ?? args[0] ?? null;
   const page = await ctx.state.page();
   await page.refreshFrames();
   const frame = frameOrMain(ctx, page);

@@ -30,6 +30,30 @@ test("mentions and hashtags link to X, and HTML entities decode", () => {
   ]);
 });
 
+test("digits-only hashtags stay plain text", () => {
+  assert.deepEqual(tweetSegments("#1", null), [{ kind: "text", text: "#1" }]);
+  assert.deepEqual(tweetSegments("#2026", null), [{ kind: "text", text: "#2026" }]);
+  assert.deepEqual(tweetSegments("my #1 browser of #2026", null), [{ kind: "text", text: "my #1 browser of #2026" }]);
+});
+
+test("hashtags with a letter or underscore still link", () => {
+  assert.deepEqual(tweetSegments("#browsers #2026goals #2026_ #ブラウザ", null), [
+    { kind: "hashtag", text: "#browsers", href: "https://x.com/hashtag/browsers" },
+    { kind: "text", text: " " },
+    { kind: "hashtag", text: "#2026goals", href: "https://x.com/hashtag/2026goals" },
+    { kind: "text", text: " " },
+    { kind: "hashtag", text: "#2026_", href: "https://x.com/hashtag/2026_" },
+    { kind: "text", text: " " },
+    { kind: "hashtag", text: "#ブラウザ", href: `https://x.com/hashtag/${encodeURIComponent("ブラウザ")}` },
+  ]);
+  assert.deepEqual(tweetSegments("my #1 browser of #2026 is #browsers and #2026goals", null), [
+    { kind: "text", text: "my #1 browser of #2026 is " },
+    { kind: "hashtag", text: "#browsers", href: "https://x.com/hashtag/browsers" },
+    { kind: "text", text: " and " },
+    { kind: "hashtag", text: "#2026goals", href: "https://x.com/hashtag/2026goals" },
+  ]);
+});
+
 test("a reply's leading mentions become the Replying to line", () => {
   assert.deepEqual(splitReplyingTo("@avstorm @x It's a start.", true), { replyingTo: ["avstorm", "x"], body: "It's a start." });
   assert.deepEqual(splitReplyingTo("@avstorm It's a start.", false), { replyingTo: [], body: "@avstorm It's a start." });

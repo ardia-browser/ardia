@@ -332,6 +332,10 @@ impl Settings {
         Ok(())
     }
 
+    pub fn import_text(&self, key: SettingKey, text: String) -> CoreResult<()> {
+        Ok(self.inner.store.import_setting(key, &text)?)
+    }
+
     pub fn persist_waiting(&self) -> CoreResult<()> {
         Ok(self.inner.store.database().persist()?)
     }

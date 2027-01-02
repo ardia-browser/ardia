@@ -11,7 +11,7 @@ const WRITES = {
   [`${app}/meadow/macos.rs`]: ["setLevel: meadow::COVER_LEVEL"],
   [`${app}/recorder/macos.rs`]: ["setLevel: level"],
   [`${engine}/macos/bridge.mm`]: [".level = window.level"],
-  [POPUPS]: [".level = opener.level", ".level = NSNormalWindowLevel"],
+  [POPUPS]: [".level = opener.level", ".level = NSNormalWindowLevel", ".level = parent.level", ".level = level.integerValue"],
   [`${engine}/macos/pip/ArdiaPiPController.mm`]: [".level = keepOnTop ? NSFloatingWindowLevel : NSNormalWindowLevel"],
   [`${engine}/macos/pip/ArdiaPiPZoom.mm`]: [".level = window.level"],
   [`${engine}/macos/sheets/kept_panels.mm`]: [".level = NSModalPanelWindowLevel"],

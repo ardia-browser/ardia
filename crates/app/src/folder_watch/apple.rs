@@ -7,7 +7,7 @@ mod stopping;
 mod streams;
 
 pub use backend::FolderWatcher;
-pub use paths::{OnChange, resolved, touches};
+pub use paths::{OnChange, OnWrite, resolved, touches};
 
 #[cfg(test)]
 mod tests;

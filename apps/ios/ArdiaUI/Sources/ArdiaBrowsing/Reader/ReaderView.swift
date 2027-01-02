@@ -1,7 +1,8 @@
-#if canImport(UIKit)
 import ArdiaDesign
 import ArdiaWeb
 import SwiftUI
+
+#if canImport(UIKit)
 
 nonisolated extension EnvironmentValues {
   @Entry public var readerSizeStep: Binding<Int> = .constant(ReaderPreferences.defaultStep)
@@ -113,6 +114,7 @@ struct ReaderView: View {
     Binding(get: { theme }, set: { themeName.wrappedValue = $0.rawValue })
   }
 }
+#endif
 
 enum ReaderInk {
   static func background(_ theme: ReaderTheme) -> Color {
@@ -142,22 +144,35 @@ struct ReaderArticleView: View {
   private var size: CGFloat { CGFloat(preferences.bodySize) }
   private var design: Font.Design { preferences.serif ? .serif : .default }
 
-  var body: some View {
-    VStack(alignment: .leading, spacing: size * 0.9) {
-      VStack(alignment: .leading, spacing: 10) {
-        if !article.source.isEmpty {
-          Text(article.source).textRole(.supporting).fontWeight(.medium).foregroundStyle(ink.opacity(0.6)).lineLimit(2)
-        }
-        Text(article.title)
-          .font(.system(size: size * 1.55, weight: .bold, design: design))
-          .lineSpacing(size * 1.55 * 0.2)
-          .foregroundStyle(ink)
-          .accessibilityAddTraits(.isHeader)
-        Text(String(localized: "\(article.minutes) min read")).textRole(.supporting).foregroundStyle(ink.opacity(0.6))
+  private var articleTexts: [String] {
+    [article.title] + article.blocks.compactMap { block in
+      switch block {
+      case .heading(let text, _), .paragraph(let text), .quote(let text), .listItem(let text, _): text
+      case .image(_, let caption): caption.isEmpty ? nil : caption
+      case .code: nil
       }
-      if let lead = article.leadImage { ReaderImage(url: lead, caption: "", ink: ink, images: images) }
-      ForEach(Array(article.blocks.enumerated()), id: \.offset) { _, block in
-        blockView(block)
+    }
+  }
+
+  var body: some View {
+    InReadingDirection(articleTexts) {
+      VStack(alignment: .leading, spacing: size * 0.9) {
+        VStack(alignment: .leading, spacing: 10) {
+          if !article.source.isEmpty {
+            Text(article.source).textRole(.supporting).fontWeight(.medium).foregroundStyle(ink.opacity(0.6)).lineLimit(2)
+              .writingDirection(strategy: .default).frame(maxWidth: .infinity, alignment: .leading)
+          }
+          InReadingDirection(article.title) {
+            Text(article.title).font(.system(size: size * 1.55, weight: .bold, design: design)).lineSpacing(size * 1.55 * 0.2)
+              .foregroundStyle(ink).frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
+          }
+          Text(String(localized: "\(article.minutes) min read")).textRole(.supporting).foregroundStyle(ink.opacity(0.6))
+            .writingDirection(strategy: .default).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        if let lead = article.leadImage { ReaderImage(url: lead, caption: "", ink: ink, images: images) }
+        ForEach(Array(article.blocks.enumerated()), id: \.offset) { _, block in
+          blockView(block)
+        }
       }
     }
     .textSelection(.enabled)
@@ -167,31 +182,38 @@ struct ReaderArticleView: View {
   private func blockView(_ block: ReaderArticle.Block) -> some View {
     switch block {
     case .heading(let text, let level):
-      Text(text)
-        .font(.system(size: size * (level <= 2 ? 1.3 : 1.12), weight: .semibold, design: design))
-        .foregroundStyle(ink)
-        .accessibilityAddTraits(.isHeader)
+      InReadingDirection(text) {
+        Text(text).font(.system(size: size * (level <= 2 ? 1.3 : 1.12), weight: .semibold, design: design))
+          .foregroundStyle(ink).frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
+      }
     case .paragraph(let text):
-      bodyText(text)
+      InReadingDirection(text) { styledBody(Text(text)) }
     case .quote(let text):
-      bodyText(text).italic().padding(.leading, 14).overlay(alignment: .leading) { Rectangle().fill(ink.opacity(0.25)).frame(width: 3) }
+      InReadingDirection(text) {
+        styledBody(Text(text)).italic().padding(.leading, 14).overlay(alignment: .leading) { Rectangle().fill(ink.opacity(0.25)).frame(width: 3) }
+      }
     case .listItem(let text, let ordered):
-      HStack(alignment: .firstTextBaseline, spacing: Spacing.tight) {
-        Text(ordered ? "–" : "•").foregroundStyle(ink.opacity(0.6))
-        bodyText(text)
+      InReadingDirection(text) {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.tight) {
+          Text(ordered ? "–" : "•").foregroundStyle(ink.opacity(0.6))
+          styledBody(Text(text))
+        }.frame(maxWidth: .infinity, alignment: .leading)
       }
-    case .code(let text):
+    case .code(let code):
       ScrollView(.horizontal) {
-        Text(text).font(.system(size: size * 0.8, design: .monospaced)).foregroundStyle(ink).padding(Spacing.small)
+        Text(code).font(.system(size: size * 0.8, design: .monospaced)).foregroundStyle(ink).padding(Spacing.small)
       }
+      .frame(maxWidth: .infinity, alignment: .leading)
       .background(ink.opacity(0.06), in: .rect(cornerRadius: 10))
+      .environment(\.layoutDirection, .leftToRight)
+      .writingDirection(strategy: .default)
     case .image(let url, let caption):
       ReaderImage(url: url, caption: caption, ink: ink, images: images)
     }
   }
 
-  private func bodyText(_ text: String) -> some View {
-    Text(text)
+  private func styledBody(_ content: Text) -> some View {
+    content
       .font(.system(size: size, design: design))
       .lineSpacing(size * 0.52)
       .foregroundStyle(ink)
@@ -215,11 +237,12 @@ private struct ReaderImage: View {
         Color.clear.frame(height: 0)
       }
       if !caption.isEmpty {
-        Text(caption).textRole(.caption).foregroundStyle(ink.opacity(0.6))
+        InReadingDirection(caption) {
+          Text(caption).textRole(.caption).foregroundStyle(ink.opacity(0.6)).frame(maxWidth: .infinity, alignment: .leading)
+        }
       }
     }
     .accessibilityElement(children: .combine)
     .task(id: url) { picture = await images.picture(at: url, widest: 1600) }
   }
 }
-#endif

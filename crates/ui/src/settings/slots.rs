@@ -115,9 +115,14 @@ impl SettingsWindowView {
                 .pt(px(top))
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
-                .track_scroll(&self.scroll)
-                .child(blocks.clone());
+                .overflow_y_scroll();
+            let content = crate::primitives::focus_reveal::follows_tab(
+                content,
+                &self.scroll,
+                px(top),
+                px(panes::PANE_BOTTOM),
+            )
+            .child(blocks.clone());
             crate::primitives::edge_fade::scroll_edges(
                 content,
                 &self.scroll,

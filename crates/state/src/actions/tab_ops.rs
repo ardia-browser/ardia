@@ -1,5 +1,7 @@
 use super::*;
 use crate::tabs::pins::pin_address;
+use browsing::tab_lifecycle::switch_keeps_links;
+use omnibox::safety::clean_title;
 
 impl NewTab {
     pub const PROFILE_MOVED: &'static str = "the window shows another profile now";
@@ -531,8 +533,7 @@ impl Tx<'_> {
 
     pub(super) fn switch_keeps_openers(&self, from: &TabId, to: &TabId) -> bool {
         let opener = |id: &TabId| self.s.tabs.get(id).and_then(|t| t.opener_id.as_ref());
-        let (a, b) = (opener(from), opener(to));
-        a == b || b == Some(from) || a == Some(to)
+        switch_keeps_links((from, opener(from)), (to, opener(to)))
     }
 
     fn leaves_lost_family(&self, from: &TabId, to: &TabId) -> bool {
@@ -590,6 +591,7 @@ impl Tx<'_> {
         mut update: PageUpdate,
     ) -> Result<(), ActionError> {
         update.url = update.url.map(crate::tabs::app_new_tab_address);
+        update.title = update.title.as_deref().map(clean_title);
         if update.new_tab_home.flatten().is_some() && !self.s.can_mark_new_tab_home(id) {
             update.new_tab_home = None;
         }

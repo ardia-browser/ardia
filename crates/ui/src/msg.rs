@@ -121,6 +121,7 @@ pub enum Msg {
     },
     PinDialog(bool),
     DropFiles(Vec<String>),
+    ShowError(&'static str),
     CloseSidePanel,
     Utility(UtilityWindowKind),
     SettingsAt(Pane),
@@ -394,6 +395,18 @@ impl Msg {
                     }
                 }
                 None => return Some(Msg::DropFiles(paths)),
+            },
+            Msg::ShowError(message) => match window {
+                Some(window) => host.dispatch(Action::PushToast {
+                    window: window.clone(),
+                    toast: crate::popovers::toast::toast(
+                        message,
+                        state::windows::ToastKind::Error,
+                        None,
+                        crate::sidebar::motion_clock::now_ms(),
+                    ),
+                }),
+                None => return Some(Msg::ShowError(message)),
             },
             Msg::PinDialog(open) => match window {
                 Some(window) => {

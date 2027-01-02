@@ -285,10 +285,10 @@ fun TabDeck(
     val values by browser.store.settingValues.collectAsState()
     val grid = (values[SettingKey.DECK_GRID] as? SettingValue.Bool)?.v1 == true
     val pictureRevision by browser.pictures.revision.collectAsState()
-    var query by remember(incognito) { mutableStateOf("") }
-    var lastDeck by remember { mutableStateOf<Pair<List<Tab>, String?>?>(null) }
     val visits = remember { DeckVisits() }
     val visit = visits.current(leaving = exiting)
+    var query by remember(incognito, visit) { mutableStateOf("") }
+    var lastDeck by remember { mutableStateOf<Pair<List<Tab>, String?>?>(null) }
     val stackOrders = remember { mapOf(false to StackOrder(), true to StackOrder()) }
     val allGroups by browser.store.groups.collectAsState()
     val (all, selectedId) = if (exiting && lastDeck != null) {

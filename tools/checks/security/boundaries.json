@@ -162,6 +162,20 @@
       "detected": false
     },
     {
+      "id": "telemetry-upload:replay-chunks",
+      "source": "telemetry-upload",
+      "guard": "Recorded site sessions are read by scripts/perf/replay.mjs and the dashboard under one set of limits (REPLAY_READ_LIMITS): 4 MiB stored per chunk, plain or gzipped, 32 MiB unpacked per chunk, 150 MiB and 400,000 events per session. Loading stops at the first chunk over a limit. replayEvents accepts only a list of objects with a finite timestamp and type; anything else is refused without repeating its text. The report holds the events as escaped JSON in a data block that its script parses, and the dashboard passes them to the player as data.",
+      "checks": [
+        "apps/site/src/data/telemetry.ts#export function replayEvents",
+        "scripts/perf/replay.test.mjs#recorded text stays data in the report, whatever markup it holds",
+        "scripts/perf/replay.test.mjs#a chunk that unpacks to too much never reaches the report",
+        "scripts/perf/replay.test.mjs#loading stops at each limit and keeps what came before it",
+        "scripts/perf/replay.test.mjs#only a list of recorded events is accepted, and a refusal never repeats the recorded text",
+        "apps/dashboard/src/server/replays.ts#function recordedEvents"
+      ],
+      "detected": false
+    },
+    {
       "id": "native-crash:layout-exception",
       "source": "native",
       "guard": "Mac browser crash reports and the saved layout note yield bounded integer counts and fixed writer, view and exception categories. The saved note requires a matching consent period, process ID and crash time within five seconds. Neither the note nor raw exception text is uploaded.",
@@ -1955,7 +1969,7 @@
     {
       "id": "linux-control-socket:peerIdentity",
       "source": "other-app",
-      "guard": "Linux GPUI app: a control-socket peer that isn't admitted launch-only is identified for the doorbell by the file it runs. After SO_PEERCRED and its start time (the peer token), control_peer::resolve opens /proc/<pid>/exe itself (the inode the process runs, not a path that can be swapped), requires a regular file with at least one link and at most 512 MiB, hashes that open file with SHA-256 in 64 KiB reads, and keeps the hash only when the file's device, inode, size, mtime and ctime didn't change while it was read, every byte up to its size was read, /proc/<pid>/exe still names the same absolute path afterwards and that path is still the same device and inode (so a process that exec'd, a file replaced or renamed over, or a path swapped meanwhile gets none), and the peer token is still alive after all of it (so a reused pid is an unknown program). That hash is the peer's cdhash, so the approval key is code:<sha256>:<path> and the doorbell offers Allow for 30 Minutes and Always Allow, saved in ArdiaControlApprovals.json as on macOS; a changed file hashes differently and is asked about again. An approval saved for a program inside a plugin's version folder (<data dir>/ProgramsV3/<plugin>/<version>/<path>) still lets that program in after a plugin update moves it to another version folder only when the new file hashes the same, the plugin and the path inside the version folder are the same, and the plugin's current link names the folder it now runs from (control_peer::carries_over); the grant stays under the saved key, so revoking it still ends it, and each such admission adds one consent-gated count (cli_socket_approvals_carried_over) with no path, name or pid. A deleted, replaced or memfd executable, one this user can't open (unreadable or a non-dumpable process), a special or oversized file, the app's own install (launched_from_own_install, admitted launch-only by path and never read) and a program that acts for others (acts_for_others: a shell, env, busybox or toybox; an interpreter such as python, node, bun, perl, ruby, php, java, mono, dotnet or osascript; a code host such as gdb, gdb-multiarch, lldb, valgrind, electron, box64, box86, FEX, rosetta, wine, the dynamic loader ld-* or ld.so, qemu-*; a relay such as socat, nc, ncat, netcat, websocat, curl, ssh, sshd, sshd-session, dropbear or systemd-socket-proxyd; matched case-insensitively on the name before its first dot as a listed root followed by nothing or a version suffix of digits, separators, at most two ABI letters and -dbg, so nc.openbsd, python3.13t, python3.12m, python3.12-dbg, lldb-18 and box64-1.0 count and box does not), whose hash says nothing about what it runs or forwards, are checked by name before anything is opened and have no cdhash, so they can only be allowed once. After hashing, a renamed copy or hard link of a runner installed under a runner's name on PATH or in /usr/local/sbin, /usr/local/bin, /usr/sbin, /usr/bin, /sbin or /bin is refused the same way (copies_a_runner: only same-size files are compared, by device and inode, then by SHA-256); a runner Ardia can't find there is keyed like any other program. That scan reads folders named by PATH, which may sit on a stalled network mount, so it runs on its own thread (within) and admission waits for it at most 2 s; with 16 scans already running (a stuck one keeps its slot) none is started, so stalled folders can't pile up threads, and a peer whose scan didn't finish in time is left unkeyed (Allow Once) and counted like an unreadable one. Only a peer whose file couldn't be read, named or hashed is counted as unhashed, deleted executables included, not one left unkeyed on purpose. Not stopped, as spec/automation.md says: Linux keeps no exec generation for a socket peer, so a process of the user's that connects and then execs an allowed program (or hands it the socket) is keyed as that program, and LD_PRELOAD or ptrace run code inside an allowed one; none of that reaches further than writing ArdiaControlApprovals.json, which the user's processes already can. Each such live peer adds one consent-gated count (control_linux_peer_unhashed) with no path, name or pid.",
+      "guard": "Linux GPUI app: a control-socket peer that isn't admitted launch-only is identified for the doorbell by the file it runs. After SO_PEERCRED and its start time (the peer token), control_peer::resolve opens /proc/<pid>/exe itself (the inode the process runs, not a path that can be swapped), requires a regular file with at least one link and at most 512 MiB, hashes that open file with SHA-256 in 64 KiB reads, and keeps the hash only when the file's device, inode, size, mtime and ctime didn't change while it was read, every byte up to its size was read, /proc/<pid>/exe still names the same absolute path afterwards and that path is still the same device and inode (so a process that exec'd, a file replaced or renamed over, or a path swapped meanwhile gets none), and the peer token is still alive after all of it (so a reused pid is an unknown program). That hash is the peer's cdhash, so the approval key is code:<sha256>:<path> and the doorbell offers Allow for 30 Minutes and Always Allow, saved in ArdiaControlApprovals.json as on macOS; a changed file hashes differently and is asked about again. An approval saved for a program inside a plugin's version folder (<data dir>/ProgramsV3/<plugin>/<version>/<path>) still lets that program in after a plugin update moves it to another version folder only when the new file hashes the same, the plugin and the path inside the version folder are the same, and the plugin's current link names the folder it now runs from (control_peer::carries_over); the grant stays under the saved key, so revoking it still ends it, and each such admission adds one consent-gated count (cli_socket_approvals_carried_over) with no path, name or pid. A deleted, replaced or memfd executable, one this user can't open (unreadable or a non-dumpable process), a special or oversized file, the app's own install (launched_from_own_install, admitted launch-only by path and never read) and a program that acts for others (acts_for_others: a shell, env, busybox, toybox or coreutils; an interpreter such as python, node, bun, perl, ruby, php, java, mono, dotnet or osascript; a code host such as gdb, gdb-multiarch, lldb, valgrind, electron, box64, box86, FEX, rosetta, wine, the dynamic loader ld-* or ld.so, qemu-*; a relay such as socat, nc, ncat, netcat, websocat, curl, ssh, sshd, sshd-session, dropbear or systemd-socket-proxyd; matched case-insensitively on the name before its first dot as a listed root followed by nothing or a version suffix of digits, separators, at most two ABI letters and -dbg, so nc.openbsd, python3.13t, python3.12m, python3.12-dbg, lldb-18 and box64-1.0 count and box does not), whose hash says nothing about what it runs or forwards, are checked by name before anything is opened and have no cdhash, so they can only be allowed once. After hashing, a renamed copy or hard link of a runner installed under a runner's name on PATH or in /usr/local/sbin, /usr/local/bin, /usr/sbin, /usr/bin, /sbin or /bin is refused the same way (copies_a_runner: only same-size files are compared, by device and inode, then by SHA-256); a runner Ardia can't find there is keyed like any other program. That scan reads folders named by PATH, which may sit on a stalled network mount, so it runs on its own thread (within) and admission waits for it at most 2 s; with 16 scans already running (a stuck one keeps its slot) none is started, so stalled folders can't pile up threads, and a peer whose scan didn't finish in time is left unkeyed (Allow Once) and counted like an unreadable one. Only a peer whose file couldn't be read, named or hashed is counted as unhashed, deleted executables included, not one left unkeyed on purpose. Not stopped, as spec/automation.md says: Linux keeps no exec generation for a socket peer, so a process of the user's that connects and then execs an allowed program (or hands it the socket) is keyed as that program, and LD_PRELOAD or ptrace run code inside an allowed one; none of that reaches further than writing ArdiaControlApprovals.json, which the user's processes already can. Each such live peer adds one consent-gated count (control_linux_peer_unhashed) with no path, name or pid.",
       "checks": [
         "crates/app/src/control_peer/linux.rs#pub(super) fn executable_digest(",
         "crates/app/src/control_peer/linux.rs#fn fingerprint(",
@@ -2471,7 +2485,7 @@
     {
       "id": "rust-external-drop:ui/src/window/file_drop.rs",
       "source": "other-app",
-      "guard": "Files dropped on window chrome no closer target claims (root_drop, set on the browser window's root), or on a page owned by a regular profile: sort_dropped_files runs off the UI thread and sends a drop to the installer only when crx_paths finds every dropped path an absolute path to a regular .crx file (a mixed, missing, folder or socket drop installs nothing), never in a private window (FileDrop::message); any other drop opens only regular files, never folders or app bundles, as hostless file:// URLs (see rust-external-drop:ui/src/window/page_overlays.rs) in new tabs, the first in front; on a worker thread stage_dropped_crx opens each file once, checks that descriptor is a regular file of at most 1 GiB and copies from it into a new folder made relative to the DroppedExtensions folder's descriptor, which must be ours, 0700 and not a link; leftovers are reclaimed at launch, and only that staged copy reaches the engine's CrxInstaller, which always shows its install prompt",
+      "guard": "Files dropped on window chrome no closer target claims (root_drop, set on the browser window's root), or on a page owned by a regular profile: sort_dropped_files runs off the UI thread and sends a drop to the installer only when crx_paths finds every dropped path an absolute path to a regular .crx file (a mixed, missing, folder or socket drop installs nothing), never in a private window (FileDrop::messages reports one error per refused drop, with the private-window reason taking precedence); any other drop opens only regular files, never folders or app bundles, as hostless file:// URLs (see rust-external-drop:ui/src/window/page_overlays.rs) in new tabs, the first in front; on a worker thread stage_dropped_crx opens each file once, checks that descriptor is a regular file of at most 1 GiB and copies from it into a new folder made relative to the DroppedExtensions folder's descriptor, which must be ours, 0700 and not a link; leftovers are reclaimed at launch, and only that staged copy reaches the engine's CrxInstaller, which always shows its install prompt",
       "checks": [
         "crates/app/src/extensions.rs#pub(crate) fn install_crx_dropped_on_page",
         "crates/ui/src/host_data.rs#pub fn crx_paths",
@@ -2479,6 +2493,8 @@
         "crates/ui/src/tests/media.rs#a_drop_installs_nothing_unless_every_file_is_a_crx_on_disk",
         "crates/ui/src/window/file_drop.rs#pub fn sort_dropped_files",
         "crates/ui/src/tests/file_drop.rs#extensions_dropped_on_the_sidebar_install_only_outside_private_windows",
+        "crates/ui/src/tests/file_drop.rs#a_crx_dropped_with_other_files_says_why_and_the_others_open",
+        "crates/ui/src/tests/file_drop.rs#each_drop_target_of_a_private_window_says_why_a_crx_was_not_added",
         "crates/app/src/extensions/staging/unix.rs#pub fn stage_dropped_crx"
       ],
       "count": 2
@@ -3104,13 +3120,15 @@
     {
       "id": "rust-socket-area:extensions",
       "source": "socket",
-      "guard": "parse_request caps and parses each line, control_admits refuses a program control isn't on for or that isn't approved, and control_ops::table checks each method's params against its SocketMethod schema (schema::schema_problem) before it runs, refusing wrong types, out-of-range numbers and unknown fields; ids resolve only to tabs, windows and profiles the ardia command may use (kit::tab_of, window_of, profile_arg) and URLs pass openable_url",
+      "guard": "parse_request caps and parses each line, control_admits refuses a program control isn't on for or that isn't approved, and control_ops::table checks each method's params against its SocketMethod schema (schema::schema_problem) before it runs, refusing wrong types, out-of-range numbers and unknown fields; ids resolve only to tabs, windows and profiles the ardia command may use (kit::tab_of, window_of, profile_arg) and URLs pass openable_url. extensions.configure validates grantSite and revokeSite through extension_site_arg and extension_site_pattern before calling the engine (http, https or * scheme, no path beyond / or /*, no query or fragment, no control characters or wildcards over all sites, max 2,048 bytes), and the engine re-checks every request with SiteProblem before changing permissions",
       "checks": [
         "crates/app/src/control_protocol.rs#pub fn parse_request",
         "crates/app/src/ipc.rs#pub(crate) fn control_admits",
         "crates/app/src/control_ops/table.rs#pub fn checked",
         "crates/app/src/control_ops/schema.rs#hostile_inputs_never_panic_the_schema_check",
-        "crates/app/src/control_ops.rs#pub fn openable_url"
+        "crates/app/src/control_ops.rs#pub fn openable_url",
+        "crates/app/src/control_ops/extensions/sites.rs#pub(super) fn extension_site_arg",
+        "crates/state/src/extension_rules.rs#pub fn extension_site_pattern"
       ],
       "count": 7
     },
@@ -4401,6 +4419,7 @@
         "crates/app/src/plugins/v3/crx.rs#pub fn id_for_path(",
         "crates/app/src/plugins/v3/journal.rs#pub fn swap_pending(",
         "engine/chromium/src/chrome/browser/ardia/ac_extensions_reload.cc#AC_PROFILE_CALL(ac_extensions_reload)",
+        "engine/chromium/src/chrome/browser/ardia/ac_extensions_reload.cc#void ReloadExtension(",
         "engine/chromium/src/chrome/browser/ardia/ac_extensions_reload.cc#ParsedReload ParseForReload(",
         "crates/app/src/plugins/v3/bridge_shim.rs#pub fn worker_inside(",
         "crates/app/src/plugins/v3/bridge_shim.rs#pub fn write_new(",
@@ -4615,6 +4634,18 @@
         "crates/mobile-store/src/legacy.rs#pub const EXPO_SCHEMA_VERSION",
         "crates/mobile-store/src/legacy/read.rs#fn decode_state(",
         "crates/mobile-store/tests/integration/store.rs#fn a_corrupt_or_newer_or_missing_expo_database_is_left_alone("
+      ],
+      "detected": false
+    },
+    {
+      "id": "mobile-core:entryLists",
+      "source": "phone-legacy",
+      "guard": "Imported lists of sites with blocking off, chosen filter lists and dark page choices must be a JSON array or object of at most 4 MiB. Only clean entries of the right type become active, at most 10,000 sites, 1,000 filter lists and 4,096 dark page choices. Entries that fail this stay stored as raw JSON and never reach the apps.",
+      "checks": [
+        "crates/browsing/src/settings/kept_entries.rs#pub(super) fn read(",
+        "crates/browsing/src/settings/mod.rs#pub fn can_import(",
+        "crates/browsing/src/settings/tests.rs#fn hosts_and_dark_pages_past_the_limit_stay_stored(",
+        "crates/mobile-store/tests/integration/sites.rs#fn an_unreadable_host_or_filter_id_hides_only_itself_and_survives_every_save("
       ],
       "detected": false
     },

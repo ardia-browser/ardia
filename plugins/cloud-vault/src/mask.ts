@@ -26,5 +26,6 @@ export function syncLabel(lastSyncAt: number | null, pending: number, now: numbe
   if (pending > 0) return `${pending} change${pending === 1 ? "" : "s"} waiting to sync`;
   if (lastSyncAt === null) return "Not synced yet";
   const minutes = Math.floor((now - lastSyncAt) / 60_000);
-  return minutes < 1 ? "Synced just now" : `Synced ${minutes} min ago`;
+  if (minutes < 1) return "Synced just now";
+  return minutes < 60 ? `Synced ${minutes} min ago` : `Synced ${Math.floor(minutes / 60)} hr ago`;
 }

@@ -1,7 +1,7 @@
 import { sleep } from "../cdp/cancel.ts";
 import type { Ctx } from "../commands/ctx.ts";
 import { register } from "../commands/index.ts";
-import { need, parse } from "../commands/parse.ts";
+import { parse } from "../commands/parse.ts";
 import { resolve } from "../commands/shared.ts";
 import { BrowseError, CdpError, Gated, Usage } from "../daemon-errors.ts";
 import { Result } from "../daemon/render.ts";
@@ -49,6 +49,10 @@ function ruleOrigin(rule: Record<string, unknown>, sheets: ReadonlyMap<string, s
   return `${String(selectors ?? "")}${where ? ` (${where})` : ""}`;
 }
 
+export function propertyName(name: string): string {
+  return name.startsWith("--") ? name : name.replace(/[A-Z]+/gu, (letters) => letters.toLowerCase());
+}
+
 function declarations(style: Record<string, unknown>, origin: string, order: number, agent = false): Declaration[] {
   const properties = Array.isArray(style["cssProperties"]) ? style["cssProperties"] : [];
   const byName = new Map<string, Declaration>();
@@ -57,7 +61,7 @@ function declarations(style: Record<string, unknown>, origin: string, order: num
     if (property["disabled"] === true || property["parsedOk"] === false) continue;
     if (typeof property["name"] !== "string" || typeof property["value"] !== "string") continue;
     const important = property["important"] === true || IMPORTANT.test(property["value"]);
-    const declared = { name: property["name"], value: property["value"].replace(IMPORTANT, ""), important, origin, order, agent };
+    const declared = { name: propertyName(property["name"]), value: property["value"].replace(IMPORTANT, ""), important, origin, order, agent };
     const earlier = byName.get(declared.name);
     if (earlier !== undefined && earlier.important && !declared.important) continue;
     byName.delete(declared.name);
@@ -200,24 +204,27 @@ async function computedStyles(page: Page, session: string | null, nodeId: unknow
   const out = new Map<string, string>();
   for (const raw of Array.isArray(answer["computedStyle"]) ? answer["computedStyle"] : []) {
     const item = record(raw);
-    if (typeof item["name"] === "string" && typeof item["value"] === "string") out.set(item["name"], item["value"]);
+    if (typeof item["name"] === "string" && typeof item["value"] === "string") out.set(propertyName(item["name"]), item["value"]);
   }
   return out;
 }
 
 export function wantedProperties(given: unknown): Set<string> | null {
   if (typeof given !== "string") return null;
-  const names = splitCsv(given);
+  const names = splitCsv(given).map(propertyName);
   return names.length > 0 ? new Set(names) : null;
 }
 
 export async function cmdStyles(ctx: Ctx, argv: string[]): Promise<Result> {
-  const [options, args] = parse(argv, { "--all": "bool", "--property": "value", "--selector": "value" }, { "-s": "--selector" });
-  const given = (options["selector"] as string | undefined) ?? args[0];
-  if (given === undefined) need(args, 1, "styles <sel> [--property color,margin] [--all]");
-  const [page, element] = await resolve(ctx, given as string);
+  const [options, args] = parse(argv, { "--all": "bool", "--property": "value", "--selector": "multi" }, { "-s": "--selector" });
+  const selectors = (options["selector"] as string[] | undefined) ?? [];
+  if (selectors.length + args.length !== 1) throw new Usage("Usage: ardia browse styles (<sel> | -s <sel>) [--property color,margin] [--all]");
+  if (selectors.length === 1 && (selectors[0] === "" || selectors[0] === "--")) throw new Usage("-s/--selector needs a selector");
+  if (args.length === 1 && args[0] === "") throw new Usage("Usage: ardia browse styles (<sel> | -s <sel>) [--property color,margin] [--all]");
+  const given = (selectors[0] ?? args[0]) as string;
+  const [page, element] = await resolve(ctx, given);
   const wanted = wantedProperties(options["property"]);
-  const selector = await selectorFor(page, element, given as string, [element]);
+  const selector = await selectorFor(page, element, given, [element]);
   if (selector !== null) {
     const params: Record<string, unknown> = { selector };
     if (wanted !== null) params["properties"] = [...wanted];

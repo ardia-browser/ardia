@@ -258,6 +258,20 @@ impl Shell {
             }
         };
         crate::window_watch::utility_opened(handle, kind, cx);
+        let first_setup = handle
+            .downcast::<ui::onboarding::OnboardingWindowView>()
+            .and_then(|view| view.read_with(cx, |view, _| !view.flow().redo).ok())
+            .unwrap_or_else(|| {
+                kind == UtilityWindowKind::Onboarding
+                    && !self
+                        .coordinator
+                        .onboarding_record()
+                        .is_some_and(|record| record.completed)
+            });
+        if first_setup {
+            self.coordinator
+                .first_setup_window_opened(handle.window_id());
+        }
         if kind == UtilityWindowKind::Settings {
             let _ = handle.update(cx, |_, window, _| {
                 crate::mouse_shortcuts::note_settings_window(

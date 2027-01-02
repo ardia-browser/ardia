@@ -100,6 +100,7 @@ private fun settingsRows(browser: Browser, sync: AndroidSync?, query: String): L
         if (blocking.isEnabled) {
             add(RootEntry(SettingsPane.FilterLists, SettingsBadgeTints.teal, ArdiaSymbols.line3HorizontalDecrease, "content blocking adblock"))
             add(RootEntry(SettingsPane.MyFilters, SettingsBadgeTints.teal, ArdiaSymbols.docText, "custom rules"))
+            add(RootEntry(SettingsPane.TrustedSites, SettingsBadgeTints.teal, ArdiaSymbols.checkmarkShieldFill, "exceptions allowlist content blocking adblock"))
         }
         add(RootEntry(SettingsPane.BrowseForMe, SettingsBadgeTints.purple, ArdiaSymbols.sparkles, "experimental assistant Gemini Nano ChatGPT$voice"))
         add(RootEntry(SettingsPane.PinchToSummarize, SettingsBadgeTints.purple, ArdiaSymbols.sparkles, "experimental summary Gemini Nano ChatGPT"))

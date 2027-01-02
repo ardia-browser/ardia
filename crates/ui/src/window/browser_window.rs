@@ -403,6 +403,7 @@ impl BrowserWindowView {
         crate::sidebar::tab_strip::forget_window(&window_id);
         crate::sidebar::strip_drag::note_window_visibility(&window_id, window.is_visible());
         let (applied_revision, state) = host.store().current();
+        crate::pages::tab_search_memory::sync_windows(&state);
         crate::scale::sync(&state, cx);
         crate::look::note_window_glass(window);
         let look = Look::new(&state, window_id.as_str(), window.appearance());
@@ -1092,6 +1093,7 @@ impl BrowserWindowView {
         let start_changed = self
             .panel
             .start_rows_changed(&self.state.settings, &next.settings);
+        let tabs_changed = !Arc::ptr_eq(&self.state.tabs, &next.tabs);
         let swipe_outlived = self.swipe.input_stale(&self.state, &next, &self.window_id);
         self.state = next;
         if swipe_outlived {
@@ -1101,6 +1103,10 @@ impl BrowserWindowView {
         self.applied_revision = self.applied_revision.max(revision);
         self.forget_viewport_focus_if_active_changed();
         if changed {
+            if tabs_changed {
+                crate::pages::bookmarks::sync_windows(&self.state);
+                crate::pages::tab_search_memory::sync_windows(&self.state);
+            }
             self.fresh_tab = self
                 .fresh_tab
                 .take()
@@ -1348,6 +1354,8 @@ impl BrowserWindowView {
         self.commit_refocus_after_menu.clear();
         self.commit_refocus_in_flight.clear();
         self.menu_overlay_active = false;
+        let (_, current) = self.host.store().current();
+        crate::pages::tab_search_memory::sync_windows(&current);
         crate::window::forget::forget_window(&self.window_id, cx);
         crate::window::viewports::forget(self.gpui_window);
         field_load::forget(self.gpui_window);

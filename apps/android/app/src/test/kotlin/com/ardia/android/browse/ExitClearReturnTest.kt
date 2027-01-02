@@ -177,9 +177,15 @@ class ExitClearReturnTest {
         }
     }
 
+    private fun storeTab(): String {
+        val request = OpenRequest(url = "https://archived.example/", title = null, origin = TabOrigin.TYPED, isPrivate = false, after = null, selecting = true, spaceId = null, received = null, pinnedKey = null)
+        return browser.store.apply(TabAction.Open(request))!!.opened!!.id
+    }
+
     private fun leave(): Job = app.scope.launch(start = CoroutineStart.UNDISPATCHED) { browser.clearOnLeaving() }
 
     private fun leaveAndComeBackBeforeAnythingIsDeleted(): Job {
+        storeTab()
         browser.showDeck()
         val back = app.scope.launch(Dispatchers.Unconfined) {
             browser.surface.first { it == Surface.Start }
@@ -244,11 +250,10 @@ class ExitClearReturnTest {
 
     @Test
     fun aTabArchivedWhileItsPageLoadsIsNotOpened() {
-        val request = OpenRequest(url = "https://archived.example/", title = null, origin = TabOrigin.TYPED, isPrivate = false, after = null, selecting = true, spaceId = null, received = null, pinnedKey = null)
-        val id = browser.store.apply(TabAction.Open(request))!!.opened!!.id
+        val id = storeTab()
         browser.showTab(id)
         browser.store.apply(TabAction.Archive(listOf(id), false))
-        runMainWhile { browser.surface.value != Surface.Deck }
+        runMainWhile { browser.surface.value != Surface.Start }
         assertNull(browser.pageOf(id))
     }
 

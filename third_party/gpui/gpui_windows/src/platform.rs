@@ -717,7 +717,11 @@ impl Platform for WindowsPlatform {
         let mut msg = MSG::default();
         crate::fast::app_borrow::drain(&self.inner);
         unsafe {
-            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            loop {
+                self.inner.dispatcher.repeat_quit();
+                if !GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                    break;
+                }
                 let _turn = gpui::main_loop::main_loop_turn();
                 if !self.inner.translate_accelerator(&msg) {
                     _ = TranslateMessage(&msg);
@@ -727,6 +731,7 @@ impl Platform for WindowsPlatform {
             }
         }
 
+        self.inner.dispatcher.resume_after_quit();
         self.inner.with_callback(
             |callbacks| &callbacks.quit,
             |callback| {
@@ -740,8 +745,9 @@ impl Platform for WindowsPlatform {
             self.inner.post_attached_quit();
             return;
         }
+        let dispatcher = self.inner.dispatcher.clone();
         self.foreground_executor()
-            .spawn(async { unsafe { PostQuitMessage(0) } })
+            .spawn(async move { dispatcher.post_quit() })
             .detach();
     }
 
@@ -830,7 +836,8 @@ impl Platform for WindowsPlatform {
                 match restart_process {
                     Ok(_) => match inner.upgrade() {
                         Some(inner) if inner.is_attached() => inner.post_attached_quit(),
-                        _ => unsafe { PostQuitMessage(0) },
+                        Some(inner) => inner.dispatcher.post_quit(),
+                        None => unsafe { PostQuitMessage(0) },
                     },
                     Err(e) => log::error!("failed to spawn restart script: {:?}", e),
                 }
@@ -1633,7 +1640,7 @@ impl WindowsPlatformInner {
         // Shutdown couldn't run synchronously, since the AppCell is already borrowed.
         // Windows may terminate the application as soon as we return from this handler, but if we post a WM_QUIT message now,
         // we may get to gracefully shut down the app before we're terminated by the OS.
-        unsafe { PostQuitMessage(0) };
+        self.dispatcher.post_quit();
         Some(0)
     }
 
@@ -1711,6 +1718,12 @@ impl WindowsPlatformInner {
     }
 
     fn repost_foreground_tasks(&self) {
+        if !crate::quit_wake::allow_repost_foreground_tasks(
+            &self.dispatcher.quit_posted,
+            &self.dispatcher.wake_posted,
+        ) {
+            return;
+        }
         unsafe {
             if PostMessageW(
                 Some(self.dispatcher.platform_window_handle.as_raw()),
@@ -2688,6 +2701,58 @@ mod tests {
     fn closing_a_window_that_never_finished_opening_is_not_an_error() {
         let platform = super::WindowsPlatform::new(true).unwrap();
         platform.inner.close_one_window(Default::default());
+    }
+
+    #[test]
+    fn quit_suppresses_wake_reposts_and_resumes_after_loop() {
+        use gpui::Platform as _;
+        use std::sync::atomic::Ordering;
+        use windows::Win32::UI::WindowsAndMessaging::{MSG, PM_REMOVE, PeekMessageW, WM_QUIT};
+
+        let next_quit = || {
+            let mut msg = MSG::default();
+            for _ in 0..64 {
+                if !unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+                    return false;
+                }
+                if msg.message == WM_QUIT {
+                    return true;
+                }
+            }
+            false
+        };
+
+        let platform = super::WindowsPlatform::new(true).unwrap();
+        let dispatcher = &platform.inner.dispatcher;
+        let hwnd = dispatcher.platform_window_handle.as_raw();
+        let wake = crate::WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD;
+        let mut msg = MSG::default();
+        for _ in 0..64 {
+            if !unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+                break;
+            }
+        }
+        dispatcher.wake_posted.store(false, Ordering::SeqCst);
+
+        dispatcher.post_quit();
+        assert!(dispatcher.quit_posted.load(Ordering::SeqCst));
+        assert!(next_quit());
+
+        platform.foreground_executor().spawn(async {}).detach();
+        assert!(!dispatcher.wake_posted.load(Ordering::SeqCst));
+        assert!(!unsafe { PeekMessageW(&mut msg, Some(hwnd), wake, wake, PM_REMOVE) }.as_bool());
+        platform.inner.repost_foreground_tasks();
+        assert!(!dispatcher.wake_posted.load(Ordering::SeqCst));
+        assert!(!unsafe { PeekMessageW(&mut msg, Some(hwnd), wake, wake, PM_REMOVE) }.as_bool());
+
+        dispatcher.repeat_quit();
+        assert!(next_quit());
+
+        dispatcher.resume_after_quit();
+        assert!(!dispatcher.quit_posted.load(Ordering::SeqCst));
+        assert!(dispatcher.wake_posted.swap(false, Ordering::SeqCst));
+        assert!(unsafe { PeekMessageW(&mut msg, Some(hwnd), wake, wake, PM_REMOVE) }.as_bool());
+        assert_eq!(msg.message, wake);
     }
 
     #[test]

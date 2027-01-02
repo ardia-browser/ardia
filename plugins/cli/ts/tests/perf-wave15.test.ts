@@ -126,6 +126,8 @@ describe("Wave 15: pooled devtools control calls, slot reservation, event-driven
     let peakPerConn = 0;
     let totalConns = 0;
     const heldReplies: (() => void)[] = [];
+    let waitForHeld: (() => void) | null = null;
+    let heldTarget = 0;
     const server = net.createServer((socket) => {
       totalConns += 1;
       let inFlight = 0;
@@ -149,8 +151,14 @@ describe("Wave 15: pooled devtools control calls, slot reservation, event-driven
             inFlight -= 1;
             if (!socket.destroyed) socket.write(`${JSON.stringify({ id: msg.id, result: { id: msg.id } })}\n`);
           };
-          if (msg.params?.hold) heldReplies.push(send);
-          else setTimeout(send, 10);
+          if (msg.params?.hold) {
+            heldReplies.push(send);
+            if (waitForHeld && heldReplies.length >= heldTarget) {
+              const wake = waitForHeld;
+              waitForHeld = null;
+              wake();
+            }
+          } else setTimeout(send, 10);
         }
       });
     });
@@ -168,10 +176,15 @@ describe("Wave 15: pooled devtools control calls, slot reservation, event-driven
       resetControlPool();
       peakPerConn = 0;
       await controlCall(sockPath, null, "windows", null, 5);
+      const allHeld = new Promise<void>((resolve) => {
+        heldTarget = 8;
+        if (heldReplies.length >= heldTarget) resolve();
+        else waitForHeld = resolve;
+      });
       const keeper = controlCall(sockPath, null, "tabs.diagnostics", { hold: true }, 5);
       const aborters = Array.from({ length: 24 }, () => new AbortController());
       const cancelled = aborters.map((ac) => controlCall(sockPath, null, "devtools.styles", { hold: true }, 5, ac.signal).catch((err) => err));
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await allHeld;
       for (const ac of aborters) ac.abort();
       const errs = await Promise.all(cancelled);
       expect(errs.every((e) => e instanceof Cancelled)).toBe(true);
@@ -270,7 +283,7 @@ describe("Wave 15: pooled devtools control calls, slot reservation, event-driven
         if (method === "CSS.getMatchedStylesForNode" || method === "CSS.getComputedStyleForNode") {
           peakStyles = Math.max(peakStyles, inFlight);
         }
-        await new Promise((resolve) => setTimeout(resolve, 10));
+        await new Promise((resolve) => setImmediate(resolve));
         inFlight -= 1;
         if (method === "DOM.enable") domDone = true;
         if (method === "DOM.requestNode") return { nodeId: 9 };
@@ -311,10 +324,11 @@ describe("Wave 15: pooled devtools control calls, slot reservation, event-driven
       const diffPage = {
         targetId: "t-2",
         mainFrame: "main",
+        sessionFor: () => null,
         call: async (expr: string) => {
           callInFlight += 1;
           peakDiffCalls = Math.max(peakDiffCalls, callInFlight);
-          await new Promise((resolve) => setTimeout(resolve, 10));
+          await new Promise((resolve) => setImmediate(resolve));
           callInFlight -= 1;
           if (expr.includes("rect")) return { x: 10, y: 20, width: 30, height: 40 };
           return { scrollX: 5, scrollY: 15 };

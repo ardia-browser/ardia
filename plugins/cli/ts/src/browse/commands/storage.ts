@@ -5,7 +5,7 @@ import { Result } from "../daemon/render.ts";
 import { record } from "../state/records.ts";
 import type { Ctx } from "./ctx.ts";
 import { register } from "./index.ts";
-import { need, parse } from "./parse.ts";
+import { type Flags, need, parse } from "./parse.ts";
 import { frameOrMain, refuseOnBorrowed } from "./shared.ts";
 import { trimSpace } from "../../util/space.ts";
 import { namedError, rawFloat } from "../errors.ts";
@@ -14,6 +14,17 @@ import { loadJsonText, readTextFile, writePrivateJson } from "./text-files.ts";
 const STORAGE_OPS = ["get", "set", "clear", "remove"];
 const CURL_COOKIE = /(?:-b|--cookie)\s+(['"])([\s\S]*?)\1/u;
 const HEADER_COOKIE = /-H\s+(['"])cookie:\s*([\s\S]*?)\1/iu;
+const COOKIE_FLAGS: Flags = {
+  "--url": "value",
+  "--domain": "value",
+  "--path": "value",
+  "--httpOnly": "bool",
+  "--secure": "bool",
+  "--sameSite": "value",
+  "--expires": "value",
+  "--curl": "value",
+};
+const CURL_COOKIE_OPTIONS = new Set(["curl", "domain"]);
 
 function shownValue(value: unknown): string {
   if (value === null || value === undefined) return "None";
@@ -28,8 +39,18 @@ export async function cmdStorage(ctx: Ctx, argv: string[]): Promise<Result> {
   const kind = args[0] as string;
   if (kind !== "local" && kind !== "session") throw new Usage("storage takes local or session");
   let rest = args.slice(1);
-  const op = rest.length && STORAGE_OPS.includes(rest[0] as string) ? (rest[0] as string) : "get";
-  if (rest.length && STORAGE_OPS.includes(rest[0] as string)) rest = rest.slice(1);
+  const explicit = rest.length > 0 && STORAGE_OPS.includes(rest[0] as string);
+  const op = explicit ? (rest[0] as string) : "get";
+  if (explicit) rest = rest.slice(1);
+  if (op === "clear" && rest.length > 0) throw new Usage(`storage ${kind} clear takes no key, because it empties the whole store; use storage ${kind} remove <key> for one key`);
+  if (op === "remove" && rest.length > 1) throw new Usage(`Usage: ardia browse storage ${kind} remove <key>`);
+  if (op === "get" && rest.length > 1) {
+    throw new Usage(
+      explicit
+        ? `Usage: ardia browse storage ${kind} get [key]`
+        : `Usage: ardia browse storage ${kind} [get [key] | set <key> <value> | clear | remove <key>]`,
+    );
+  }
   if (op === "set") need(rest, 2, `storage ${kind} set <key> <value>`);
   if (op === "remove") need(rest, 1, `storage ${kind} remove <key>`);
   const page = await ctx.state.page();
@@ -87,19 +108,26 @@ function capitalize(text: string): string {
 }
 
 export async function cmdCookies(ctx: Ctx, argv: string[]): Promise<Result> {
-  const [options, args] = parse(argv, {
-    "--url": "value",
-    "--domain": "value",
-    "--path": "value",
-    "--httpOnly": "bool",
-    "--secure": "bool",
-    "--sameSite": "value",
-    "--expires": "value",
-    "--curl": "value",
-  }, {}, (positionals) => opaqueSlot("cookies", positionals));
+  const [options, args] = parse(argv, COOKIE_FLAGS, {}, (positionals) => opaqueSlot("cookies", positionals));
   const action = args[0] ?? "get";
+  const optionKeys = Object.keys(options);
+  if (action === "clear" && (args.length > 1 || optionKeys.length > 0)) {
+    throw new Usage("cookies clear takes no name or options, because it clears every cookie in the browser");
+  }
+  if (action === "get" && (args.length > 1 || optionKeys.length > 0)) {
+    throw new Usage("cookies get takes no name or options; it lists the current page's cookies");
+  }
+  if (action === "set") {
+    if (options["curl"] !== undefined) {
+      if (optionKeys.some((key) => !CURL_COOKIE_OPTIONS.has(key)) || args.length > 1 || trimSpace(options["curl"] as string) === "") {
+        throw new Usage("Usage: ardia browse cookies set --curl <file> [--domain <domain>]");
+      }
+    } else if (args.length !== 3) {
+      throw new Usage("Usage: ardia browse cookies set <name> <value> [--url|--domain|--path|--httpOnly|--secure|--sameSite|--expires]");
+    }
+  }
   const page = await ctx.state.page();
-  if (action !== "get") refuseOnBorrowed(ctx, page, `${action} cookies through`);
+  if (action === "clear" || action === "set") refuseOnBorrowed(ctx, page, `${action} cookies through`);
   try {
     if (action === "get") {
       const result = await page.send("Network.getCookies", page.url.startsWith("http") ? { urls: [page.url] } : {});
@@ -111,7 +139,7 @@ export async function cmdCookies(ctx: Ctx, argv: string[]): Promise<Result> {
       return new Result({ cleared: true }, "✓ Cookies cleared");
     }
     if (action === "set") {
-      if (options["curl"]) {
+      if (options["curl"] !== undefined) {
         const cookies = parseCookieFile(readTextFile(ctx.path(options["curl"] as string)));
         const domain = options["domain"] as string | undefined;
         for (const [name, value] of cookies) {
@@ -119,7 +147,6 @@ export async function cmdCookies(ctx: Ctx, argv: string[]): Promise<Result> {
         }
         return new Result({ set: cookies.length }, `✓ Set ${cookies.length} cookies`);
       }
-      need(args, 3, "cookies set <name> <value> [--url|--domain|--path|--httpOnly|--secure|--sameSite|--expires]");
       const params: Record<string, unknown> = { name: args[1], value: args[2] };
       for (const key of ["url", "domain", "path"]) if (options[key]) params[key] = options[key];
       if (!("url" in params) && !("domain" in params)) params["url"] = page.url;
@@ -146,12 +173,15 @@ export async function cmdCookies(ctx: Ctx, argv: string[]): Promise<Result> {
 
 export async function cmdState(ctx: Ctx, argv: string[]): Promise<Result> {
   const [, args] = parse(argv);
-  need(args, 2, "state save|load <path>");
+  if (args.length !== 2 || (args[0] !== "save" && args[0] !== "load")) {
+    throw new Usage("Usage: ardia browse state save|load <path>");
+  }
+  const action = args[0];
   const page = await ctx.state.page();
-  if (args[0] !== "save") refuseOnBorrowed(ctx, page, "load cookies and storage into");
+  if (action !== "save") refuseOnBorrowed(ctx, page, "load cookies and storage into");
   const file = ctx.path(args[1] as string);
   try {
-    if (args[0] === "save") {
+    if (action === "save") {
       const result = await page.send("Network.getAllCookies");
       const cookies = Array.isArray(result["cookies"]) ? result["cookies"] : [];
       const local = record(await page.call("() => ardiaBrowse.storage('local', 'get')", [], { frame: page.mainFrame, read: true }));
@@ -159,27 +189,24 @@ export async function cmdState(ctx: Ctx, argv: string[]): Promise<Result> {
       writePrivateJson(file, { cookies, origins: [{ origin, localStorage: Object.entries(local).map(([name, value]) => ({ name, value })) }] });
       return new Result({ path: args[1] }, `✓ State saved to ${args[1]}`);
     }
-    if (args[0] === "load") {
-      const saved = loadJsonText(readTextFile(file));
-      const field = (value: Value, key: string): Value | undefined => (value instanceof Map ? value.get(key) : undefined);
-      const cookies = field(saved, "cookies");
-      if (cookies && (!Array.isArray(cookies) || cookies.length)) await page.send("Network.setCookies", { cookies: plainOf(cookies) });
-      const origin = page.frames.get(page.mainFrame as string)?.origin ?? null;
-      const entries = field(saved, "origins");
-      for (const entry of Array.isArray(entries) ? entries : []) {
-        if (field(entry, "origin") !== origin) continue;
-        const items = field(entry, "localStorage");
-        for (const item of Array.isArray(items) ? items : []) {
-          await page.call("(k, v) => ardiaBrowse.storage('local', 'set', k, v)", [plainOf(field(item, "name") ?? null), plainOf(field(item, "value") ?? null)], { frame: page.mainFrame });
-        }
+    const saved = loadJsonText(readTextFile(file));
+    const field = (value: Value, key: string): Value | undefined => (value instanceof Map ? value.get(key) : undefined);
+    const cookies = field(saved, "cookies");
+    if (cookies && (!Array.isArray(cookies) || cookies.length)) await page.send("Network.setCookies", { cookies: plainOf(cookies) });
+    const origin = page.frames.get(page.mainFrame as string)?.origin ?? null;
+    const entries = field(saved, "origins");
+    for (const entry of Array.isArray(entries) ? entries : []) {
+      if (field(entry, "origin") !== origin) continue;
+      const items = field(entry, "localStorage");
+      for (const item of Array.isArray(items) ? items : []) {
+        await page.call("(k, v) => ardiaBrowse.storage('local', 'set', k, v)", [plainOf(field(item, "name") ?? null), plainOf(field(item, "value") ?? null)], { frame: page.mainFrame });
       }
-      return new Result({ path: args[1] }, `✓ State loaded from ${args[1]}`);
     }
+    return new Result({ path: args[1] }, `✓ State loaded from ${args[1]}`);
   } catch (error) {
-    if (error instanceof Gated) throw error.during(`state ${args[0]}`);
+    if (error instanceof Gated) throw error.during(`state ${action}`);
     throw error;
   }
-  throw new Usage("Usage: ardia browse state save|load <path>");
 }
 
 function plainOf(value: Value): unknown {

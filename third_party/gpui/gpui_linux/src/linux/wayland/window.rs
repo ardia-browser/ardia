@@ -180,6 +180,7 @@ pub struct WaylandWindowState {
     visibility: WindowVisibility,
     tiling: Tiling,
     window_bounds: Bounds<Pixels>,
+    pending_resize: Option<Size<Pixels>>,
     window_min_size: Size<Pixels>,
     configure_bounds: Option<Size<Pixels>>,
     pub(crate) client: WaylandClientStatePtr,
@@ -398,14 +399,34 @@ pub struct WaylandPopupSurfaceState {
     next_reposition_token: Cell<u32>,
 }
 
+fn drawable_size(size: Size<Pixels>) -> Size<Pixels> {
+    size.map(|dimension| px(f32::from(dimension).max(1.0)))
+}
+
+fn request_resize(
+    size: Size<Pixels>,
+    fullscreen: bool,
+    maximized: bool,
+    tiling: Tiling,
+    normal: &mut Bounds<Pixels>,
+) -> Size<Pixels> {
+    let size = drawable_size(size);
+    if !fullscreen && !maximized && !tiling.is_tiled() {
+        normal.size = size;
+    }
+    size
+}
+
+fn take_pending_resize(pending: &mut Option<Size<Pixels>>, size: Size<Pixels>) -> bool {
+    pending.take_if(|requested| *requested == size).is_some()
+}
+
 fn changed_size_and_scale(
     current: (Size<Pixels>, f32),
     size: Option<Size<Pixels>>,
     scale: Option<f32>,
 ) -> Option<(Size<Pixels>, f32)> {
-    let size = size
-        .unwrap_or(current.0)
-        .map(|dimension| px(f32::from(dimension).max(1.0)));
+    let size = drawable_size(size.unwrap_or(current.0));
     let next = (size, scale.unwrap_or(current.1));
     (next != current).then_some(next)
 }
@@ -779,6 +800,7 @@ impl WaylandWindowState {
             visibility: WindowVisibility::Visible,
             tiling: Tiling::default(),
             window_bounds: options.bounds,
+            pending_resize: None,
             window_min_size: options.window_min_size.unwrap_or_default(),
             configure_bounds: None,
             in_progress_configure: None,
@@ -979,6 +1001,88 @@ mod placement_tests {
             configure.resolve_size(false, constrained, px(8.), None, &mut normal);
             assert_eq!(configure.size, constrained.then_some(original));
             assert_eq!(normal.size, original);
+        }
+    }
+
+    #[test]
+    fn a_client_resize_survives_every_managed_mode_before_the_next_normal_configure() {
+        let original = size(px(800.), px(600.));
+        let requested = size(px(960.), px(630.));
+        let managed = size(px(540.), px(900.));
+        for edges in 0..16 {
+            let tiling = Tiling {
+                top: edges & 1 != 0,
+                bottom: edges & 2 != 0,
+                left: edges & 4 != 0,
+                right: edges & 8 != 0,
+            };
+            for fullscreen in [false, true] {
+                for maximized in [false, true] {
+                    let mut normal = Bounds::new(Point::default(), original);
+                    let client =
+                        request_resize(requested, false, false, Tiling::default(), &mut normal);
+                    assert_eq!(client, requested);
+                    let mut configure = InProgressConfigure {
+                        size: Some(managed),
+                        fullscreen,
+                        maximized,
+                        resizing: false,
+                        visibility: WindowVisibility::Visible,
+                        tiling,
+                    };
+                    configure.resolve_size(false, false, px(0.), None, &mut normal);
+                    let constrained = fullscreen || maximized || edges != 0;
+                    assert_eq!(normal.size, if constrained { requested } else { managed });
+                    let another =
+                        request_resize(original, fullscreen, maximized, tiling, &mut normal);
+                    assert_eq!(another, original);
+                    assert_eq!(normal.size, if constrained { requested } else { original });
+                    configure.size = None;
+                    configure.tiling = Tiling::default();
+                    configure.fullscreen = false;
+                    configure.maximized = false;
+                    configure.resolve_size(
+                        maximized,
+                        fullscreen || edges != 0,
+                        px(0.),
+                        None,
+                        &mut normal,
+                    );
+                    assert_eq!(configure.size, constrained.then_some(requested));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_latest_outstanding_client_size_applies() {
+        let mut normal = Bounds::new(Point::default(), size(px(800.), px(600.)));
+        let first = request_resize(
+            size(px(0.), px(-2.)),
+            false,
+            false,
+            Tiling::default(),
+            &mut normal,
+        );
+        assert_eq!(normal.size, size(px(1.), px(1.)));
+        let last = request_resize(
+            size(px(960.), px(630.)),
+            false,
+            false,
+            Tiling::default(),
+            &mut normal,
+        );
+        for superseded in [false, true] {
+            for order in [[first, last], [last, first]] {
+                let mut pending = (!superseded).then_some(last);
+                for size in order {
+                    assert_eq!(
+                        take_pending_resize(&mut pending, size),
+                        !superseded && size == last
+                    );
+                }
+                assert_eq!(pending, None);
+            }
         }
     }
 
@@ -2276,6 +2380,9 @@ impl WaylandWindowStatePtr {
                             opening_limit,
                             &mut state.window_bounds,
                         );
+                        if configure.size.is_some() {
+                            state.pending_resize = None;
+                        }
                     }
                     let resized = configure.size.is_some_and(|size| size != state.bounds.size);
                     drop(state);
@@ -2969,7 +3076,7 @@ impl PlatformWindow for WaylandWindow {
     }
 
     fn resize(&mut self, size: Size<Pixels>) {
-        let state = self.borrow();
+        let mut state = self.borrow_mut();
         let state_ptr = self.0.clone();
 
         // A popup's placement is the compositor's, so a resize re-runs the positioner and the
@@ -2988,6 +3095,21 @@ impl PlatformWindow for WaylandWindow {
             }
             return;
         }
+
+        let toplevel = state.surface_state.toplevel().is_some();
+        let size = if toplevel {
+            let requested = request_resize(
+                size,
+                state.fullscreen,
+                state.maximized,
+                state.tiling,
+                &mut state.window_bounds,
+            );
+            state.pending_resize = Some(requested);
+            requested
+        } else {
+            size
+        };
 
         // Keep window geometry consistent with configure handling. On Wayland, window geometry is
         // surface-local: resizing should not attempt to translate the window; the compositor
@@ -3016,7 +3138,13 @@ impl PlatformWindow for WaylandWindow {
         state
             .globals
             .executor
-            .spawn(async move { state_ptr.resize(size) })
+            .spawn(async move {
+                if !toplevel
+                    || take_pending_resize(&mut state_ptr.state.borrow_mut().pending_resize, size)
+                {
+                    state_ptr.resize(size);
+                }
+            })
             .detach();
     }
 

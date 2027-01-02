@@ -235,6 +235,7 @@ impl Tx<'_> {
         histories.edit(engine, |history| {
             history.record_visit(&url, &title, favicon.as_deref(), now)
         });
+        self.out.recorded_visit_at = Some(now);
         Ok(())
     }
 

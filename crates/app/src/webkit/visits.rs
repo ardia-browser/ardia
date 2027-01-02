@@ -1,14 +1,114 @@
-use state::TabId;
+use std::collections::VecDeque;
+
+use state::history::same_entry;
+use state::{Action, Millis, ProfileId, TabId};
 
 use super::WebKitNavigation;
 use crate::coordinator::AppCoordinator;
 
+const MAX_WAITING_VISITS: usize = 1024;
+
+pub(super) struct WaitingVisit {
+    profile: ProfileId,
+    folder: String,
+    url: String,
+    title: String,
+    at: Millis,
+}
+
+impl WaitingVisit {
+    fn deleted_by(&self, action: &Action) -> bool {
+        match action {
+            Action::RemoveHistory { url, .. } => same_entry(&self.url, url),
+            Action::RemoveHistoryPages { urls, .. } | Action::DropHistoryPages { urls, .. } => {
+                urls.iter().any(|url| same_entry(&self.url, url))
+            }
+            Action::ClearHistory { since, until, .. } => {
+                since.is_none_or(|since| self.at >= since) && self.at <= *until
+            }
+            Action::DropHistoryRanges { ranges, .. } => ranges.as_ref().is_none_or(|ranges| {
+                ranges
+                    .iter()
+                    .any(|(since, until)| (since..=until).contains(&&self.at))
+            }),
+            _ => false,
+        }
+    }
+}
+
 impl AppCoordinator {
+    pub(crate) fn cancel_waiting_visits(&self, action: &Action) {
+        let (Action::RemoveHistory { profile, .. }
+        | Action::RemoveHistoryPages { profile, .. }
+        | Action::DropHistoryPages { profile, .. }
+        | Action::ClearHistory { profile, .. }
+        | Action::DropHistoryRanges { profile, .. }) = action
+        else {
+            return;
+        };
+        let folder = self.store().snapshot().engine_profile(profile);
+        let waiting = &mut self.bridge.lock().webkit.waiting_visits;
+        waiting.retain(|visit| visit.folder != folder || !visit.deleted_by(action));
+    }
+
+    pub(crate) fn save_waiting_visits(&self, profile: &ProfileId) {
+        let Some(dir) = self.service_profile_dir(profile) else {
+            return;
+        };
+        let folder = self.store().snapshot().engine_profile(profile);
+        let loaded = {
+            let waiting = &mut self.bridge.lock().webkit.waiting_visits;
+            let (loaded, others): (VecDeque<_>, _) = std::mem::take(waiting)
+                .into_iter()
+                .partition(|visit| visit.profile == *profile);
+            *waiting = others;
+            loaded
+        };
+        for visit in loaded.iter().filter(|visit| visit.folder == folder) {
+            self.save_webkit_visit(&dir, visit);
+        }
+    }
+
+    fn save_webkit_visit(&self, dir: &str, visit: &WaitingVisit) {
+        let Some(engine) = self.engine() else {
+            return;
+        };
+        let reply = engine::Services::new(engine.as_ref(), dir)
+            .history()
+            .record_visit(&visit.url, &visit.title, visit.at);
+        self.spawn(async move {
+            if let Err(problem) = reply.await {
+                log::warn!("couldn't save a WebKit visit: {problem}");
+            }
+        });
+    }
+
     pub(super) fn note_webkit_visit(&self, tab: &TabId, nav: &WebKitNavigation, settled: bool) {
         if nav.url != nav.committed_url {
             return;
         }
-        self.record_visit(tab, &nav.title, Some(&nav.url), None);
+        if let Some((profile, at)) = self.record_visit(tab, &nav.title, Some(&nav.url), None) {
+            let visit = WaitingVisit {
+                folder: self.store().snapshot().engine_profile(&profile),
+                url: nav.url.clone(),
+                title: nav.title.clone(),
+                profile: profile.clone(),
+                at,
+            };
+            if let Some(dir) = self.service_profile_dir(&profile) {
+                self.save_webkit_visit(&dir, &visit);
+            } else {
+                {
+                    let waiting = &mut self.bridge.lock().webkit.waiting_visits;
+                    if waiting.len() == MAX_WAITING_VISITS {
+                        waiting.pop_front();
+                    }
+                    waiting.push_back(visit);
+                }
+                let owner = profile.clone();
+                self.with_service_profile(&profile, move |app, _| app.save_waiting_visits(&owner));
+            }
+        }
         if settled {
             self.flush_deferred_visit(tab, None);
         }

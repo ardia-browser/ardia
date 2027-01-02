@@ -11,7 +11,7 @@ use crate::ids::{
     BookmarkId, ContainerId, EntryId, GroupId, IdGen, ProfileId, SplitId, TabId, WindowId,
 };
 use crate::model::{Frame, Millis, Orientation, PageEngine, PageKind, TabLayout, TabPage, TabPin};
-use crate::omnibox::url::resolve_input;
+use crate::omnibox::url::{resolve_input, same_page};
 use crate::profiles::{ColorChoice, Profile};
 use crate::settings::{AfterClosingTab, NewTabPosition, OnLaunch, SettingsPatch};
 use crate::shortcuts::{Shortcut, reset_override, set_override};
@@ -68,7 +68,6 @@ mod top_app_mirror;
 mod window_ops;
 mod window_placement;
 
-use crate::omnibox::url::same_page;
 pub use action::{Action, GroupPatch, GroupPlace, NewTab, PageUpdate, ProfileLane, ProfilePatch};
 pub(crate) use changes::settle_cast_popovers;
 pub use changes::{ChangeSet, DownloadChange, Topics};
@@ -116,6 +115,7 @@ pub struct Outcome {
     pub closed_windows: Vec<WindowId>,
     pub replacement_tabs: Vec<TabId>,
     pub bookmark: Option<BookmarkId>,
+    pub recorded_visit_at: Option<Millis>,
     pub ended_downloads: Vec<Download>,
     pub removed_downloads: Vec<Download>,
     pub counts: Vec<(&'static str, u64)>,

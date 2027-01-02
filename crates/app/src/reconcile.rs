@@ -1995,6 +1995,7 @@ impl AppCoordinator {
                 self.content_blocker_profile_loaded(profile, id);
                 self.watch_chromium_groups(profile);
                 self.note_profile_loaded(profile);
+                self.save_waiting_visits(profile);
                 self.note_profile_reloaded(profile);
                 self.icons_changed([IconKey::Profile(profile.clone())]);
                 self.sync_profile_scripts(profile);
@@ -2221,6 +2222,7 @@ impl AppCoordinator {
                 self.mark_dirty();
                 self.watch_chromium_groups(profile);
                 self.note_profile_loaded(profile);
+                self.save_waiting_visits(profile);
                 self.note_profile_reloaded(profile);
                 self.icons_changed([IconKey::Profile(profile.clone())]);
             }

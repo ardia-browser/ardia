@@ -16,24 +16,35 @@ import UIKit
     }
   }
 
-  @Test("The bar follows what the page paints, and its theme color when it paints nothing", .loadsPages, .timeLimit(.minutes(2)), arguments: [
-    ("#111111", "body { background: #ffffff }", "", PageTone.light),
-    ("#ffffff", "body { background: #111111 }", "", .dark),
-    ("#111111", "#app { background: #111111; height: 2000px }", "<div id='app'></div>", .dark),
-    ("#111111", "body { background: #ffffff } #menu { background: #111111; position: fixed; inset: 0; visibility: hidden }", "<div id='menu'></div>", .light),
-    ("#111111", "", "", .dark),
-  ])
-  func barTone(theme: String, style: String, content: String, tone: PageTone) async throws {
+  struct Page: Sendable {
+    let theme: String
+    var style = ""
+    var content = ""
+    let tone: PageTone
+  }
+
+  static let pages = [
+    Page(theme: "#111111", style: "body { background: #ffffff }", tone: .light),
+    Page(theme: "#ffffff", style: "body { background: #111111 }", tone: .dark),
+    Page(theme: "#111111", style: "#app { background: #111111; height: 2000px }", content: "<div id='app'></div>", tone: .dark),
+    Page(
+      theme: "#111111", style: "body { background: #ffffff } #menu { background: #111111; position: fixed; inset: 0; visibility: hidden }",
+      content: "<div id='menu'></div>", tone: .light),
+    Page(theme: "#111111", tone: .dark),
+  ]
+
+  @Test("The bar follows what the page paints, and its theme color when it paints nothing", .loadsPages, .timeLimit(.minutes(2)), arguments: pages)
+  func barTone(page: Page) async throws {
     let session = WebSession(snapshots: TabSnapshotStore(directory: nil), downloads: DownloadCenter(directory: nil), sessions: SessionStateStore(directory: nil))
     let tab = WebTab(id: "shop", isPrivate: true, url: nil, title: "", session: session)
     tab.makeLive()
     defer { withExtendedLifetime(session) { tab.discard() } }
     let view = try #require(tab.webView)
     view.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
-    let html = "<title>Ready</title><meta name='theme-color' content='\(theme)'><style>body { margin: 0 } \(style)</style>\(content)"
+    let html = "<title>Ready</title><meta name='theme-color' content='\(page.theme)'><style>body { margin: 0 } \(page.style)</style>\(page.content)"
     try PageTitleCommitTests.show("https://shop.example/", html, in: view)
-    try await waitForPage("the \(tone) bar") { tab.state.title == "Ready" && !view.isLoading && tab.state.themeColor != nil && tab.state.barTone == tone }
+    try await waitForPage("the \(page.tone) bar") { tab.state.title == "Ready" && !view.isLoading && tab.state.themeColor != nil && tab.state.barTone == page.tone }
     _ = try await view.callAsyncJavaScript(PageSurfaceScript.source, arguments: [:], in: nil, contentWorld: .defaultClient)
-    #expect(tab.state.barTone == tone)
+    #expect(tab.state.barTone == page.tone)
   }
 }

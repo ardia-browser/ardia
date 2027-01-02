@@ -3,6 +3,8 @@ import { CALL_TIMEOUT, type Failure, withSession } from "./control.ts";
 import { dumps, type JsonObject, type Value } from "./json.ts";
 import { shown } from "./printable.ts";
 import { MAX_LINE_BYTES } from "./protocol.ts";
+import { wrapUntrusted } from "./browse/untrusted.ts";
+import { safeResults } from "./pages-cli.ts";
 import { pretty } from "./render.ts";
 import { type Context, failureOf, noteUnreachable, readStdin } from "./runner.ts";
 import { didYouMean } from "./util/diff.ts";
@@ -329,6 +331,11 @@ export async function runCall(context: Context, parsed: Parsed): Promise<number>
     else if (outcome.code === "unknown_method") hint = " (this Ardia can't list its methods, so it may be too old for this one: update Ardia)";
     context.complain(`ardia call: ${outcome.message}${hint}`);
     return 1;
+  }
+  if (method === "history.text.search") {
+    const found = safeResults(outcome.result);
+    await context.say(parsed.flags.has("json") ? pretty(found) : wrapUntrusted(readable(found).join("\n")));
+    return 0;
   }
   const result = outcome.result;
   if (parsed.flags.has("json")) await context.say(pretty(result));

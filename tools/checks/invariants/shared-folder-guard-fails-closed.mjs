@@ -26,7 +26,7 @@ test("sync and its shared folders appear under one lock, so no reader sees sync 
 });
 
 const DISPATCH = `${app}/coordinator/dispatch.rs`;
-const LATE_WRITERS = ["downloads", "focus", "handoff", "history", "offscreen", "profiles", "windows"];
+const LATE_WRITERS = ["downloads", "focus", "handoff", "history", "history_text", "offscreen", "profiles", "windows"];
 const gated = (body, write) => {
   const at = body.indexOf("self.refuse_shared_change(&action)");
   return at >= 0 && at < body.search(write);

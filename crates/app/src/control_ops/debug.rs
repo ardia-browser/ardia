@@ -11,7 +11,10 @@ pub const METHODS: &[SocketMethod] = &[method! {
 }];
 
 pub fn socket_only(method: &str) -> bool {
-    METHODS.iter().any(|socket| socket.name == method)
+    METHODS
+        .iter()
+        .chain(super::history_text::METHODS)
+        .any(|socket| socket.name == method)
 }
 
 fn windows(_: &AppCoordinator, _: u64, _: &Value) -> Result<Value, ControlError> {

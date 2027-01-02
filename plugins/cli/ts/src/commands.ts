@@ -1,6 +1,7 @@
 import { arrange, leafTokens, optionNames, parse, type Parsed, type Spec, TOP_FLAGS } from "./argv.ts";
 import { EVENTS_SPEC, RUN_SPEC, runEvents, runRun } from "./automation-cli.ts";
 import { CALL_FLAGS, CALL_SPEC, family, METHODS_SPEC, runCall, runMethods } from "./call-cli.ts";
+import { PAGE_SPECS, PAGE_VERBS, runPagesVerb } from "./pages-cli.ts";
 import type { Command, Context } from "./runner.ts";
 import { APPLY_SPEC, GROUP_SPECS, GROUP_VERBS, runApply, runGroupsVerb, runTabsVerb, TAB_SPECS, TAB_VERBS } from "./workspace-cli.ts";
 
@@ -15,6 +16,7 @@ const TREE = new Map<string, readonly string[] | undefined>([
   ["apply", undefined],
   ["tabs", TAB_VERBS],
   ["groups", GROUP_VERBS],
+  ["pages", PAGE_VERBS],
 ]);
 
 const LEAVES: Record<string, Spec> = { call: CALL_SPEC, methods: METHODS_SPEC, run: RUN_SPEC, events: EVENTS_SPEC, apply: APPLY_SPEC };
@@ -25,6 +27,7 @@ function specOf(path: string[]): Spec | undefined {
   const [head, verb] = path;
   if (head === "tabs") return TAB_SPECS[verb ?? ""];
   if (head === "groups") return GROUP_SPECS[verb ?? ""];
+  if (head === "pages") return PAGE_SPECS[verb ?? ""];
   return LEAVES[head ?? ""];
 }
 
@@ -46,6 +49,8 @@ function runnerOf(path: string[]): (context: Context, parsed: Parsed) => Promise
       return runEvents;
     case "apply":
       return runApply;
+    case "pages":
+      return (context, parsed) => runPagesVerb(context, verb, parsed);
     case "tabs":
       return (context, parsed) => runTabsVerb(context, verb, parsed);
     default:

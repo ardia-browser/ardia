@@ -325,7 +325,7 @@ changes it today, 🔍 read only, 🗺️ designed below, ⛔ deliberately not e
 | littleArdia | (in `windows`) | `littleArdia.open {url?, profile?}`, `littleArdia.close`, `littleArdia.toMain` |
 | spaces | `spaces.list {limit?, offset?}` (paged, a space is a profile's tabs: `{id, name, profileId, color, icon, active, default, windowIds, tabCount, pinnedCount, groupCount}`), `tabGroups.list {space?, limit?, offset?}` (`{id, title, color, icon, spaceId, windowId, collapsed, pinned, parentId, tabIds, tabs: [{id, url, title, active, clipped?}]}`, at most 200 tabs and about 768 KiB of them a group, URLs cut at 2,048 characters and titles at 512, then `truncated` and `tabCount`) | none (groups change through `apply`'s `group.*` ops) |
 | bookmarks | `bookmarks.tree {profile?, folder?, depth?}`, `bookmarks.search {profile?, folder?, query, limit?, offset?}` (each row with `folderPath`, the titles of the folders it sits in), `bookmarks.get {id}` | `bookmarks.add`, `bookmarks.addFolder`, `bookmarks.update`, `bookmarks.move {ids, parent, index?}`, `bookmarks.remove {ids}` |
-| history | `history.search {profile?, query?, since?, until?, limit?, offset?}` (rows `{id, url, title, visits, lastVisit, clipped?}`) | `history.remove {profile?, ids \| urls}`, `history.clear {profile?, since?}` |
+| history | `history.search {profile?, query?, since?, until?, limit?, offset?}` (rows `{id, url, title, visits, lastVisit, clipped?}`), `history.text.search {query, profile?, limit?}` → `{items: [{url, title, kind, sourceUrl, snippet, matched, seen}], profile}`, `history.text.status` → `{state, pages, bytes, keepDays, allow, block}` | `history.remove {profile?, ids \| urls}`, `history.clear {profile?, since?}`, `history.text.rules {list?, add?, remove?}`, `history.text.keep {days}`, `history.text.delete {profile?, all \| site \| since}` → `{deleted}` (see [Page text](#page-text)) |
 | downloads | `downloads.list {profile?, state?, limit?, offset?}` (live progress for running downloads, optional `failureReason` such as `accessDenied` or `diskFull` for failed downloads), `downloads.settings {profile?}` | `downloads.pause`, `downloads.resume`, `downloads.cancel`, `downloads.keep`, `downloads.open`, `downloads.reveal`, `downloads.remove`, `downloads.clear`, `downloads.setSettings` |
 | settings | `settings.get {keys?}`, `settings.schema` | `settings.set {values}`, `settings.reset {keys}` |
 | search | `search.engines` (the engines of the profile last in use; `default` is the engine its searches use, an extension's when one controls it, with `controlledBy`) | `search.setDefault {id}` (`refused` while an extension controls it in that profile, as Settings disables the picker; so is `settings.set {searchEngine}`; both take only engines that `search.engines` lists), `search.add`, `search.update`, `search.remove` |
@@ -341,6 +341,30 @@ changes it today, 🔍 read only, 🗺️ designed below, ⛔ deliberately not e
 | live | `live.list {profile?}`, `live.items {folder, limit?, offset?}` | `live.create {kind, profile?, sources?, name?}`, `live.update {folder, name?, icon?, color?, collapsed?, sources?, filters?, query?, groupStacks?, showCompleted?}`, `live.remove`, `live.refresh`, `live.hide {folder, items}`, `live.unhide`, `live.markRead {folder, items?}`, `live.setRepoHidden {folder, repo, hidden}`, `live.open {folder, item, window?}` |
 | presets | `presets.describe {code}` | `presets.apply {code, window?}` |
 | airTraffic | `airTraffic.rules`, `airTraffic.test {url, from?}` | `airTraffic.addRule`, `airTraffic.updateRule {id, …}`, `airTraffic.removeRule {id}`, `airTraffic.moveRule {id, index}`, `airTraffic.setFallback {open, profile?, group?}` |
+
+#### Page text
+
+`history.text.*` searches the text of pages the person visited and manages what is stored (#21249). It works only while
+"Search the text of pages" is on in Settings › General › Privacy, which is off by default.
+
+- **No program can turn it on.** While it is off, every method but `history.text.status` answers `refused` and says
+  where a person turns it on. `status` answers `state: "off"`.
+- **Profiles.** `search` reads one profile: the default one unless `profile` names another, as in `history.search`. `delete` covers every
+  profile unless `profile` names one. A private profile is refused, and nothing from a private window is ever stored.
+- **A result opens the right thing.** `kind` is `page`, `post` (one post of a feed, with its own address) or `link` (words
+  inside a link, with the link's address). `sourceUrl` is the page it was seen on. `snippet` is the text around the
+  match, `matched` the words in it, and `seen` when it was last read, in ms.
+- **`query` takes words, each matched from its start, and `site:example.com` or `url:https://…` to search one place.** A place that can't be read is refused, never ignored. `limit` is 1
+  to 100, 20 by default.
+- **Rules are the Settings lists.** `list` is `block` or `allow`. A rule is a site, a pattern like `x.com/*/status/*`, or
+  `regex:` and a regular expression. Adding needs `list`; removing without it takes rules off both lists, and if one isn't
+  there nothing changes. Stored pages that no longer fit are deleted. `days` is 1 to 3650, or 0 for forever.
+- If the key is locked or the file can't be opened, deleting a site or a time range fails and deletes nothing. Deleting
+  everything still works.
+- `status` also answers `ready`, `locked` (the key couldn't be read from the keychain) and `unavailable`.
+- **Plugins can't call these methods.** They are for the `ardia` command, behind "Let the ardia command control Ardia".
+- A row's long strings are clipped like other lists (`clipped` names them), and rows past the reply budget are left out.
+- The text comes from web pages, so a program must treat it as untrusted.
 
 `settings.set` takes the same keys and values `config.json` does (`config_settings.rs`), so a value the Settings UI can choose is a value the command can set.
 The keys `config.json` can't set stay off `settings.set` and have their own methods where it makes sense:

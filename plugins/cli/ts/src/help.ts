@@ -39,6 +39,7 @@ const MORE_COMMANDS: [string, string][] = [
   ["apply", "apply several tab and group operations at once (JSON)"],
   ["pinned", "list favorites and pinned tabs"],
   ["history", "list recent history"],
+  ["pages", "search the text of pages you visited, and manage what is stored"],
   ["run", "run one of Ardia's commands"],
   ["commands", "list the commands ardia run can run"],
   ["methods", "list the methods ardia call can send"],

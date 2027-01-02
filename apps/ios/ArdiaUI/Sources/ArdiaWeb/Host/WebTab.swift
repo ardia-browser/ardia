@@ -1356,7 +1356,7 @@ extension WebTab: WKNavigationDelegate {
     if !webView.isLoading { movedStep.left() }
     if provisional { stoppedLoad.settled() } else if stoppedLoad.finished(stillLoading: webView.isLoading) { loadingChanged(false) }
     loadEnded()
-    if !provisional { measureSurface() }
+    measureSurface()
     let failingURL = (error.userInfo[NSURLErrorFailingURLErrorKey] as? URL) ?? (provisional ? nil : pageURL)
     let certificate = Self.leafCertificate(of: Self.trust(in: error.userInfo[NSURLErrorFailingURLPeerTrustErrorKey]))
     guard let failure = PageFailure.from(domain: error.domain, code: error.code, failingURL: failingURL, hasCertificate: certificate != nil) else { return }

@@ -43,6 +43,12 @@ import WebKit
     Page(
       theme: "#111111", style: "body { background: #ffffff } section { position: fixed; inset: 0 } #wrap { display: contents } #app { background: #111111; height: 2000px }",
       content: "<section></section><div id='wrap'><div id='app'></div></div>", tone: .dark),
+    Page(
+      theme: "#111111", style: "body { background: #ffffff } #app { background: linear-gradient(#111111, #222222) #ffffff; height: 2000px }",
+      content: "<div id='app'></div>", tone: .dark),
+    Page(
+      theme: "#111111", style: "body { background: #ffffff } #app { background: #111111; height: 2000px; pointer-events: none }",
+      content: "<div id='app'></div>", tone: .dark),
     Page(theme: "#111111", tone: .dark),
   ]
 

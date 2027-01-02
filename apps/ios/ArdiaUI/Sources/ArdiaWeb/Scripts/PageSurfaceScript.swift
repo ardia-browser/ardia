@@ -7,7 +7,13 @@ nonisolated enum PageSurfaceScript {
   private static let measure = #"""
     const root = document.documentElement;
     const screenHeight = document.compatMode === "CSS1Compat" ? root.clientHeight : innerHeight;
-    const layers = document.elementsFromPoint(root.clientWidth / 2, screenHeight / 2).filter((element) => {
+    const touchable = new CSSStyleSheet();
+    touchable.replaceSync("* { pointer-events: auto !important }");
+    const sheets = [...document.adoptedStyleSheets];
+    document.adoptedStyleSheets = [...sheets, touchable];
+    const hit = document.elementsFromPoint(root.clientWidth / 2, screenHeight / 2);
+    document.adoptedStyleSheets = sheets;
+    const layers = hit.filter((element) => {
       const { left, right, height } = element.getBoundingClientRect();
       return left <= 0 && right >= root.clientWidth && height >= screenHeight && element.checkVisibility({ opacityProperty: true });
     });
@@ -15,6 +21,7 @@ nonisolated enum PageSurfaceScript {
     for (const element of new Set([root, document.body ?? root, ...layers.reverse()])) {
       const { backgroundColor, backgroundImage } = getComputedStyle(element);
       if (backgroundImage !== "none") context.clearRect(0, 0, 1, 1);
+      if (backgroundImage.includes("gradient(")) continue;
       context.fillStyle = "transparent";
       context.fillStyle = backgroundColor;
       context.fillRect(0, 0, 1, 1);

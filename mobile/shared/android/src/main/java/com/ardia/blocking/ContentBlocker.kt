@@ -131,6 +131,7 @@ class ContentBlocker(
         blocks(requestUrl, pageUrl, isMainFrame, type = null, isPrivate = false)
 
     fun blocks(requestUrl: String, pageUrl: String?, isMainFrame: Boolean, type: RequestType?, isPrivate: Boolean, accept: String? = null): Boolean {
+        if (type == RequestType.POPUP && hostOf(requestUrl)?.let { settings.isExempt(it, isPrivate) } == true) return false
         val context = RequestContext.current()
         if (!context.loadRequest(requestUrl)) return false
         context.loadPage(pageUrl, isMainFrame)
@@ -293,6 +294,9 @@ class PageFilter internal constructor(
         if (blocked) counter?.add(1)
         return blocked
     }
+
+    fun blocksPopup(requestUrl: String, pageUrl: String?): Boolean =
+        blocks(requestUrl, pageUrl, isMainFrame = false, type = RequestType.POPUP)
 
     fun scriptsAtDocumentStart(pageUrl: String): List<String> = blocker.scriptsAtDocumentStart(pageUrl, isPrivate)
 

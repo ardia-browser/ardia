@@ -41,6 +41,7 @@ internal class WebViewPageClient(private val page: WebViewPage) : WebViewClient(
             LinkRoute.Web -> Unit
         }
         if (!isMainFrame) return false
+        if (page.blocksPendingPopup(view, url, request.hasGesture())) return true
         if (page.tryOpenInApp(url, request.isRedirect, request.hasGesture())) {
             if (request.isRedirect) page.cancelLegacyRedirectCover(view)
             page.closeIfNeverShown(view)
@@ -53,9 +54,11 @@ internal class WebViewPageClient(private val page: WebViewPage) : WebViewClient(
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
         val isMainFrame = request.isForMainFrame
         val uri = request.url
+        val requestUrl = uri.toString()
+        if (page.isPopupBlocked || (isMainFrame && page.blocksPendingPopup(view, requestUrl))) return blockedResponse()
         if (isMainFrame) {
-            page.scriptletsBeforeMainFrameRequest(view, uri.toString())
-            page.filterPageUrl = uri.toString()
+            page.scriptletsBeforeMainFrameRequest(view, requestUrl)
+            page.filterPageUrl = requestUrl
             page.startDocumentRequests()
             page.noteRequest(uri.scheme, uri.host)
         } else if (!page.sawInsecureContent && uri.scheme == "http" && BrowserUrl.isSecure(page.filterPageUrl)) {
@@ -64,7 +67,6 @@ internal class WebViewPageClient(private val page: WebViewPage) : WebViewClient(
         }
         if (!isMainFrame) page.noteRequest(uri.scheme, uri.host)
         val filter = page.engine.filterFor(page.isPrivate) ?: return null
-        val requestUrl = uri.toString()
         val blocked = try {
             filter.blocks(requestUrl, if (isMainFrame) requestUrl else page.filterPageUrl, isMainFrame, request.requestHeaders?.get("Accept"))
         } catch (error: RuntimeException) {
@@ -72,8 +74,11 @@ internal class WebViewPageClient(private val page: WebViewPage) : WebViewClient(
         }
         if (!blocked) return null
         page.countBlocked()
-        return WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+        return blockedResponse()
     }
+
+    private fun blockedResponse(): WebResourceResponse =
+        WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
 
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
         if (view === page.webViewOrNull) page.engine.inUse.captureEnded(page.id)
@@ -266,10 +271,16 @@ internal class WebViewPageChromeClient(private val page: WebViewPage) : WebChrom
                     page.askToOpenExternal(url, route)
                     return false
                 }
-                LinkRoute.Web -> if (isUserGesture && page.newTabOpensInApp(url)) return false
+                LinkRoute.Web -> {
+                    if (page.blocksPopup(url)) {
+                        page.countBlocked()
+                        return false
+                    }
+                    if (isUserGesture && page.newTabOpensInApp(url)) return false
+                }
             }
         }
-        page.emit(PageEvent.OpenWindow(PopupRequest(url, isUserGesture, page.isPrivate, page.id, resultMsg, page.state.value.host)))
+        page.emit(PageEvent.OpenWindow(PopupRequest(url, isUserGesture, page.isPrivate, page.id, resultMsg, page.state.value.host, page.popupOpenerUrl())))
         return true
     }
 

@@ -34,6 +34,7 @@ class FilterParserTest {
         assertEquals(RequestType.SUBRESOURCES and RequestType.SCRIPT.bit.inv(), filter("||notscript.example^\$~script")?.typeMask)
         assertEquals(RequestType.XHR.bit or RequestType.WEBSOCKET.bit or RequestType.PING.bit, filter("||sockets.example^\$xhr,websocket,ping")?.typeMask)
         assertEquals(RequestType.DOCUMENT.bit, filter("||page.example^\$doc")?.typeMask)
+        assertEquals(RequestType.POPUP.bit, filter("||popunder.example^\$popup")?.typeMask)
 
         val cased = filter("||CaseTest.example/Path\$match-case")!!
         assertTrue(cased.matchCase)
@@ -54,7 +55,7 @@ class FilterParserTest {
         assertEquals(setOf("||badfilter.example^"), parsed.badfilters)
         assertEquals(listOf("trusted.example"), parsed.documentAllows)
         assertEquals(listOf("news.example"), parsed.elemhideAllows)
-        for (absent in listOf("popunder", "csp", "removeparam")) {
+        for (absent in listOf("csp", "removeparam")) {
             assertTrue(absent, parsed.network.none { it.key.contains(absent) })
         }
         assertNull(filter("ad"))
@@ -62,12 +63,45 @@ class FilterParserTest {
 
     @Test
     fun countsEveryLineItCannotHonourByReason() {
-        assertEquals(14, parsed.skippedLines)
-        assertEquals(1, parsed.skipped[SkipReason.NEVER_APPLIES])
+        assertEquals(13, parsed.skippedLines)
+        assertNull(parsed.skipped[SkipReason.NEVER_APPLIES])
         assertEquals(4, parsed.skipped[SkipReason.UNSUPPORTED_COSMETIC])
         assertEquals(4, parsed.skipped[SkipReason.INVALID_SELECTOR])
         assertEquals(2, parsed.skipped[SkipReason.INVALID_DOMAIN])
         assertEquals(parsed.skippedLines, parsed.skipped.values.sum())
+        val negatedAll = FilterParser.parseNetwork(
+            "||never.example^\$~script,~image,~stylesheet,~font,~media,~xhr,~websocket,~ping,~subdocument,~other",
+        ) as FilterParser.NetworkParse.Skip
+        assertEquals(SkipReason.NEVER_APPLIES, negatedAll.reason)
+    }
+
+    @Test
+    fun popupRulesKeepTheirTypePartyDomainAndExceptionModifiers() {
+        val list = FilterParser.parse(
+            listOf(
+                "||pop.example^\$popup,third-party,domain=stream.example|~safe.stream.example",
+                "@@||allow.example^\$popup",
+                "||both.example^\$doc,popup",
+                "*\$popup,third-party,domain=stream.example",
+            ).joinToString("\n"),
+            "popup",
+        )
+        assertEquals(4, list.network.size)
+        assertEquals(0, list.skippedLines)
+        val scoped = list.network.first { it.host == "pop.example" }
+        assertEquals(RequestType.POPUP.bit, scoped.typeMask)
+        assertEquals(Party.THIRD, scoped.party)
+        assertEquals(listOf("stream.example"), scoped.includeDomains)
+        assertEquals(listOf("safe.stream.example"), scoped.excludeDomains)
+        val exception = list.network.first { it.host == "allow.example" }
+        assertTrue(exception.isException)
+        assertEquals(RequestType.POPUP.bit, exception.typeMask)
+        val combined = list.network.first { it.host == "both.example" }
+        assertEquals(RequestType.DOCUMENT.bit or RequestType.POPUP.bit, combined.typeMask)
+        val wildcard = list.network.first { it.host == null }
+        assertEquals(RequestType.POPUP.bit, wildcard.typeMask)
+        assertEquals(Party.THIRD, wildcard.party)
+        assertEquals(listOf("stream.example"), wildcard.includeDomains)
     }
 
     @Test

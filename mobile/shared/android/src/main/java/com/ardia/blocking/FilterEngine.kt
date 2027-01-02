@@ -64,6 +64,7 @@ class FilterEngine internal constructor(
 
     internal fun blocks(context: RequestContext): Boolean {
         if (context.pageKnown && documentAllows.containsAny(context.pageSuffixHashes, context.pageSuffixCount)) return false
+        if (context.type == RequestType.POPUP && documentAllows.containsAny(context.hostSuffixHashes, context.hostSuffixCount)) return false
         if (lists.important.matches(context)) return true
         if (lists.block.matches(context) && !lists.exception.matches(context) && !owner.exception.matches(context)) return true
         if (owner.isEmpty) return false

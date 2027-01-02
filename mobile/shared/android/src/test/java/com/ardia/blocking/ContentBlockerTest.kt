@@ -599,4 +599,46 @@ class ContentBlockerTest {
             assertTrue(afterCooldownBlocker.blocks("https://000491b06a.com/x", "https://news.test/", false))
         }
     }
+
+    @Test
+    fun aPageFilterBlocksPopupsAgainstTheOpenerAndHonoursExemptionsAndCounts() = runBlocking {
+        Fixture(catalog).use { fixture ->
+            val lists = fixture.lists()
+            lists.applyMyFilters(
+                listOf(
+                    "||popunder.example^\$popup",
+                    "*\$popup,third-party,domain=stream.example",
+                    "@@||oauth.example^\$popup",
+                ).joinToString("\n"),
+            )
+            val blocker = ContentBlocker(BlockingSettings(fixture.store), lists, fixture.scope)
+            blocker.prepare()
+
+            val counter = BlockedResourceCounter()
+            val regular = blocker.pageFilter(isPrivate = false, counter = counter)
+            val privateFilter = blocker.pageFilter(isPrivate = true)
+
+            assertTrue(regular.blocksPopup("https://popunder.example/ad", "https://news.example/"))
+            assertTrue(regular.blocksPopup("https://ad.other.test/go", "https://stream.example/watch"))
+            assertFalse(regular.blocksPopup("https://sub.stream.example/next", "https://stream.example/watch"))
+            assertFalse(regular.blocksPopup("https://oauth.example/login", "https://stream.example/watch"))
+            assertFalse(regular.blocks("https://popunder.example/ad.js", "https://news.example/", false))
+            assertFalse(regular.blocks("https://popunder.example/ad", "https://popunder.example/ad", true))
+            assertEquals(2, counter.count.value)
+
+            blocker.setBlockersEnabled("https://stream.example/watch", enabled = false, isPrivate = true)
+            assertFalse(privateFilter.blocksPopup("https://ad.other.test/go", "https://stream.example/watch"))
+            assertTrue(regular.blocksPopup("https://ad.other.test/go", "https://stream.example/watch"))
+
+            blocker.setBlockersEnabled("https://stream.example/watch", enabled = false, isPrivate = false)
+            assertFalse(regular.blocksPopup("https://ad.other.test/go", "https://stream.example/watch"))
+
+            blocker.setBlockersEnabled("https://popunder.example/ad", enabled = false, isPrivate = true)
+            assertFalse(privateFilter.blocksPopup("https://popunder.example/ad", "https://news.example/"))
+            assertTrue(regular.blocksPopup("https://popunder.example/ad", "https://news.example/"))
+
+            blocker.setBlockersEnabled("https://popunder.example/ad", enabled = false, isPrivate = false)
+            assertFalse(regular.blocksPopup("https://popunder.example/ad", "https://news.example/"))
+        }
+    }
 }

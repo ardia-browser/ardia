@@ -437,7 +437,6 @@ object FilterParser {
             else -> RequestType.SUBRESOURCES
         }
         if (typeMask == 0) return skip(SkipReason.NEVER_APPLIES)
-        if (typeMask and RequestType.POPUP.bit.inv() == 0) return skip(SkipReason.NEVER_APPLIES)
 
         if (isRegexBody) {
             when (ListRegex.check(body.substring(1, body.length - 1), matchCase)) {

@@ -6,6 +6,7 @@ interface PageFilter {
     suspend fun awaitReady(timeoutMs: Long = DEFAULT_READY_TIMEOUT_MS): Boolean = true
 
     fun blocks(requestUrl: String, pageUrl: String?, isMainFrame: Boolean, accept: String? = null): Boolean
+    fun blocksPopup(requestUrl: String, pageUrl: String?): Boolean = false
     fun scriptsAtDocumentStart(pageUrl: String): List<String>
     fun scriptsAtDocumentEnd(pageUrl: String): List<String>
 

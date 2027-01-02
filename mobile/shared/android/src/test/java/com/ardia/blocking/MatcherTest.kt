@@ -68,6 +68,38 @@ class MatcherTest {
         assertFalse(syntax.blocks("https://doubleclick.net/", null, mainFrame = true))
         assertFalse(syntax.blocks("https://popunder.example/", "https://a.test/"))
         assertFalse(syntax.blocks("https://popunder.example/", null, mainFrame = true))
+        assertTrue(syntax.blocks("https://popunder.example/", "https://a.test/", type = RequestType.POPUP))
+    }
+
+    @Test
+    fun popupRulesHonourPartyDomainsExceptionsAndDocumentAllows() {
+        val engine = engineOf(
+            listOf(
+                "||popunder.example^\$popup",
+                "||third.example^\$popup,third-party",
+                "*\$popup,third-party,domain=stream.example|~safe.stream.example",
+                "@@||oauth.example^\$popup",
+                "@@||trusted.example^\$document",
+                "||allblocked.example^\$all",
+            ).joinToString("\n"),
+        )
+        assertTrue(engine.blocks("https://popunder.example/ad", "https://news.example/", type = RequestType.POPUP))
+        assertTrue(engine.blocks("https://popunder.example/ad", null, type = RequestType.POPUP))
+        assertFalse(engine.blocks("https://popunder.example/ad.js", "https://news.example/"))
+        assertFalse(engine.blocks("https://popunder.example/ad", null, mainFrame = true))
+
+        assertTrue(engine.blocks("https://third.example/go", "https://news.example/", type = RequestType.POPUP))
+        assertFalse(engine.blocks("https://third.example/go", "https://www.third.example/", type = RequestType.POPUP))
+
+        assertTrue(engine.blocks("https://any-ad.test/go", "https://stream.example/watch", type = RequestType.POPUP))
+        assertFalse(engine.blocks("https://sub.stream.example/next", "https://stream.example/watch", type = RequestType.POPUP))
+        assertFalse(engine.blocks("https://any-ad.test/go", "https://safe.stream.example/watch", type = RequestType.POPUP))
+        assertFalse(engine.blocks("https://any-ad.test/go", "https://other.example/", type = RequestType.POPUP))
+
+        assertFalse(engine.blocks("https://oauth.example/login", "https://stream.example/watch", type = RequestType.POPUP))
+        assertFalse(engine.blocks("https://popunder.example/ad", "https://trusted.example/page", type = RequestType.POPUP))
+        assertFalse(engine.blocks("https://trusted.example/go", "https://stream.example/watch", type = RequestType.POPUP))
+        assertTrue(engine.blocks("https://allblocked.example/go", "https://news.example/", type = RequestType.POPUP))
     }
 
     @Test

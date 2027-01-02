@@ -40,6 +40,7 @@ class PopupRequest internal constructor(
     val openerId: String,
     internal val transport: Message,
     internal val openerHost: String? = null,
+    val openerUrl: String? = null,
 ) {
     @Volatile
     internal var isClaimed = false

@@ -121,4 +121,27 @@ class SwitchedPageFilterTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun popupBlockingRespectsTheGlobalBlockingToggle() = runBlocking {
+        val dir = Files.createTempDirectory("ardia-switched-popup").toFile()
+        val store = MemoryStore()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val rules = "||popunder.example.test^\$popup\n"
+            val lists = FilterLists(File(dir, "Filters"), store, StaticDownloader(rules), catalog = catalog, scope = scope)
+            val blocker = ContentBlocker(BlockingSettings(store), lists, scope)
+            blocker.refreshIfDue(1_000L)
+
+            var enabled = true
+            val switched = SwitchedPageFilter(blocker.pageFilter(isPrivate = false)) { enabled }
+            assertTrue(switched.blocksPopup("https://popunder.example.test/ad", "https://news.test/"))
+
+            enabled = false
+            assertFalse(switched.blocksPopup("https://popunder.example.test/ad", "https://news.test/"))
+        } finally {
+            scope.cancel()
+            dir.deleteRecursively()
+        }
+    }
 }

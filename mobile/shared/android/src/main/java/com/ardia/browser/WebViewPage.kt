@@ -240,8 +240,21 @@ internal class WebViewPage(
     private var reportsContent = false
     private var nextVisualStateRequest = 1L
 
+    private class PendingPopup(val openerId: String, val openerUrl: String?, val expiresAt: Long) {
+        @Volatile
+        var committed = false
+    }
+
     @Volatile
     internal var filterPageUrl: String? = setup.url
+
+    @Volatile
+    private var pendingPopup: PendingPopup? = popup?.let {
+        PendingPopup(it.openerId, it.openerUrl, SystemClock.uptimeMillis() + POPUP_REDIRECT_WINDOW_MILLIS)
+    }
+    private val popupBlocked = AtomicBoolean(false)
+
+    internal val isPopupBlocked: Boolean get() = popupBlocked.get()
 
     @Volatile
     internal var sawInsecureContent = false
@@ -344,6 +357,7 @@ internal class WebViewPage(
         webView?.let(::tearDown)
         savedBundle = null
         popup = null
+        pendingPopup = null
     }
 
     internal fun renamed(newId: String) {
@@ -354,6 +368,7 @@ internal class WebViewPage(
     override fun close() = engine.close(id)
 
     override fun load(url: String, kind: VisitKind) {
+        pendingPopup = null
         processRecovery.personOpened()
         failedUrl = null
         update { it.copy(failure = null) }
@@ -1106,7 +1121,7 @@ internal class WebViewPage(
     }
 
     internal fun pageStarted(web: WebView, url: String) {
-        if (web !== webView) return
+        if (web !== webView || popupBlocked.get()) return
         startedDocuments += 1
         coverNavigation.legacyPageStarted(url)
         logins.navigated()
@@ -1175,7 +1190,8 @@ internal class WebViewPage(
     }
 
     internal fun pageFinished(web: WebView, url: String) {
-        if (web !== webView) return
+        if (web !== webView || popupBlocked.get()) return
+        if ((web.url ?: url) != "about:blank") pendingPopup?.committed = true
         coverNavigation.legacyPageFinished(url, web.progress)
         processRecovery.loadFinished(SystemClock.elapsedRealtime())?.let { mutableEvents.tryEmit(PageEvent.ProcessEnded(it)) }
         progressThrottle.reset()
@@ -1223,7 +1239,8 @@ internal class WebViewPage(
     }
 
     internal fun historyUpdated(web: WebView, url: String, isReload: Boolean) {
-        if (web !== webView) return
+        if (web !== webView || popupBlocked.get()) return
+        if (url != "about:blank") pendingPopup?.committed = true
         coverNavigation.legacyHistoryUpdated(url, isReload)
         appLinks.committed(url, isReload)
         mediaDocument?.committed()
@@ -1411,6 +1428,47 @@ internal class WebViewPage(
 
     internal fun signInIsSecure(host: String): Boolean =
         BrowserUrl.isSecure(filterPageUrl) && reachedSchemes[host.lowercase()] == REACHED_SECURELY
+
+    internal fun popupOpenerUrl(): String? = filterPageUrl ?: mutableState.value.url
+
+    internal fun blocksPopup(url: String): Boolean {
+        val filter = engine.filterFor(isPrivate) ?: return false
+        return try {
+            filter.blocksPopup(url, popupOpenerUrl())
+        } catch (_: RuntimeException) {
+            false
+        }
+    }
+
+    internal fun blocksPendingPopup(web: WebView, url: String, hasGesture: Boolean = false): Boolean {
+        if (popupBlocked.get()) return true
+        val pending = pendingPopup ?: return false
+        if (pending.committed && (hasGesture || SystemClock.uptimeMillis() > pending.expiresAt)) {
+            pendingPopup = null
+            return false
+        }
+        val filter = engine.filterFor(isPrivate) ?: return false
+        val blocked = try {
+            filter.blocksPopup(url, pending.openerUrl)
+        } catch (_: RuntimeException) {
+            false
+        }
+        if (!blocked) return false
+        closeBlockedPopup(web, pending.openerId)
+        return true
+    }
+
+    private fun closeBlockedPopup(web: WebView, openerId: String) {
+        if (!popupBlocked.compareAndSet(false, true)) return
+        pendingPopup = null
+        engine.mainHandler.post {
+            engine.roster.page(openerId)?.countBlocked()
+            if (web === webView) {
+                web.stopLoading()
+                emit(PageEvent.CloseRequested)
+            }
+        }
+    }
 
     internal fun countBlocked() {
         blockedCount.incrementAndGet()
@@ -1818,6 +1876,7 @@ internal class WebViewPage(
         private const val RESTORED_SCROLL_CHECK_MILLIS = 700L
         private const val PARKED_FRAMES = 3
         private const val CLIENT_REDIRECT_WINDOW_MILLIS = 1500L
+        private const val POPUP_REDIRECT_WINDOW_MILLIS = 10_000L
         private const val HISTORY_NAVIGATION_GUARD_MILLIS = 1000L
         private const val HISTORY_LOADING_GUARD_MILLIS = 3000L
         private const val HISTORY_SETTLE_GUARD_MILLIS = 500L

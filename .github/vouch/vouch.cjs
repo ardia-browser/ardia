@@ -870,7 +870,7 @@ function actorLogin(actor) {
   return actor.__typename === "Bot" && !actor.login.endsWith("[bot]") ? `${actor.login}[bot]` : actor.login;
 }
 
-function latestChecks(checks) {
+function newestByKey(checks) {
   const newest = new Map();
   const startedAt = (check) => (check.startedAt ? Date.parse(check.startedAt) : Infinity);
   for (const check of checks) {
@@ -878,7 +878,15 @@ function latestChecks(checks) {
     const replaces = !held || (Boolean(held.draft) === Boolean(check.draft) ? startedAt(check) >= startedAt(held) : Boolean(held.draft));
     if (replaces) newest.set(check.key, check);
   }
-  return [...newest.values()].map(({ name, conclusion }) => ({ name, conclusion }));
+  return newest;
+}
+
+function latestChecks(checks) {
+  const ran = newestByKey(checks.filter(({ conclusion }) => conclusion !== "SKIPPED" && conclusion !== "CANCELLED"));
+  return [...newestByKey(checks)].map(([key, newest]) => {
+    const { name, conclusion } = (newest.conclusion === "SKIPPED" && ran.get(key)) || newest;
+    return { name, conclusion };
+  });
 }
 
 function rollupChecks(commit) {

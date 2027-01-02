@@ -66,6 +66,8 @@ fn build_history(raw: Vec<u8>, expected: Option<&History>) -> EngineResult<Arc<H
 
 mod load;
 mod schedule;
+#[cfg(test)]
+mod shared_retry_tests;
 mod worker;
 pub(crate) use load::HistoryQuerySlot;
 pub(crate) use worker::history_worker;

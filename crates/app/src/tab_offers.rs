@@ -1,4 +1,4 @@
-use engine::{EngineBackend, EngineWindowId, OfferClick, TabOffer};
+use engine::{EngineBackend, EngineWindowId, OfferClick, OfferPlace, TabOffer};
 use state::windows::WindowKind;
 use state::{TabId, WindowId};
 
@@ -164,7 +164,7 @@ impl AppCoordinator {
     }
 
     fn is_behind_its_web_app(&self, offer: &TabOffer, window: &WindowId) -> bool {
-        offer.foreground
+        offer.place == OfferPlace::Front
             && offer.user_gesture
             && offer
                 .opener
@@ -368,7 +368,7 @@ mod tests {
             Case {
                 name: "a tab behind",
                 offer: |offer, _, _| TabOffer {
-                    foreground: false,
+                    place: OfferPlace::Behind,
                     ..offer
                 },
                 ..Case::default()
@@ -417,7 +417,7 @@ mod tests {
                 let offer = TabOffer {
                     id: "ardiacore:80".into(),
                     url: "https://linked.test/".into(),
-                    foreground: true,
+                    place: OfferPlace::Front,
                     user_gesture: true,
                     profile_id: Some(profile),
                     window: Some(engine_window),
@@ -503,7 +503,7 @@ mod tests {
                 TabOffer {
                     id: "ardiacore:81".into(),
                     url: url.into(),
-                    foreground: true,
+                    place: OfferPlace::Front,
                     user_gesture: true,
                     profile_id: Some(profile),
                     opener: app.engine_tab(&page),

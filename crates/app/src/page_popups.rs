@@ -349,7 +349,7 @@ mod tests {
         let offer = TabOffer {
             id: "offered:9".into(),
             url: url.into(),
-            foreground: true,
+            place: engine::OfferPlace::Front,
             profile_id: Some(profile),
             opener: Some(opener_page),
             window: app.engine_window(&home),

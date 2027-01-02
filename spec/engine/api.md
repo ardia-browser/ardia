@@ -663,6 +663,8 @@ Good to know:
 | `relaunch` | `{urls}` | `deliver_relaunch` → `EngineEvent::OpenUrls` with links, `EngineEvent::WindowRequested` with none (Linux sends bridge `openUrls`/`openWindow` instead) | Win |
 | `bridge` | a Mac bridge event: `{event, ...}` with `key`, `windowHandle` and `profile` in desktop form | `deliver_bridge` → `bridge_event::decode_bridge_value`, the Mac's own decoder | new (Rust side done) |
 
+`tab.opened` also carries `split`, true for a link the page menu opens in split view.
+
 ### Why a `bridge` topic
 
 The Mac decoder (`decode_bridge_event`, now `crates/engine/src/bridge_event.rs`, shared by every platform)

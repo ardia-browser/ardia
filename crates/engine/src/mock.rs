@@ -2186,7 +2186,7 @@ impl BrowserEngine for MockBrowserEngine {
                 window,
                 &offered.url,
                 profile,
-                offered.foreground,
+                offered.place == crate::types::OfferPlace::Front,
                 &mut events,
             );
             for event in &mut events {

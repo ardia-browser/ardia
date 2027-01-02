@@ -177,6 +177,7 @@
     "chromium-new-tab-user-gesture.patch": {"class": "permanent-core", "area": "ui-seam", "why": "Tells a clicked link from a tab a page or an extension opened by itself"},
     "chromium-no-clear-data-on-exit-flag.patch": {"class": "permanent-core", "area": "privacy", "why": "Removes a flag that would clear people's data"},
     "chromium-ntp-promo-without-side-panel.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "Missing SidePanelUI check"},
+    "chromium-open-link-in-split.patch": {"class": "permanent-core", "area": "ui-seam", "why": "Open link in split view opens Ardia's own split"},
     "chromium-os-crypt-decrypt-erase.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "Decrypted temporaries aren't zeroed"},
     "chromium-page-prompt-hooks.patch": {"class": "permanent-core", "area": "ui-seam", "why": "Permission and page prompts in Ardia's UI"},
     "chromium-page-storage-open-retry.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "One failed opening deletes every site's localStorage"},

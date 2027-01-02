@@ -81,6 +81,8 @@ pub struct Report {
     pub posted_frames: Vec<NativeFrame>,
     pub stalled_frames: Option<Vec<NativeFrame>>,
     pub layout_writes: LayoutWrites,
+    pub delayload_module: Option<&'static str>,
+    pub delayload_error: Option<u32>,
 }
 
 fn regex(cell: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
@@ -547,6 +549,14 @@ pub fn crash_details(report: &Report) -> Map<String, Value> {
             json!(report.stalled_frames.is_some()),
         ),
         (
+            "crash_delayload_module".to_owned(),
+            json!(report.delayload_module),
+        ),
+        (
+            "crash_delayload_error".to_owned(),
+            json!(report.delayload_error),
+        ),
+        (
             "crash_layout_writes_traffic".to_owned(),
             json!(report.layout_writes.traffic),
         ),
@@ -966,6 +976,7 @@ pub fn parse(contents: &[u8], owner: &Owner, modified_ms: f64) -> Option<Report>
         posted_frames: note.posted_frames,
         stalled_frames,
         layout_writes,
+        ..Report::default()
     })
 }
 

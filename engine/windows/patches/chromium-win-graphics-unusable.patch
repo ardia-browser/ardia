@@ -1,0 +1,54 @@
+Windows only. When no graphics mode can start, Chromium ends the browser with a fatal log and Ardia just vanished.
+g_ardia_win_graphics_unusable (ardia/win/main.cc) tells the person first; the fatal log and its crash report follow.
+Chromium ends it the same way when software compositing gets no GPU channel, so the hook is called there too.
+The GPU give-up holds GpuDataManager's lock, so the hook must not pump messages on this thread.
+--- a/content/browser/compositor/viz_process_transport_factory.cc
++++ b/content/browser/compositor/viz_process_transport_factory.cc
+@@ -68,6 +68,10 @@
+ #include "ui/ozone/public/ozone_platform.h"
+ #endif  // BUILDFLAG(IS_OZONE)
+ 
++#if BUILDFLAG(IS_WIN)
++extern void (*g_ardia_win_graphics_unusable)();
++#endif  // BUILDFLAG(IS_WIN)
++
+ namespace content {
+ namespace {
+ 
+@@ -404,6 +408,11 @@ void VizProcessTransportFactory::OnEstablishedGpuChannel(
+     // compositing does: GpuProcessHost::ForceShutdown() then
+     // gpu_channel_establish_factory_->EstablishGpuChannelSync().
+ 
++#if BUILDFLAG(IS_WIN)
++    if (g_ardia_win_graphics_unusable) {
++      g_ardia_win_graphics_unusable();
++    }
++#endif  // BUILDFLAG(IS_WIN)
+     LOG(FATAL) << "Software Compositing: gpu_channel_host is null!";
+   }
+ 
+--- a/content/browser/gpu/gpu_data_manager_impl_private.cc
++++ b/content/browser/gpu/gpu_data_manager_impl_private.cc
+@@ -98,6 +98,10 @@
+ #include "ui/gfx/mojom/dxgi_info.mojom.h"
+ #endif  // BUILDFLAG(IS_WIN)
+ 
++#if BUILDFLAG(IS_WIN)
++void (*g_ardia_win_graphics_unusable)() = nullptr;
++#endif  // BUILDFLAG(IS_WIN)
++
+ namespace content {
+ 
+ namespace {
+@@ -384,6 +388,11 @@
+ 
+ // Intentionally crash with a very descriptive name.
+ NOINLINE void IntentionallyCrashBrowserForUnusableGpuProcess() {
++#if BUILDFLAG(IS_WIN)
++  if (g_ardia_win_graphics_unusable) {
++    g_ardia_win_graphics_unusable();
++  }
++#endif  // BUILDFLAG(IS_WIN)
+   LOG(FATAL) << "GPU process isn't usable. Goodbye.";
+ }
+ 

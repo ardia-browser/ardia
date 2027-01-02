@@ -241,6 +241,7 @@
     "chromium-win-data-dir-picks-profile.patch": {"class": "permanent-core", "area": "data-safety", "why": "A test instance never writes into another profile"},
     "chromium-win-devtools-other-clients.patch": {"class": "permanent-core", "area": "automation", "why": "Tells a person's DevTools from the engine's own"},
     "chromium-win-ends-at-once.patch": {"class": "permanent-core", "area": "performance", "why": "The process ends at once on a busy PC"},
+    "chromium-win-graphics-unusable.patch": {"class": "permanent-core", "area": "ui-seam", "why": "Says so before Chromium ends the browser because no graphics mode can start"},
     "chromium-win-hosted-browser-windows.patch": {"class": "retire-phase-4", "group": "browser-view", "why": "Frameless hosted BrowserView with no tab strip or toolbar", "gate": "Give chromium-desktop-hosted-closed-tabs.patch its own flag first; it reads this patch's hook"},
     "chromium-win-hosted-no-browser-shortcuts.patch": {"class": "retire-phase-4", "group": "browser-view", "why": "Chrome accelerators of a hosted BrowserView", "gate": "The shell owns shortcuts and forwards only page keys"},
     "chromium-win-hosted-page-fills-window.patch": {"class": "retire-phase-4", "group": "browser-view", "why": "Page insets of a hosted BrowserView", "gate": "The shell places the page surface"},

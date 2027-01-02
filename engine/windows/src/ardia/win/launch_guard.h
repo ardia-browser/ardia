@@ -42,6 +42,8 @@ void MarkStartSettledBeforeQuit();
 
 void MarkStartSettledOnWorker();
 
+bool MarkStartStoppedByGraphics();
+
 void ClaimGuard();
 
 bool OwnsGuard();

@@ -19,6 +19,7 @@ FIXTURE = r"""
 #include <set>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 
 #include "ardia/core/ac_launch_switches.h"
@@ -177,6 +178,12 @@ struct DialogDelegate {
 
 #define LOG(level) std::clog
 
+namespace base {
+struct HangWatcher {
+  static void InvalidateActiveExpectations() {}
+};
+}
+
 namespace switches {
 constexpr char kMuteAudio[] = "mute-audio";
 constexpr char kUseFakeDeviceForMediaStream[] = "use-fake-device-for-media-stream";
@@ -193,6 +200,15 @@ void NoteForTest(const std::string&) {}
 void MarkStartSettledBeforeQuit() { settled = true; }
 void QuitApp() {}
 std::wstring LaunchLogPath() { return L"test.log"; }
+bool starting = false;
+bool quitting = false;
+std::string saved;
+bool MarkStartStoppedByGraphics() { return starting; }
+void SaveStartFailure(start_failure::Kind kind, int64_t code) {
+  saved = start_failure::Record(kind, code);
+}
+void WriteLaunchLog(const std::string&) {}
+bool IsQuitting() { return quitting; }
 """
 
 SCENARIOS = r"""
@@ -226,6 +242,24 @@ int main() {
       assert((views::Widget::open != nullptr) == !background);
       OpenRecoveryNotice().reset();
       assert(!views::Widget::open);
+      for (bool at_start : {true, false}) {
+        starting = at_start;
+        dialogs = 0;
+        saved.clear();
+        TellGraphicsUnusable();
+        assert(dialogs == (background ? 0 : 1));
+        assert((saved.find("graphics") != std::string::npos) == at_start);
+        assert(background ||
+               shown.starts_with(at_start ? L"Ardia couldn't start."
+                                          : L"Ardia has to close."));
+        assert(background ||
+               shown.find(L"graphics driver") != std::wstring::npos);
+      }
+      quitting = true;
+      dialogs = 0;
+      TellGraphicsUnusable();
+      assert(dialogs == 0);
+      quitting = false;
     }
   };
   exercise({}, std::nullopt, false);
@@ -301,7 +335,8 @@ class StartupBackground(unittest.TestCase):
             'std::wstring Environment(', 'bool Set(', 'bool IsBackgroundLaunch()',
             'void ShowStartFailureAndQuit', 'struct RecoveryNotice {',
             'std::unique_ptr<RecoveryNotice>& OpenRecoveryNotice()',
-            'void CloseRecoveryNotice', 'void ShowRecoveryNotice'))
+            'void CloseRecoveryNotice', 'void ShowRecoveryNotice',
+            'void TellGraphicsUnusable'))
         policy += '\n' + function(webui, 'void RefuseMissingBundle')
         for name, signature in [('Hosted', 'void AddLaunchSwitches('),
                                 ('WebUI', 'void BeforeWebUIChromeMain(')]:

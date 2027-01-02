@@ -182,9 +182,11 @@ Linux and Windows it reads them only from inside the profile its engine opened, 
 never sends the everyday app's crashes, and the everyday app never sends that launch's.
 
 On Windows, when the engine can't start the app (its library doesn't load, belongs to another version or refuses to
-start), it leaves `start-failure.json` in the data folder, with only the kind of failure, the Windows error or refusal
-code and whether a security policy blocked it. A crash during the start, or an installation with no app library at all,
-leaves no such file. Several failed starts in a row leave only the first one's file. The next start that works removes
+start, or no graphics mode can start), it leaves `start-failure.json` in the data folder, with only the kind of failure,
+the Windows error or refusal code and whether a security policy blocked it. Any other crash during the start leaves no
+such file, and an installation with no app library at all never sends one: the WebUI shell it runs writes it only for
+graphics that can't start, into `Ardia WebUI`, where no app looks for it. Several failed starts in a row leave only the
+first one's file. The next start that works removes
 the file and then sends it once as `app_start_failed`, like any other event and with the current time. It sends it only
 if sharing is on and the file is newer than the last decision about sharing (`decidedAt` in `telemetry.json`), isn't
 dated in the future and is a valid record. If the file can't be removed, nothing is sent and it stays for the next
@@ -215,7 +217,9 @@ Other systems never read or remove it.
 A crash from while sharing was off is never sent, then or later. If the settings don't say when sharing was turned on,
 it counts from the first time the app looks, so no older crash is sent. What's sent is the module and offset of each
 frame, the signal or exception code, the kind of process, its uptime, version and build IDs: never the report itself,
-memory, folders or an unknown library's name.
+memory, folders or an unknown library's name. From a Windows or Linux dump it also sends the source file name and line
+of a fatal log, without its message, and for a Windows library that failed to load on first use, its name when it is on
+a fixed list of system libraries (`other` if not) and the Windows error code.
 
 A report that a full queue refused is tried again by a later scan. A report read twice keeps one event ID, so the queue
 drops the repeat, and so does the server on the same day. On Linux and Windows a dump that can't be read yet is tried in

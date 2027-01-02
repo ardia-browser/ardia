@@ -3,6 +3,8 @@
     "$exception": {
       "fields": [
         "$exception_level",
+        "crash_delayload_error",
+        "crash_delayload_module",
         "crash_exception_code",
         "crash_fatal_at",
         "crash_fault_near_null",

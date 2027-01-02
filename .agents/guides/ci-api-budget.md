@@ -11,7 +11,7 @@ All workflows share one `GITHUB_TOKEN`: **1,000 REST requests/hour** plus a sepa
 | `Land gate` (`.github/land/gate.cjs`) | PR event (`evaluate`), cron/dispatch (`sweep`) | `evaluate`: per-PR concurrency (never fires on check completion), 2+ GraphQL + 1 REST on verdict change. `sweep`: shared `land-gate-sweep`, scans headers first, full PR read only on changes or >10m queued |
 | PR shepherd (`.github/land/shepherd.cjs`) | 5m cron / nudge | REST for board/cache/Windows freshness + GraphQL headers; full PR read only for `land` PRs, changed headers (excluding `mergeable`), unsettled verdicts, rule changes, or oldest 20 entries >1h |
 | `Land nudge` (`.github/land/nudge.cjs`) | `pull_request_target` | 0 API calls when `pr-board` `generatedAt` (anonymous `git fetch`) is <5m old; else <=1 list + 1 dispatch (`land-nudge` concurrency) |
-| `Caches` (`scripts/ci/prune-caches.mjs`) & Cargo fallback copies (`windows-cache.sh`, `scripts/release/macos-build.sh`) | 15m cron / cache miss / `main` save | REST only: cache pruning + 3–5 REST lookups per fallback check |
+| `Caches` (`scripts/ci/prune-caches.mjs`) & Cargo fallback copies (`windows-cache.sh`, `scripts/release/release.sh`) | 15m cron / cache miss / `main` save | REST only: cache pruning + 3–5 REST lookups per fallback check |
 
 GitHub cron schedules drop often; `Land nudge` backs up the shepherd on PR activity.
 

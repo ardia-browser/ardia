@@ -5,8 +5,8 @@ Never cut or publish a release unless explicitly requested; scheduled/background
 ## Channels
 
 One GPUI app (`crates/app`) serves both macOS channels (Settings > General picks channel; nightly also gets stable).
-- **Nightly (`<ver>-nightly.<n>`)**: prerelease; 7-row perf gate vs previous nightly (`scripts/release/publish.sh nightly-gate`, ~15 min alongside notarization; FAIL holds publish unless overridden).
-- **Stable**: `scripts/release/verify.sh smoke` vs newest published stable, then `scripts/perf/desktop/stable-gate.sh` vs previous stable (never vs nightly).
+- **Nightly (`<ver>-nightly.<n>`)**: prerelease; 7-row perf gate vs previous nightly (`scripts/release/nightly-gate.sh`, ~15 min alongside notarization; FAIL holds publish unless overridden).
+- **Stable**: `scripts/release/macos-smoke.sh` vs newest published stable, then `scripts/perf/desktop/stable-gate.sh` vs previous stable (never vs nightly).
 - **Rollback**: React Native rollback releases cut from `release/legacy-desktop`.
 
 ## Release Flow
@@ -14,19 +14,19 @@ One GPUI app (`crates/app`) serves both macOS channels (Settings > General picks
 Follow `.agents/skills/release/SKILL.md`:
 1. Write `apps/site/src/content/release-notes/<version>.md` (`apps/site/src/content/release-notes/README.md`).
 2. Bump `version.env`, update `spec/data/official-plugins-history.json`, commit, and push.
-3. Dispatch `.github/workflows/release.yml` with `dry_run=true` (`scripts/release/macos-build.sh`; optional `commit=<40-char SHA>` — [Releasing an older commit](#releasing-an-older-commit)).
-4. Run `scripts/release/verify.sh smoke` on `macos-arm64`. For stable:
+3. Dispatch `.github/workflows/release.yml` with `dry_run=true` (`scripts/release/release.sh`; optional `commit=<40-char SHA>` — [Releasing an older commit](#releasing-an-older-commit)).
+4. Run `scripts/release/macos-smoke.sh` on `macos-arm64`. For stable:
    - Run `scripts/perf/desktop/stable-gate.sh` (no concurrent cargo/xcodebuild — `perflab` only blocks timings; log `sysctl -n vm.loadavg` every 30 s).
    - Run `node scripts/release/preflight.mjs quick-profiles <candidate Ardia.app> <0.2.52 Ardia.app>` on Apple Silicon (~3 min; 0.2.52 control must hang; ship only on `PASSED`).
 5. Publish from `main`: dispatch `release.yml` with `dry_run=false` and `from_run=<dry-run id>`.
-6. Update site links (`scripts/release/site.mjs <version>`).
+6. Update site links (`scripts/release/site-version.mjs <version>`).
 
 ### Releasing an older commit
 
 `scripts/release/publish.sh source` resolves `source_sha` for all downstream jobs:
-- `commit` must be a full lowercase SHA on `main` with green CI; incompatible with `from_run` or `windows_signpath`. Dry runs save `release-source-<sha>` (`scripts/release/publish.sh promote`).
+- `commit` must be a full lowercase SHA on `main` with green CI; incompatible with `from_run` or `windows_signpath`. Dry runs save `release-source-<sha>` (`scripts/release/promote-source.sh`).
 - **Skew trap:** `release.yml`/`_os-*.yml` load from dispatched `main`, while scripts and `.github/actions` come from `source_sha` (missing files fail; changed files only warn).
-- `publish` edits site data in a separate `main` worktree (hooks off); if `main` added `release.json` fields after `source_sha`, run `node scripts/release/site.mjs --published` on `main` and open a PR.
+- `publish` edits site data in a separate `main` worktree (hooks off); if `main` added `release.json` fields after `source_sha`, run `node scripts/release/site-version.mjs --published` on `main` and open a PR.
 - New jobs need `ref: ${{ inputs.ref }}` in `_os-*.yml` and `source_sha` in `release.yml` (`tools/checks/invariants/release-builds-one-commit.mjs`).
 
 ## Deploys, Perf, and Symbols

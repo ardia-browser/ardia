@@ -19,6 +19,7 @@ Suites live in `scripts/ci/kani-suites.json`. Install `cargo install --locked --
 - **Kani 0.68.0 bug**: `min_by_key` on `(bool, u64)` can pick the wrong element — filter by bool first, then `min_by_key` on the integer. Replay suspicious counterexamples in `cargo test` first.
 - Include `app`/`ui` modules via `#[path]` in `crates/app/proofs/lib.rs` or `crates/ui/proofs/lib.rs`.
 - CI runs on 16 GB Linux x64: keep proofs under ~10 GB (avoid `HashMap<String, _>`). Update hand-built fixtures when types change.
+- Adding `land` or `full-ci` skips a Kani job only when it already passed on the same merge commit in the last day. The proofs check the merged code, not the pull request's head, so every planned proof runs again once GitHub rebuilds that commit on a newer `main`, which can lag a few commits behind (#18505).
 
 ## PDD Kit and Verus
 

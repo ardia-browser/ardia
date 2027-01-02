@@ -18,8 +18,8 @@ GitHub releases of `ardia-browser/ardia` (`v<version>`) ship on **stable** (`0.2
 - **Feeds & links:** GitHub `latest` skips prereleases, so `releases/latest/download/appcast.xml` is always newest stable's asset. Nightlies `--clobber` upload merged `appcast.xml` (`scripts/release/appcast.py merge`, 3 items/channel) onto latest stable and `Ardia-Nightly.dmg` onto `nightly` (`https://ardia.dev/nightly`). Stable links pin one tag in `apps/site/src/data/release.json`.
 - **Intel (`x86_64`):** separate build (`ARDIA_ARCH=x86_64`, `engine/prebuilt/macos-x64.tsv`), separate feed `appcast-x86_64.xml` (`https://ardia.dev/appcast-x86_64.xml`; Sparkle 2.9.6 cannot filter arm64 vs x64 in one feed), and `https://ardia.dev/nightly-intel`.
   - Apple Silicon stable carries over `appcast-x86_64.xml`; Intel publish refuses auto-fallback to an older stable (`PUBLISH_FEED_FROM=<tag>` or `PUBLISH_NEW_FEED=1` required).
-  - Restore lost `appcast-x86_64.xml`: download from newest stable carrying a valid one, validate with `node scripts/release/feeds.mjs appcast appcast-x86_64.xml <version>`, and `--clobber` upload to latest stable (never use pre-merge `macos-x64` artifact).
-- **Switching off Nightly:** `crates/app/src/updater/staging.rs` answers Skip to Sparkle (never delete Sparkle's cache); quit waits ≤8 s off main thread. Verify with `scripts/release/verify.sh channel <Ardia.app>`.
+  - Restore lost `appcast-x86_64.xml`: download from newest stable carrying a valid one, validate with `node scripts/release/feed-check.mjs appcast-x86_64.xml <version>`, and `--clobber` upload to latest stable (never use pre-merge `macos-x64` artifact).
+- **Switching off Nightly:** `crates/app/src/updater/staging.rs` answers Skip to Sparkle (never delete Sparkle's cache); quit waits ≤8 s off main thread. Verify with `scripts/release/channel-test.sh <Ardia.app>`.
 
 ## Every platform
 
@@ -36,7 +36,7 @@ GPL-3.0 §6(d): every binary ships with its source while hosted (`release-notes.
 ## Machine setup and secrets
 
 - **Signing:** `Developer ID Application: mantra patel (U5L5T3NGVV)` + `RELEASE_PROVISIONING_PROFILE` (`scripts/lib/export-developer-id.sh`).
-- **Sparkle key:** always via `SPARKLE_KEY_FILE` (never login keychain; `scripts/release/sparkle.test.mjs`). Public half: `SUPublicEDKey` in `crates/app/resources/release/Info.plist`.
+- **Sparkle key:** always via `SPARKLE_KEY_FILE` (never login keychain; `scripts/release/sparkle-key.test.mjs`). Public half: `SUPublicEDKey` in `crates/app/resources/release/Info.plist`.
 - **Notarization:** ASC API key (`NOTARY_KEY`, `NOTARY_KEY_ID`, `NOTARY_ISSUER` in untracked `scripts/.notary.env`; preferred over keychain profile `ardia` which fails when screen is locked). `ALLOW_UNNOTARIZED=1` skips notarization (Gatekeeper workaround: `xattr -dr com.apple.quarantine /Applications/Ardia.app`).
 - **Local engine override:** pass both `ARDIACORE_FRAMEWORK` and `ARDIACORE_FRAMEWORK_ENGINE` (validated against `engine/engine-key.sh --platform macos`).
 
@@ -51,32 +51,33 @@ GPL-3.0 §6(d): every binary ships with its source while hosted (`release-notes.
 
 ## Local build, publish, and smoke checks
 
-- **Build:** `scripts/release/macos-build.sh <version>` (`--rc` candidate; `--phase build|sign|codesign|package|dmg`) runs `scripts/release/preflight.mjs`, `scripts/platform/macos/build.sh --release`, `macos-sign.sh`, `verify.sh`, `sparkle.sh`, `notes.mjs`.
+- **Build:** `scripts/release/release.sh <version>` (`--rc` candidate; `--phase build|sign|codesign|package|dmg`) runs `scripts/release/preflight.mjs`, `scripts/platform/macos/build.sh --release`, `export-sign.sh`, `verify.sh`, `launch-check.sh`, `notarize.sh`, `package.sh`, `notes.sh`, `appcast.sh`.
 - **Invariants:** clean release inputs; `ARDIA_BUILD` (≥15000) above macOS + live Windows feeds; Chromium ≥ newest shipped release (`RELEASE_ENGINE_FLOOR` overrides offline); `official-plugins.json` pin matches build; inside-out hardened-runtime signing (`allow-jit` on renderer helpers only — GPU helpers get it only if `ARDIA_PRUNE_SWIFTSHADER=off`); post-launch `codesign` immutability check; auto-selects `Ardia-ICloudPasskeys.entitlements` when profile grants `com.apple.developer.web-browser.public-key-credential`.
 - **Pruning (`engine/scripts/prune-bundle.sh`):** strips non-declared locales, SwiftShader/Vulkan, first-run resources, unused uBO locales, RN `@3x`, Hermes local symbols (`ARDIA_PRUNE=off` or per-step `ARDIA_PRUNE_*` / `ARDIA_STRIP_HERMES`). Prebuilt engine archives stay unpruned.
 - **Mandatory manual smoke check** (no workflow runs it; `publish` and `scripts/release/nightly.mjs` don't enforce it):
 
 ```bash
 gh run download <dry-run id> -R ardia-browser/ardia -n macos-arm64 -D dist/<version>
-scripts/release/verify.sh smoke dist/<version> <version>
+scripts/release/macos-smoke.sh dist/<version> <version>
 # After PASS and approval:
 gh workflow run release.yml -R ardia-browser/ardia --ref main -f version=<version> -f dry_run=false -f from_run=<dry-run id>
 ```
 
-- **Smoke gaps:** Deltas (`sparkle.sh delta-test` skips outside CI with `SMOKE_REAL_IDENTITY=1`), carry-over (`carryover.sh`/`signed-carryover.sh` deleted 2026-12-29), Intel (arm64 only). Manually unpack zip (`ditto -x -k`), launch with `ARDIA_BACKGROUND=1`, throwaway `ARDIA_DATA_DIR`, and `ARDIA_REMOTE_DEBUGGING_PORT`, load a page via CDP, re-verify `codesign --verify --deep --strict`, and check post-update tab with `ARDIA_INSTANCE=releaseNotes` + `release-notes.json` (`{"version":1,"lastVersion":"<prev>","pending":null}`).
-- **Publish & lock:** `scripts/release/publish.sh <version>` (`--dry-run`, `tap <version>`, `rollout-everyone`) takes atomic `release-lock` branch (break stale >2 h lock only via `--break-lock`), merges live feed, publishes release + Homebrew cask (`PUBLISH_TAP=0` skips). It doesn't update the site: `release.yml` does that in its own step, so after a local publish run `node scripts/release/site.mjs <version>`, land its changes on `main`, then `pnpm -C apps/site run deploy` (for stable with Intel, after both publishes).
+- **Smoke gaps:** Deltas (`delta-test.sh` skips outside CI with `SMOKE_REAL_IDENTITY=1`), carry-over (`carryover.sh`/`signed-carryover.sh` deleted 2026-12-29), Intel (arm64 only). Manually unpack zip (`ditto -x -k`), launch with `ARDIA_BACKGROUND=1`, throwaway `ARDIA_DATA_DIR`, and `ARDIA_REMOTE_DEBUGGING_PORT`, load a page via CDP, re-verify `codesign --verify --deep --strict`, and check post-update tab with `ARDIA_INSTANCE=releaseNotes` + `release-notes.json` (`{"version":1,"lastVersion":"<prev>","pending":null}`).
+- **Release helpers:** `scripts/release/version-order.swift` checks with the Sparkle SDK that successive releases sort in ascending order, and `scripts/release/sparkle-host.swift` runs a real Sparkle update (both through `channel-test.sh` and `update-test.sh`). `scripts/release/check-runs.sh` reads paginated checks, `scripts/release/pack-build.sh` packs a build, and `scripts/release/quit.swift` stops the test app.
+- **Publish & lock:** `scripts/release/publish.sh <version>` (`--dry-run`, `tap <version>`, `rollout-everyone`) takes atomic `release-lock` branch (break stale >2 h lock only via `--break-lock`), merges live feed, publishes release + Homebrew cask (`PUBLISH_TAP=0` skips). It doesn't update the site: `release.yml` does that in its own step, so after a local publish run `node scripts/release/site-version.mjs <version>`, land its changes on `main`, then `pnpm -C apps/site run deploy` (for stable with Intel, after both publishes).
 
 ## Linux package
 
-`scripts/platform/linux/release.sh <version> --engine exact` pins `engine/prebuilt/linux-x64.tsv` / `linux-arm64.tsv` (`packaging/cli/install.sh`, `scripts/release/plugins.py`). Ships `.tar.xz`, `ardia-cli-<v>-linux-x64.tar.gz`, `.deb`, `.AppImage`, `.rpm` (+ signed repodata on stable via `LINUX_RPM_GPG_PRIVATE_KEY`), `.flatpak` (`scripts/platform/linux/formats.py flathub --version <v> --sha256 <sha> --out <dir>`), `ardia-bin-<v>.src.tar.gz`. Container-failing formats are omitted. Stable pushes `ardia-bin` to AUR when `AUR_SSH_PRIVATE_KEY` is set (manual: `packaging/linux/arch/publish-aur.sh`; nightlies never go to AUR). See `scripts/platform/linux/README.md`.
+`scripts/platform/linux/release.sh <version> --engine exact` pins `engine/prebuilt/linux-x64.tsv` / `linux-arm64.tsv` (`packaging/cli/install.sh`, `scripts/release/official-plugins.py`). Ships `.tar.xz`, `ardia-cli-<v>-linux-x64.tar.gz`, `.deb`, `.AppImage`, `.rpm` (+ signed repodata on stable via `LINUX_RPM_GPG_PRIVATE_KEY`), `.flatpak` (`scripts/platform/linux/formats.py flathub --version <v> --sha256 <sha> --out <dir>`), `ardia-bin-<v>.src.tar.gz`. Container-failing formats are omitted. Stable pushes `ardia-bin` to AUR when `AUR_SSH_PRIVATE_KEY` is set (manual: `packaging/linux/arch/publish-aur.sh`; nightlies never go to AUR). See `scripts/platform/linux/README.md`.
 
 ## CI releases
 
 `.github/workflows/release.yml` (manual dispatch; `dry_run=true` default):
-- `generalized-tests`: `publish.sh source` + `preflight.mjs`, checks green `ci.yml` (and non-failing `verify-formal.yml`/`engine.yml`) on exact commit, saves `release-source-<sha>` (14 d).
-- `macos`/`linux`/`windows` (`_os-*.yml`, runners in `ci-runners.md`): secretless `build` → isolated `sign` (`macos-sign.sh cleanup` wipes secrets on failure) → `test`. macOS also runs unsigned `ux` and `perf-round`/`perf-verdict` (nightly) or `perf-gate-stable` (stable; `scripts/perf/README.md`, `scripts/perf/desktop/quick-gate.sh`, `scripts/perf/desktop/stable-gate.sh`).
+- `generalized-tests`: `release-source.sh` + `preflight.mjs`, checks green `ci.yml` (and non-failing `verify-formal.yml`/`engine.yml`) on exact commit, saves `release-source-<sha>` (14 d).
+- `macos`/`linux`/`windows` (`_os-*.yml`, runners in `ci-runners.md`): secretless `build` → isolated `sign` (`signing.sh cleanup` wipes secrets on failure) → `test`. macOS also runs unsigned `ux` and `perf-round`/`perf-verdict` (nightly) or `perf-gate-stable` (stable; `scripts/perf/README.md`, `scripts/perf/desktop/quick-gate.sh`, `scripts/perf/desktop/stable-gate.sh`).
 - `perf-gate`: checks macOS perf verdict (`skip_perf` emergency hotfix only).
-- `publish`: promotes `from_run` artifacts (3 d) after SHA-256 verification, refuses existing `v<version>` release/draft, holds `release-lock`, publishes all platforms, pushes site data (`site.mjs`).
+- `publish`: promotes `from_run` artifacts (3 d) after SHA-256 verification, refuses existing `v<version>` release/draft, holds `release-lock`, publishes all platforms, pushes site data (`site-version.mjs`).
 
 ### Feed recovery
 
@@ -87,7 +88,7 @@ If `publish.sh` stops on missing/broken `appcast.xml` on latest stable:
 1. Download newest valid feed (newest release backward; avoid pre-merge `macos-arm64` artifact unless last resort):
    ```bash
    gh release download v<version> -R ardia-browser/ardia -p appcast.xml -D /tmp/feed --clobber
-   node scripts/release/feeds.mjs appcast /tmp/feed/appcast.xml <version>
+   node scripts/release/feed-check.mjs /tmp/feed/appcast.xml <version>
    ```
 2. Diff feed versions against published Apple Silicon releases newer than the feed's oldest item:
    ```bash
@@ -111,7 +112,7 @@ A DMG's hash covers the stapled app ticket inside it:
 1. Build writable image with 4 MB placeholder during app notarization (`package.sh --dmg-prepare`).
 2. Staple exported app (`notarize.sh`).
 3. Mount image, remove placeholder, staple & validate inner app, convert to `ULFO` DMG (4 MB chunks; `ARDIA_DMG_CHUNK=off` reverts to 1 MB), remount to re-validate, sign DMG (`package.sh --dmg-finish`).
-4. Notarize & staple DMG. `verify.sh packages` with `REQUIRE_STAPLE=1` (`macos / test`) verifies all three tickets.
+4. Notarize & staple DMG. `check-packages.sh` with `REQUIRE_STAPLE=1` (`macos / test`) verifies all three tickets.
 
 ### Deltas
 
@@ -138,6 +139,6 @@ gh release upload "engine-$key" -R ardia-browser/ardia --clobber "$dir/ArdiaCore
 - **Identity continuity:** `com.ardia.browser`, `Ardia`, team `U5L5T3NGVV`, `Ardia Safe Storage`, and `~/Library/Application Support/com.ardia.browser/Chromium` are unchanged across CEF→ArdiaCore (0.2.22), Netnyahoo→Ardia (0.2.33; `crates/mobile-sync/src/companion/legacy.rs`, `netnyahoo.com` in `infra/site/hexclave.deploy.ts`), and RN→GPUI (0.2.50-nightly.1 / 0.2.51). Alerts helpers carry Ardia's name/icon for macOS notification prompts.
 - **Profile adoption lock:** `chromium-profile-acquired-hook.patch` pauses Chromium after acquiring `Chromium/SingletonLock` so GPUI snapshots RN JSON/`*.nns`/engine prefs (excluding `sync-state.nns`/`sync-journal*.nns`) with fsync + SHA-256 manifest into `Backups/react-native-<ms>/` + `gpui-adopted.json` before touching the dir (failure exits 4; mock/unhooked engine on non-scratch dirs refused). Sync moves into `sync/` leaving stub `sync.json` + `sync/legacy-g<generation>/`.
 - **Rolling back GPUI → React Native:**
-  1. **Global:** release from `release/legacy-desktop` (`mac-rn-final`) with `ARDIA_BUILD` above GPUI's; run `verify.sh smoke` first.
+  1. **Global:** release from `release/legacy-desktop` (`mac-rn-final`) with `ARDIA_BUILD` above GPUI's; run `macos-smoke.sh` first.
   2. **Single user:** quit Ardia, install an RN release with Chromium **≥** GPUI's (never downgrade Chromium profiles), switch Settings > General to Stable, re-enable sync.
   3. **If RN cannot read GPUI data:** quit, restore `Backups/react-native-<ms>/` into `~/Library/Application Support/com.ardia.browser/` **excluding sync files** (`sync.json`, `sync-state*.nns`, `sync-journal*.nns`) to avoid sequence-number reuse, then relaunch and re-enable sync.

@@ -19,4 +19,4 @@
 
 ## Staged rollout
 
-Limit blast radius with staged rollouts: `scripts/release/macos-build.sh <version> --phased <seconds>` and the `release` skill's rollout steps.
+Limit blast radius with staged rollouts: `scripts/release/release.sh <version> --phased <seconds>` and the `release` skill's rollout steps.

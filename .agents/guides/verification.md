@@ -8,7 +8,7 @@ Optional local verification reference (CI tests every PR). Start from a failing 
 | --- | --- |
 | Click, drag, focus, shortcut, menu, gesture | `cua-driver` under `node scripts/dev/lock.mjs pointer --wait 300 -- <script>`, or socket `input` (`ARDIA_TEST_INPUT=1`). |
 | Static chrome (sidebar, toolbar, command bar, NTP, Settings) | `node scripts/dev/preview.mjs goldens check` ([Reference images](#reference-images)) + before/after video. |
-| Layout, hover, popover, polish | Before/after video (`node scripts/dev/record.mjs`) + zoomed stills. |
+| Layout, hover, popover, polish | Before/after video (`scripts/dev/agent/film-flow`) + zoomed stills. |
 | Animation, flicker, swipe, transition | Max-FPS capture + `ffmpeg` spike crops ([Frame Analysis](#frame-analysis)). |
 | Liquid Glass | WindowServer/SCK capture of key windows over an identical backdrop ([Filming](#filming-liquid-glass-and-locked-screen-captures)). |
 | Soft glow, shadow, dark gradient | Float readback (`rgba16Float` / `cargo test -p app --lib power_up::platform::glow_pixels`), never 8-bit. |
@@ -30,7 +30,7 @@ open -g -n \
 Direct binary: `<app>/Contents/MacOS/ardia --background --data-dir ~/scratch/data [--mock-engine]`.
 
 - **`ARDIA_BACKGROUND=1` is mandatory** (`open -g` alone steals focus): runs `BackgroundOnly`, parks windows at layer `-1000000`; `lsappinfo front` must never show your PID.
-- **Keep Cast off**: `--args --disable-features=MediaRouter` avoids macOS local-network prompts (auto-added by `scripts/lib/instance.mjs`, `scripts/dev/record.mjs`, test lab unless `cast: true` / `ARDIA_TEST=mediaRouteProvider`). Check TCC prompts: `log show --last 30m --style compact --predicate 'subsystem == "com.apple.TCC" AND eventMessage CONTAINS "AUTHREQ_PROMPTING"'` (ignore startup `"showing the prompt for com.ardia.browser"`).
+- **Keep Cast off**: `--args --disable-features=MediaRouter` avoids macOS local-network prompts (auto-added by `scripts/lib/instance.mjs`, `scripts/dev/agent/film-flow`, test lab unless `cast: true` / `ARDIA_TEST=mediaRouteProvider`). Check TCC prompts: `log show --last 30m --style compact --predicate 'subsystem == "com.apple.TCC" AND eventMessage CONTAINS "AUTHREQ_PROMPTING"'` (ignore startup `"showing the prompt for com.ardia.browser"`).
 - **Hidden-mode limits**: cannot activate, take key focus, show onboarding, or show native `NSMenu`/`NSAlert`/open-save panels (`InstallModals()` in `crates/engine/src/macos/bridge.mm`). Film those visibly under `node scripts/dev/lock.mjs pointer` on an unlocked test Mac (onboarding: persistent `cua-driver mcp` `start_recording`, allow 7–11 s launch, crop to window).
 - **macOS 27 `BackgroundOnly` hide**: `bridge.mm` answers with `unhideWithoutActivation`; check `NSApp.isHidden` if a hidden window never appears onscreen.
 - **Short private `ARDIA_DATA_DIR` under `~`**: `ArdiaControl.sock` fails silently past 100 B (`~82` B max); world-writable parents (`/tmp`) are refused.
@@ -55,11 +55,11 @@ Direct binary: `<app>/Contents/MacOS/ardia --background --data-dir ~/scratch/dat
 
 ## Filming, Liquid Glass, and Locked-Screen Captures
 
-- **Recorder & `ARDIA_FRAME_TAP`**: `node scripts/dev/record.mjs --scenario <name> --before <app> --after <app> --out <mp4>` (`--list`) drives hidden macOS (`ARDIA_FRAME_TAP`) or Linux (Xvfb) into a 60 fps side-by-side MP4 (build macOS via `scripts/platform/macos/build.sh --release [--runtime-shaders]`). Film in a light/colored theme (never pitch-black unless dark-only bug); Homebrew `ffmpeg` lacks `drawtext` (overlay PNG labels). `ARDIA_FRAME_TAP` captures GPUI layer only (pages/glass appear mid-grey) — verify encoder stderr, frame count, and decoded frames + PTS (trace rows aren't 1:1 with encoded frames).
+- **Recorder & `ARDIA_FRAME_TAP`**: `scripts/dev/agent/film-flow --scenario <name> --before <app> --after <app> --out <mp4>` (`--list`) drives hidden macOS (`ARDIA_FRAME_TAP`) or Linux (Xvfb) into a 60 fps side-by-side MP4 (build macOS via `scripts/platform/macos/build.sh --release [--runtime-shaders]`). Film in a light/colored theme (never pitch-black unless dark-only bug); Homebrew `ffmpeg` lacks `drawtext` (overlay PNG labels). `ARDIA_FRAME_TAP` captures GPUI layer only (pages/glass appear mid-grey) — verify encoder stderr, frame count, and decoded frames + PTS (trace rows aren't 1:1 with encoded frames).
 - **Liquid Glass & locked screen**: capture **key** windows over an identical backdrop (`order(.below, relativeTo:)`, `max_image_dimension: 0`) via WindowServer/SCK, plus non-key surfaces like PiP (`_hasActiveAppearance`; find via `CGWindowListCopyWindowInfo`, layer > 0). SCK: `_ = NSApplication.shared` first, one recorder at a time under `caffeinate -d -u -t 900` + deadline, `desktopIndependentWindow:` only. On locked screens, wrap `screencapture` in `timeout 20` or use `ARDIA_SHOTS=<dir> cargo test -p ui --test shots` + socket state.
 - **Platform filming & engine A/B**:
   - Linux: stage engine swaps via `python3 scripts/platform/linux/package.py --out <engine> --app-lib <lib> --stage-only <dir>` (`chrome` -> `ardia`); install runner deps with `scripts/platform/linux/apt-install.sh`.
-  - Windows: `scripts/dev/record-windows.ps1 -Data <dir in RUNNER_TEMP> [-Live]`; run `scripts/ci/clear-windows-desktop.ps1` on `windows-11-arm` (use Win11 or `scripts/dev/test-lab/lab.sh win11-vm`, not Server, for Share/shell). Screen-sharing picker (`engine/desktop-unsupported-ops.json`) is macOS-only.
+  - Windows: `scripts/dev/film-windows.ps1 -Data <dir in RUNNER_TEMP> [-Live]`; run `scripts/ci/clear-windows-desktop.ps1` on `windows-11-arm` (use Win11 or `scripts/dev/test-lab/win11-vm.sh`, not Server, for Share/shell). Screen-sharing picker (`engine/desktop-unsupported-ops.json`) is macOS-only.
   - macOS engine A/B: lookup in `engine/prebuilt/macos-arm64.tsv`, verify SHA-256, replace `Chromium Framework.framework`, sign inside-out (framework `--deep`, app with `crates/app/resources/Ardia.entitlements`, strip `com.apple.security.device.*` for camera/mic), prepare both via `prepareApp(..., { adhoc: true, entitlements: INJECTION_ENTITLEMENTS })`, print both SHA-256s, prove old fails.
 
 ## Reference Images
@@ -72,10 +72,11 @@ Check size/FPS with `ffprobe`, extract spike frames (`ffmpeg -v error -i rec.mov
 
 ## Performance, Memory & Boundaries
 
+- **Scan**: `scripts/dev/agent/scan-recording.sh <recording> <out dir>` writes the native size and frame rate to `probe.txt` and the per-frame brightness difference to `d.txt`; open zoomed crops at its spikes.
 - **Renderer memory (`scripts/perf/desktop/xbench.mjs`)**: report renderer count + footprint across distinct sites with separate `--out`/browser names. Never ship renderer-sharing defaults (`--process-per-site`, `--renderer-process-limit`, `ProcessPerSiteUpToMainFrameThreshold` — `alert()`/`beforeunload` freezes sibling tabs; `crates/engine/src/launch/tests/renderer.rs`).
 - **Scale & matrix**: check ~400 tabs/profile across multiple profiles on AC power (Battery Saver vs `--energy-saver-fps-limit=30`) and all layouts/modes (vertical/horizontal, docked/floating, minimalism, light/dark, nested groups).
 - **Tripwire & hotspots**: [tools/checks/tripwire/README.md](../../tools/checks/tripwire/README.md); `node scripts/perf/telemetry-hotspots.mjs <log.jsonl>... --version <v> [--sample <file> --dsym <Ardia.app.dSYM>]` (matching UUID; 6/min cap ranks sites).
-- **Boundaries & telemetry**: untrusted inputs in `tools/checks/security/boundaries.json`; telemetry (`crates/telemetry`) is consent-gated counts/timings/enums only.
+- **Boundaries & telemetry**: untrusted inputs in `tools/checks/security/boundaries.json`; telemetry (`crates/telemetry`) is consent-gated counts/timings/enums only. Update the "What's Sent" copy when adding events or fields, and note in the PR which metric to watch.
 
 ## Launch Variables Quick Reference
 

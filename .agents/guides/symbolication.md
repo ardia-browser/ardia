@@ -17,7 +17,7 @@ Watchdog sampling (`freeze/watch.rs`, `freeze/macos.rs`, `freeze/walk.rs`, `free
 
 ## Pipeline
 
-1. **Symbols:** Engine CI (`scripts/check/publish-engine.sh`) uploads `ArdiaCore-<key:12>-symbols.tar.xz` + `-uuids.txt` to `engine-<key:12>` (function names only, `symbol_level=0`). `scripts/release/macos-build.sh` uploads `Ardia-<version>-symbols.tar.xz` + `-uuids.txt` to `v<version>` (`.agents/guides/releasing-reference.md` › Engines). For macOS file:line, run `node scripts/dev/symbolicate-frames.mjs crash` (`atos`) on macOS.
+1. **Symbols:** Engine CI (`scripts/check/publish-engine.sh`) uploads `ArdiaCore-<key:12>-symbols.tar.xz` + `-uuids.txt` to `engine-<key:12>` (function names only, `symbol_level=0`). `scripts/release/release.sh` uploads `Ardia-<version>-symbols.tar.xz` + `-uuids.txt` to `v<version>` (`.agents/guides/releasing-reference.md` › Engines). For macOS file:line, run `node scripts/dev/symbolicate-frames.mjs crash` (`atos`) on macOS.
 2. **Hourly job:** `.github/workflows/maintenance.yml` runs `scripts/dev/symbolicate-frames.mjs` on Linux (14 d ClickHouse `reader`, Mach-O/ELF parsing without `atos`, `swift-demangle`/`c++filt`, return addresses at `addr - 1`, writes `sandbox.ardia_frame_symbols`, caches `dist/frame-symbols/maps`, retries `none`/`outside`/`match` after 1 d).
 3. **Dashboard:** `apps/dashboard/src/server/frame-symbols.ts` resolves frames (falls back to raw offsets if ClickHouse is down).
 

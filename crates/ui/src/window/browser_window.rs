@@ -50,7 +50,9 @@ use crate::store_link::{StoreChange, StoreLink};
 use crate::window::backdrop::BackdropDriver;
 use crate::window::chrome::{Chrome, ChromeUi};
 use crate::window::close_question::CloseQuestion;
-use crate::window::layout::{ChromeLayout, FloatMorph, LayoutInput, Rect, chrome_layout_morphing};
+use crate::window::layout::{
+    ChromeLayout, FloatMorph, LayoutInput, Rect, chrome_layout_for_window,
+};
 use crate::window::motion::{DockMove, Motion, dock_move};
 use crate::window::native_views::NativeViews;
 use crate::window::overlay_layers::{MODAL_PRIORITY, POPOVER_PRIORITY};
@@ -4299,7 +4301,7 @@ impl BrowserWindowView {
             float: self.float_morph.value(now),
             peek: self.float_peek.value(now),
         };
-        let mut computed = chrome_layout_morphing(
+        let mut computed = chrome_layout_for_window(
             LayoutInput {
                 width,
                 height,
@@ -4329,6 +4331,9 @@ impl BrowserWindowView {
                 window_edge_radius: corner.current,
             },
             morph,
+            self.state
+                .window(id)
+                .is_some_and(|w| w.kind == state::windows::WindowKind::Incognito),
         );
         computed.resize_corner =
             crate::window::client_frame::top_right_resize_corner(window, corner.current);

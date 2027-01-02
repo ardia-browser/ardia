@@ -441,7 +441,14 @@ fn a_link_released_over_the_divider_or_header_forgets_the_row_it_crossed(cx: &mu
         let row = browser
             .bounds(cx, selector("tab-row", &first))
             .expect("the shown tab's row");
-        let release = browser.bounds(cx, area).expect("the area").center();
+        let target = browser.bounds(cx, area).expect("the area");
+        let mut release = target.center();
+        if let Some(close) = browser
+            .bounds(cx, "caption-close")
+            .filter(|close| target.contains(&close.center()))
+        {
+            release.x = close.right() + (target.right() - close.right()) / 2.0;
+        }
         let _frozen = SteppedClock::start();
         enter_link_at(&browser, cx, row.center());
         assert!(

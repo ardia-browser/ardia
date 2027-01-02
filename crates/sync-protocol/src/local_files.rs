@@ -108,7 +108,12 @@ fn media_container(bytes: &[u8]) -> bool {
         return false;
     };
     let brand = match u32::from_be_bytes([a, b, c, d]) {
-        1 => rest.get(8..12),
+        1 => rest.split_first_chunk::<8>().and_then(|(large, after)| {
+            let size = u64::from_be_bytes(*large);
+            ((24..=u64::from(LONGEST_TYPE_BOX)).contains(&size) && size.is_multiple_of(4))
+                .then(|| after.get(..4))
+                .flatten()
+        }),
         size if (16..=LONGEST_TYPE_BOX).contains(&size) && size.is_multiple_of(4) => rest.get(..4),
         _ => None,
     };
@@ -523,6 +528,15 @@ mod tests {
         let private = ["c:", "users", "a", "appdata", "x.pdf"];
         assert!(!shareable_place(&private, &["C:", "Users", "a"]));
         assert!(!shareable_place(&["Home", "a", "x.pdf"], &["home", "a"]));
+    }
+
+    #[test]
+    fn mp4_extended_ftyp_validates_64bit_largesize() {
+        assert!(!FileType::Mp4.matches(b"\0\0\0\x01ftyp\0\0\0\0\0\0\0\0isom"));
+        assert!(!FileType::Mp4.matches(b"\0\0\0\x01ftyp\0\0\0\0\0\0\0\x14isom"));
+        assert!(!FileType::Mp4.matches(b"\0\0\0\x01ftyp\0\0\0\0\0\0\0\x19isom"));
+        assert!(!FileType::Mp4.matches(b"\0\0\0\x01ftyp<script>isom"));
+        assert!(FileType::Mp4.matches(b"\0\0\0\x01ftyp\0\0\0\0\0\0\0\x18isom"));
     }
 
     #[test]

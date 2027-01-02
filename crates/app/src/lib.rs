@@ -17,6 +17,7 @@ pub mod backdrop;
 pub mod bookmark_actions;
 pub mod bookmark_engine;
 pub mod bookmark_merge;
+pub(crate) mod boosts;
 pub mod boot;
 mod bridge_busy;
 pub mod bundle_icon;

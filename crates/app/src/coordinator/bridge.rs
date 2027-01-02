@@ -496,4 +496,5 @@ pub struct Bridge {
     pub webkit: crate::webkit::tabs::WebKitBook,
     pub lifecycle: crate::tab_lifecycle::LifecycleBook,
     pub typed_redirects: crate::typed_redirects::TypedRedirectWatch,
+    pub(crate) boosts: crate::boosts::BoostBook,
 }

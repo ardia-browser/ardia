@@ -57,6 +57,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const cli = join(here, "film-flow");
 
 const EXPECTED_SCENARIOS = [
+  "boosts",
   "settings-page",
   "settings-tab-keys",
   "sidebar-grain",

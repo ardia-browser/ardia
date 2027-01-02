@@ -1,4 +1,5 @@
 mod gesture;
+mod horizontal;
 mod live;
 pub(crate) use live::LiveTheme;
 pub mod hex;
@@ -354,7 +355,7 @@ impl ThemeEditor {
             .into_any_element()
     }
 
-    fn hex_entry(&self, gesture: &Gesture) -> AnyElement {
+    fn hex_entry(&self, gesture: &Gesture, width: f32) -> AnyElement {
         let index = self
             .selected
             .min(self.theme.look.stops.len().saturating_sub(1));
@@ -379,29 +380,13 @@ impl ThemeEditor {
             color: stop.color.to_rgba(),
             apply,
             p: self.p,
-            width: PAD,
+            width,
         }
         .into_any_element()
     }
 
     fn read_theme(&self) -> impl Fn() -> ProfileTheme + 'static {
-        let host = self.host.clone();
-        let subject = self.subject.clone();
-        let shown = self.shown.clone();
-        let fallback = self.theme.clone();
-        move || {
-            let state = host.store().snapshot();
-            let Some(profile) = state.profile(subject.as_ref()) else {
-                return fallback.clone();
-            };
-            match profile.theme.as_deref() {
-                Some(theme) if theme.dark.is_some() && fallback.dark.is_none() => {
-                    theme.resolved(shown(theme).requested_dark)
-                }
-                Some(theme) => theme.clone(),
-                None => preset_starting_theme(profile.color.preset().spec().swatch),
-            }
-        }
+        horizontal::reader(self)
     }
 
     fn stop_row(&self, gesture: &Gesture) -> AnyElement {
@@ -540,6 +525,7 @@ impl ThemeEditor {
             editor: self,
             modes: None,
             details: None,
+            horizontal: false,
         }
         .into_any_element()
     }
@@ -549,6 +535,7 @@ impl ThemeEditor {
             editor: self,
             modes,
             details: Some(details),
+            horizontal: false,
         }
         .into_any_element()
     }
@@ -591,7 +578,7 @@ impl ThemeEditor {
             .flex()
             .flex_col()
             .gap(px(space::S))
-            .child(self.hex_entry(gesture))
+            .child(self.hex_entry(gesture, PAD))
             .child(self.lightness(gesture))
             .when(look.stops.len() > 1, |this| {
                 this.child(
@@ -679,7 +666,7 @@ impl ThemeEditor {
             .relative()
             .flex_none()
             .size(px(PAD))
-            .child(self.pad(gesture, &options, dots))
+            .child(self.pad(gesture, &options, dots, PAD))
             .when_some(modes, |this, modes| {
                 this.child(
                     div()
@@ -837,6 +824,7 @@ struct EditorView {
     editor: ThemeEditor,
     modes: Option<AnyElement>,
     details: Option<Details>,
+    horizontal: bool,
 }
 
 impl RenderOnce for EditorView {
@@ -856,8 +844,13 @@ impl RenderOnce for EditorView {
             self.editor.theme = draft.clone();
         }
         let dots = motion::frame(id, &self.editor, &gesture, window, cx);
-        self.editor
-            .content(&gesture, options, dots, self.modes, self.details)
+        if self.horizontal {
+            self.editor
+                .horizontal_content(&gesture, options, dots, self.modes)
+        } else {
+            self.editor
+                .content(&gesture, options, dots, self.modes, self.details)
+        }
     }
 }
 

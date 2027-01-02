@@ -50,6 +50,27 @@
   },
   "rows": [
     {
+      "id": "boosts:page-runtime-reply",
+      "source": "main-world",
+      "guard": "The Boosts page runtime runs only on canonical http(s) non-incognito origins, verifies a per-process challenge/prove token on Symbol.for('ardia.boosts'), ignores untrusted synthetic pointer/key events, and validates every returned selector, intensity level, label, and JS status before persisting or displaying it.",
+      "checks": [
+        "crates/app/src/boosts/tests.rs#runtime_call_satisfies_page_script_guard_and_proves_challenge",
+        "crates/app/src/boosts/tests.rs#parse_zap_and_js_replies_reject_hostile_selectors_and_strip_controls"
+      ],
+      "detected": false
+    },
+    {
+      "id": "boosts:origin-and-selector-sanitization",
+      "source": "main-world",
+      "guard": "Per-site Boosts accept only canonical http:// and https:// web origins without credentials, rejecting ardia://, chrome://, chrome-extension://, about:, devtools://, file://, javascript:, and data: URLs. Zapped selectors reject CSS rule breakouts ({, }, ;, <, >, comments, control chars) and cap lengths and counts; code strings strip NUL bytes and cap size; incognito profiles never persist Boosts.",
+      "checks": [
+        "crates/state/src/boosts/tests.rs#canonical_origin_accepts_only_http_and_https_web_origins",
+        "crates/state/src/boosts/tests.rs#selector_and_code_sanitization_reject_breakouts_and_cap_sizes",
+        "crates/state/src/boosts/tests.rs#boost_store_rejects_malformed_document_entries_without_panicking"
+      ],
+      "detected": false
+    },
+    {
       "id": "engine-ipc:shell-frame",
       "source": "shell-ipc",
       "guard": "The engine's C++ decoder takes a frame only with the AE magic, version 1 and a declared payload of at most 64 KiB, all checked from the 8-byte header before the payload is allocated. Every integer and text read is bounds-checked; an unknown message or command kind, a short payload, a trailing byte or text that isn't UTF-8 is refused. A resize is carried out only up to 16384 pixels a side at a finite scale from 0.25 to 16. The Rust shell and the C++ engine are both tested against one fixture of accepted and refused bytes.",

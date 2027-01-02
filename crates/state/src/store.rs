@@ -71,41 +71,6 @@ struct Listeners {
     entries: Vec<(u64, Interest, Listener)>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Dirty {
-    session: bool,
-    downloads: bool,
-    bookmarks: bool,
-    air_traffic: bool,
-    typed_redirects: bool,
-}
-
-impl Dirty {
-    fn of(changes: &ChangeSet) -> Dirty {
-        Dirty {
-            session: changes.persists_session(),
-            downloads: changes.persists_downloads(),
-            bookmarks: changes.topics.intersects(Topics::BOOKMARKS),
-            air_traffic: changes.topics.intersects(Topics::AIR_TRAFFIC),
-            typed_redirects: changes.topics.intersects(Topics::TYPED_REDIRECTS),
-        }
-    }
-
-    fn any(self) -> bool {
-        self.session || self.downloads || self.bookmarks || self.air_traffic || self.typed_redirects
-    }
-
-    fn union(self, other: Dirty) -> Dirty {
-        Dirty {
-            session: self.session || other.session,
-            downloads: self.downloads || other.downloads,
-            bookmarks: self.bookmarks || other.bookmarks,
-            air_traffic: self.air_traffic || other.air_traffic,
-            typed_redirects: self.typed_redirects || other.typed_redirects,
-        }
-    }
-}
-
 #[derive(Default)]
 struct SaveQueue {
     dirty: Dirty,
@@ -187,7 +152,7 @@ pub fn load_state(
     options: LoadOptions,
     now: Millis,
 ) -> (BrowserState, LoadReport, SessionFiles) {
-    let (loaded, (downloads, refused), air_traffic, typed_redirects, bookmarks) =
+    let (loaded, (downloads, refused), air_traffic, typed_redirects, boosts, bookmarks) =
         std::thread::scope(|scope| {
             let downloads = std::thread::Builder::new()
                 .name("ardia-load-downloads".into())
@@ -200,6 +165,10 @@ pub fn load_state(
             let typed_redirects = std::thread::Builder::new()
                 .name("ardia-load-redirects".into())
                 .spawn_scoped(scope, || documents::load_typed_redirects(dir))
+                .ok();
+            let boosts = std::thread::Builder::new()
+                .name("ardia-load-boosts".into())
+                .spawn_scoped(scope, || crate::boosts::load_boosts(dir))
                 .ok();
             let bookmarks = std::thread::Builder::new()
                 .name("ardia-load-bookmarks".into())
@@ -231,6 +200,12 @@ pub fn load_state(
                     .unwrap_or_else(|e| std::panic::resume_unwind(e)),
                 None => documents::load_typed_redirects(dir),
             };
+            let boosts = match boosts {
+                Some(handle) => handle
+                    .join()
+                    .unwrap_or_else(|e| std::panic::resume_unwind(e)),
+                None => crate::boosts::load_boosts(dir),
+            };
             let bookmarks = match bookmarks {
                 Some(handle) => handle
                     .join()
@@ -240,12 +215,20 @@ pub fn load_state(
                     .map(|(k, t)| (k, Arc::new(t)))
                     .collect(),
             };
-            (loaded, downloads, air_traffic, typed_redirects, bookmarks)
+            (
+                loaded,
+                downloads,
+                air_traffic,
+                typed_redirects,
+                boosts,
+                bookmarks,
+            )
         });
     let mut state = loaded.value;
     state.downloads = Arc::new(downloads);
     state.air_traffic = Arc::new(air_traffic);
     state.typed_redirects = Arc::new(typed_redirects);
+    state.boosts = Arc::new(boosts);
     state.bookmarks = Arc::new(bookmarks);
     let mut files = loaded.files;
     files.downloads_aside = refused;
@@ -668,16 +651,7 @@ impl BrowserStore {
         );
         let next = Arc::new(state);
         let revision = self.publish(&next, &changes);
-        self.mark_dirty(
-            Dirty {
-                session: true,
-                downloads: !Arc::ptr_eq(&current.downloads, &next.downloads),
-                bookmarks: !Arc::ptr_eq(&current.bookmarks, &next.bookmarks),
-                air_traffic: !Arc::ptr_eq(&current.air_traffic, &next.air_traffic),
-                typed_redirects: !Arc::ptr_eq(&current.typed_redirects, &next.typed_redirects),
-            },
-            SAVE_DELAY,
-        );
+        self.mark_dirty(Dirty::replacing(current, &next), SAVE_DELAY);
         self.shared.pending.lock().push_back(Update {
             revision,
             changes: Arc::new(changes),
@@ -688,13 +662,7 @@ impl BrowserStore {
 
     fn schedule_save(&self, changes: &ChangeSet) {
         let dirty = Dirty::of(changes);
-        let delay = if dirty.session
-            && changes.cosmetic_only
-            && !dirty.downloads
-            && !dirty.bookmarks
-            && !dirty.air_traffic
-            && !dirty.typed_redirects
-        {
+        let delay = if dirty == Dirty::SESSION && changes.cosmetic_only {
             COSMETIC_SAVE_DELAY
         } else {
             SAVE_DELAY
@@ -914,6 +882,7 @@ struct SaveOutcome {
 
 #[cfg(test)]
 mod crash_tests;
+mod dirty;
 mod download_progress;
 mod flush;
 mod noted_deletion;
@@ -922,6 +891,7 @@ mod restored_copy;
 mod retries;
 mod save;
 mod session_saves;
+use dirty::Dirty;
 use published::{Publication, Published};
 use retries::Retries;
 use save::{SessionSaved, save_dirty};
@@ -1019,7 +989,7 @@ fn save_until_shutdown(shared: &Shared, mut files: SessionFiles, mut pin_guard: 
         };
         let mut queue = shared.queue.lock();
         queue.saving = false;
-        if dirty.downloads && !outcome.failed.downloads {
+        if dirty.has(Dirty::DOWNLOADS) && !outcome.failed.has(Dirty::DOWNLOADS) {
             queue.download_progress_saved = progress;
         }
         if let Some(bytes) = outcome.downloads_written {
@@ -1059,7 +1029,7 @@ fn save_until_shutdown(shared: &Shared, mut files: SessionFiles, mut pin_guard: 
         }
         let finished = stopping && (!queue.dirty.any() || outcome.failed.any());
         drop(queue);
-        shared.tell_session_waiters(!dirty.session || outcome.session_saved.is_some());
+        shared.tell_session_waiters(!dirty.has(Dirty::SESSION) || outcome.session_saved.is_some());
         shared.saved.notify_all();
         if finished {
             return;
@@ -1211,10 +1181,7 @@ mod fence_tests {
             )
             .unwrap();
         let pinned = Arc::new(pinned);
-        let dirty = Dirty {
-            session: true,
-            ..Dirty::default()
-        };
+        let dirty = Dirty::SESSION;
         let (reached_rx, resume_tx) = pause_next_daily_backup_in(dir.path());
         let fence = Arc::clone(data.fence());
         let pinned_for_first = Arc::clone(&pinned);
@@ -1237,7 +1204,7 @@ mod fence_tests {
         resume_tx.send(()).unwrap();
         let (first, mut guard) = handle.join().unwrap();
         assert!(
-            first.failed.session,
+            first.failed.has(Dirty::SESSION),
             "daily backup fails when the write fence closes right after session.json renames"
         );
         let fresh_data = DataDir::new(dir.path());
@@ -1254,7 +1221,7 @@ mod fence_tests {
             dirty,
             now + 2,
         );
-        assert!(!second.failed.session);
+        assert!(!second.failed.has(Dirty::SESSION));
         assert!(matches!(
             second.pin_backup,
             PinBackupOutcome::BackedUp { pins: 1, .. }
@@ -1321,14 +1288,11 @@ mod fence_tests {
             &mut guard,
             None,
             &Arc::new(dropped),
-            Dirty {
-                session: true,
-                ..Dirty::default()
-            },
+            Dirty::SESSION,
             fail_now,
         );
         assert!(outcome.pin_backup_failed);
-        assert!(outcome.failed.session);
+        assert!(outcome.failed.has(Dirty::SESSION));
         assert_eq!(
             std::fs::read(dir.path().join(SESSION)).unwrap(),
             before,
@@ -1539,13 +1503,7 @@ mod fence_tests {
             &mut pin_guard,
             None,
             &state,
-            Dirty {
-                session: true,
-                downloads: true,
-                bookmarks: false,
-                air_traffic: false,
-                typed_redirects: false,
-            },
+            Dirty::SESSION.union(Dirty::DOWNLOADS),
             1_795_656_501_578,
         );
         let message = outcome.error.expect("joined error");

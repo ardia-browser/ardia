@@ -230,3 +230,27 @@ fn a_cloned_window_equals_its_original() {
     let has_nan = window.chrome.pager_offset.is_nan();
     assert_eq!(copy == window, !has_nan);
 }
+
+#[kani::proof]
+#[kani::unwind(6)]
+fn boost_size_and_selector_bounds() {
+    use crate::boosts::{MAX_SIZE_PCT, MIN_SIZE_PCT, clamp_size_pct, is_safe_selector_bytes};
+    let raw: u16 = kani::any();
+    let clamped = clamp_size_pct(raw);
+    assert!(clamped >= MIN_SIZE_PCT && clamped <= MAX_SIZE_PCT);
+    if (MIN_SIZE_PCT..=MAX_SIZE_PCT).contains(&raw) {
+        assert_eq!(clamped, raw);
+    }
+    let bytes: [u8; 4] = kani::any();
+    if is_safe_selector_bytes(&bytes) {
+        for i in 0..4 {
+            let b = bytes[i];
+            assert!(b >= 0x20 && b != 0x7f);
+            assert!(!matches!(b, b'{' | b'}' | b';' | b'<'));
+            if i > 0 {
+                assert!(!(bytes[i - 1] == b'/' && b == b'*'));
+                assert!(!(bytes[i - 1] == b'*' && b == b'/'));
+            }
+        }
+    }
+}

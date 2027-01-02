@@ -133,6 +133,13 @@ const press = (label, after, before) => ({
   beforeParams: inSettings(before ? [{ type: "click", ...before }] : [{ type: "move", x: 600, y: 600 }]),
   label,
 });
+const inBoosts = (label, actions, ms, capture) => [
+  { type: "rpc", method: "input", params: { actions }, beforeParams: { actions: [{ type: "move", x: 700, y: 400 }] }, label },
+  { type: "wait", ms, label: `${label}-settle`, ...(capture ? { capture } : {}) },
+];
+const clickAt = (x, y) => [{ type: "move", x, y }, { type: "click", x, y }];
+const hoverPage = (x, y) => [{ type: "drag", native: true, x: x - 12, y }, { type: "drag", native: true, x, y }];
+const clickPage = (x, y) => [{ type: "click", native: true, x, y }];
 const ruleFrom = { x: 520, y: 205 };
 const ruleTo = { x: 520, y: 300 };
 const addRule = (text) => ({
@@ -978,6 +985,49 @@ export const SCENARIOS = Object.freeze({
       { label: "resumed", atSec: 10.5 },
     ],
   },
+  boosts: {
+    name: "boosts",
+    description: "Boost a site from the command bar: theme, font and size, Zap with its scopes, ghost preview, restore and undo, custom CSS and JavaScript, then the master switch (on a Mac only with --visible --retina)",
+    route: "ardia://newtab",
+    fixture: "boosts-page",
+    fps: DEFAULT_FPS,
+    window: "main",
+    drawnByMacOS: true,
+    seed: { sidebarOpen: true, settings: { tabLayout: "sidebar", addressBar: "toolbar" }, env: {} },
+    actions: [
+      { type: "rpc", method: "new_tab", params: { url: "$fixture.url", background: false }, label: "open-article" },
+      { type: "wait", ms: 2500, label: "settle-article", capture: "article" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "key", key: "cmd-l" }] }, label: "open-command-bar" },
+      { type: "wait", ms: 500, label: "settle-command-bar" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "text", text: "boost this site" }] }, label: "type-command" },
+      { type: "wait", ms: 1200, label: "settle-command", capture: "command" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "key", key: "enter" }] }, beforeParams: { actions: [{ type: "key", key: "escape" }] }, label: "run-command" },
+      { type: "wait", ms: 1200, label: "settle-dock", capture: "dock" },
+      ...inBoosts("pick-preset", clickAt(816, 549), 1400, "theme"),
+      ...inBoosts("open-type", clickAt(700, 750), 800),
+      ...inBoosts("pick-serif", clickAt(749, 599), 800),
+      ...inBoosts("larger-text", clickAt(891, 660), 1200, "type"),
+      ...inBoosts("open-zap", clickAt(760, 750), 900),
+      ...inBoosts("hover-promo", hoverPage(900, 74), 900, "zap-hover"),
+      ...inBoosts("zap-promo", clickPage(900, 74), 1200, "zapped"),
+      ...inBoosts("pick-similar", clickAt(749, 750), 700),
+      ...inBoosts("hover-cards", hoverPage(465, 430), 900, "zap-similar"),
+      ...inBoosts("zap-cards", clickPage(465, 430), 1200, "zapped-similar"),
+      ...inBoosts("preview-hidden", [{ type: "move", x: 700, y: 701 }], 1200, "ghost"),
+      ...inBoosts("restore-hidden", clickAt(700, 701), 1200, "restored"),
+      ...inBoosts("undo-zap", clickAt(900, 750), 1200, "undone"),
+      ...inBoosts("finish-zap", clickAt(987, 750), 800),
+      ...inBoosts("open-code", clickAt(820, 750), 900),
+      ...inBoosts("add-css", clickAt(600, 516), 1400, "css"),
+      ...inBoosts("open-js", clickAt(550, 516), 700),
+      ...inBoosts("add-js", clickAt(600, 516), 700),
+      ...inBoosts("run-js", clickAt(900, 516), 1200, "js"),
+      ...inBoosts("boost-off", clickAt(556, 750), 1300, "off"),
+      ...inBoosts("boost-on", clickAt(556, 750), 1300, "on"),
+    ],
+    keyframes: ["article", "command", "dock", "theme", "type", "zap-hover", "zapped", "zap-similar", "zapped-similar", "ghost", "restored", "undone", "css", "js", "off", "on"]
+      .map((label, at) => ({ label, atSec: 2 + at * 1.8 })),
+  },
   "page-loading": {
     name: "page-loading",
     description: "Open a page whose headers arrive after 1.5 s and whose body then streams for 6 s, so the address-field load fill, the toolbar Stop button and the page loading glow show for the whole load and clear once it ends",
@@ -1334,7 +1384,16 @@ export function serveBurstyPage({ arrivals = BURSTY_PAGE, now = Date.now, schedu
   return listenLocally(server, cancel);
 }
 
-const FIXTURES = Object.freeze({ "slow-page": serveSlowPage, "bursty-page": serveBurstyPage });
+export function serveBoostsPage() {
+  const page = readFileSync(new URL("./film-flow-boosts.html", import.meta.url));
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+    response.end(page);
+  });
+  return listenLocally(server, () => {});
+}
+
+const FIXTURES = Object.freeze({ "boosts-page": serveBoostsPage, "slow-page": serveSlowPage, "bursty-page": serveBurstyPage });
 
 export class UsageError extends Error {
   constructor(message) {

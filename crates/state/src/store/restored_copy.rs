@@ -8,11 +8,7 @@ impl BrowserStore {
         let replaces_a_missing_session =
             matches!(report.source, SessionSource::Backup { .. }) && !dir.exists(SESSION);
         if replaces_a_missing_session {
-            let dirty = Dirty {
-                session: true,
-                ..Dirty::default()
-            };
-            self.mark_dirty(dirty, Duration::ZERO);
+            self.mark_dirty(Dirty::SESSION, Duration::ZERO);
             self.flush(RESTORED_COPY_SAVE_WAIT);
         }
     }

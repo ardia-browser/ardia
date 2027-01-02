@@ -339,6 +339,37 @@ impl Tx<'_> {
         Ok(())
     }
 
+    pub(super) fn edit_boost(&mut self, edit: crate::boosts::BoostEdit) -> Result<(), ActionError> {
+        if edit.profile.is_incognito() {
+            return Ok(());
+        }
+        let engine = self.s.engine_profile(&edit.profile);
+        let mut next = (*self.s.boosts).clone();
+        let changed = match edit.boost {
+            Some(mut boost) => {
+                boost.updated_at = self.now;
+                next.upsert(&engine, &edit.origin, boost)
+            }
+            None => next.remove(&engine, &edit.origin),
+        };
+        if changed {
+            self.s.boosts = Arc::new(next);
+            self.out.changes.note(Topics::BOOSTS, false);
+        }
+        Ok(())
+    }
+
+    pub(super) fn forget_profile_library(&mut self, engine: &str) {
+        if self.s.typed_redirects.profiles().any(|(e, _)| e == engine) {
+            Arc::make_mut(&mut self.s.typed_redirects).forget(engine);
+            self.out.changes.note(Topics::TYPED_REDIRECTS, false);
+        }
+        if self.s.boosts.of(engine).is_some() {
+            Arc::make_mut(&mut self.s.boosts).forget(engine);
+            self.out.changes.note(Topics::BOOSTS, false);
+        }
+    }
+
     pub(super) fn replace_history(
         &mut self,
         profile: ProfileId,

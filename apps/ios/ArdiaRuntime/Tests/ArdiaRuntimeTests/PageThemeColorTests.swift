@@ -3,7 +3,7 @@ import Testing
 import UIKit
 @testable import ArdiaWeb
 
-@Suite struct PageThemeColorTests {
+@Suite(.serialized, .loadsPages, .timeLimit(.minutes(2))) struct PageThemeColorTests {
   @Test func aThemeColorTheBarCannotShowClearsThePreviousOne() {
     let session = WebSession(snapshots: TabSnapshotStore(directory: nil), downloads: DownloadCenter(directory: nil), sessions: SessionStateStore(directory: nil))
     let tab = WebTab(id: "theme", isPrivate: true, url: nil, title: "", session: session)
@@ -33,7 +33,7 @@ import UIKit
     Page(theme: "#111111", tone: .dark),
   ]
 
-  @Test("The bar follows what the page paints, and its theme color when it paints nothing", .loadsPages, .timeLimit(.minutes(2)), arguments: pages)
+  @Test("The bar follows what the page paints, and its theme color when it paints nothing", arguments: pages)
   func barTone(page: Page) async throws {
     let session = WebSession(snapshots: TabSnapshotStore(directory: nil), downloads: DownloadCenter(directory: nil), sessions: SessionStateStore(directory: nil))
     let tab = WebTab(id: "shop", isPrivate: true, url: nil, title: "", session: session)

@@ -262,7 +262,7 @@ pub fn network_of(number: &str) -> &'static str {
         "amex"
     } else if prefix(4) == 6011 || prefix(2) == 65 || (644..=649).contains(&prefix(3)) {
         "discover"
-    } else if (300..=305).contains(&prefix(3)) || [36, 38, 39].contains(&prefix(2)) {
+    } else if matches!(prefix(3), 300..=305 | 309) || [36, 38, 39].contains(&prefix(2)) {
         "diners"
     } else if (3528..=3589).contains(&prefix(4)) {
         "jcb"
@@ -694,6 +694,23 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn every_diners_club_prefix_gets_its_network() {
+        for (number, network) in [
+            ("30000000000004", "diners"),
+            ("30569309025904", "diners"),
+            ("30900000000005", "diners"),
+            ("36000000000008", "diners"),
+            ("38000000000006", "diners"),
+            ("39000000000005", "diners"),
+            ("30600000000002", "card"),
+            ("30800000000000", "card"),
+            ("31000000000001", "card"),
+        ] {
+            assert_eq!(network_of(number), network, "{number}");
+        }
     }
 
     #[test]

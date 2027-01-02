@@ -34,7 +34,7 @@ Hooks run outside Ardia as ordinary programs, so nothing you write runs inside t
 | `bookmarks.changed` | A profile's bookmarks change |
 | `history.removed` | Pages are removed from history |
 | `download.changed` | A download starts, pauses, resumes, finishes, fails or is removed |
-| `profile.changed` | A profile is made, edited, removed or reordered |
+| `profile.changed` | A profile is made, edited or removed |
 | `permission.prompted` | A site asks for a permission |
 | `password.prompted` | Ardia shows a password prompt, such as an offer to save one |
 | `menu.opened` | A hidden Ardia captures a page's context menu |

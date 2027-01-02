@@ -69,14 +69,7 @@ test("ardia events --help, the docs and the spec name the same events (#21078)",
 
 test("a plugin's manifest can hook every event but the ones kept from plugins (#21078)", () => {
   const schema = JSON.parse(read("plugins/cli/ts/assets/plugin.schema.json"));
-  const lists = [];
-  const visit = (node) => {
-    if (node === null || typeof node !== "object") return;
-    if (Array.isArray(node.enum) && node.enum.includes("tab.opened")) lists.push(node.enum);
-    Object.values(node).forEach(visit);
-  };
-  visit(schema);
-  assert.ok(lists.length > 0, "the schema lists the events a plugin can hook");
-  const allowed = sorted(events.filter((name) => !NOT_FOR_PLUGINS.includes(name)));
-  for (const names of lists) assert.deepEqual(sorted(names.filter((name) => !decides.includes(name))), allowed);
+  const allowed = events.filter((name) => !NOT_FOR_PLUGINS.includes(name));
+  assert.deepEqual(sorted(schema.then.properties.contributes.properties.hooks.items.enum), sorted([...allowed, ...decides]), "manifest 3");
+  assert.deepEqual(sorted(schema.else.properties.hooks.items.enum), sorted(allowed), "older manifests");
 });

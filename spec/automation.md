@@ -416,7 +416,7 @@ clipboard writes, internal pages). That is the point of it, and it is opt-in beh
 | `bookmarks.changed` | `profile`, `added`, `changed`, `removed` (bookmark ids, at most 1000 each), `count` |
 | `history.removed` | `profiles` (every profile that shares that history), `all`, `ranges` (`since`, `before` in ms; `before` is exclusive, null when the range has no end), `urls` |
 | `download.changed` | `id`, `change` (`added`/`updated`/`removed`), `state`, `paused`, `dangerous`, `awaitsKeep`, `filename`, `profile` |
-| `profile.changed` | `profile`, `change` (`created`/`updated`/`removed`), `name`, `keys` (what changed, `default` when it became the default); or `change: "reordered"`, `order` |
+| `profile.changed` | `profile`, `change` (`created`/`updated`/`removed`), `name`, and `keys` (what changed) when `updated` |
 | `permission.prompted` | `windowId`, `tabId`, `id`, `origin`, `permissions`, `queued` |
 | `password.prompted` * | `windowId`, `tabId`, `origin`, `state`, `username`, `usernames` |
 | `menu.opened` | `id`, `kind` (`page`: a context menu a hidden Ardia captured), `windowId`, `tabId`, `items` (a count) |

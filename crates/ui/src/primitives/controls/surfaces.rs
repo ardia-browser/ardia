@@ -39,6 +39,16 @@ pub fn panel_shadows(p: &Palette) -> Vec<BoxShadow> {
     vec![level_shadow(p.popover_shadow, &shadow::POPOVER)]
 }
 
+pub fn menu_shadows(p: &Palette) -> Vec<BoxShadow> {
+    shadow::MENU_OVER_PAGE
+        .iter()
+        .map(|(level, spread)| BoxShadow {
+            spread_radius: px(*spread),
+            ..crate::primitives::tokens::box_shadow(level, p.dark)
+        })
+        .collect()
+}
+
 pub fn card_shadows(p: &Palette) -> Vec<BoxShadow> {
     vec![level_shadow(p.card_shadow, &shadow::POPOVER)]
 }

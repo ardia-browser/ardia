@@ -104,8 +104,8 @@ pub use liquid_glass::{PaintGlassSurface, PaintLiquidGlass};
 pub use native_view::NativeViewInputStep;
 use native_view::NativeViewState;
 pub use native_view::{
-    ForeignWindowShade, MAX_NATIVE_VIEW_WARP_GRID, NativeView, NativeViewDevicePlacement,
-    NativeViewId, NativeViewUnderlay, NativeViewWarp,
+    ForeignWindowShade, ForeignWindowShadow, MAX_NATIVE_VIEW_WARP_GRID, NativeView,
+    NativeViewDevicePlacement, NativeViewId, NativeViewUnderlay, NativeViewWarp,
 };
 pub use sliding_layer::{LayerMotion, LayerSettle, SlidingLayer};
 pub use visual_effect::PaintVisualEffect;
@@ -2822,7 +2822,8 @@ const MIN_PAINT_SCALE: f32 = 1e-3;
 
 /// Where [`Window::paint_image_mask`] keeps the alpha of an image's frame in
 /// the monochrome atlas.
-fn spread_corner_radius(radius: Pixels, spread: Pixels) -> Pixels {
+#[allow(missing_docs)]
+pub fn spread_corner_radius(radius: Pixels, spread: Pixels) -> Pixels {
     let growth = if radius < spread {
         1. + (radius / spread - 1.).powi(3)
     } else {
@@ -8773,7 +8774,7 @@ impl Window {
     /// Obtain the current element opacity. This method should only be called during the
     /// prepaint phase of element drawing.
     #[inline]
-    pub(crate) fn element_opacity(&self) -> f32 {
+    pub fn element_opacity(&self) -> f32 {
         self.invalidator.debug_assert_paint_or_prepaint();
         self.element_opacity
     }

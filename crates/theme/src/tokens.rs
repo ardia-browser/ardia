@@ -876,6 +876,10 @@ pub mod shadow {
     }
 
     pub const POPOVER: ShadowLevel = level(0.45, 0.16, 18.0, 8.0);
+    pub const MENU_OVER_PAGE: [(ShadowLevel, f32); 2] = [
+        (level(0.3, 0.1, 3.5, 3.0), -1.0),
+        (level(0.6, 0.21, 13.0, 18.0), -10.0),
+    ];
     pub const DIALOG: ShadowLevel = panel_share(1.0, 24.0, [0.0, 10.0]);
     pub const SHEET: ShadowLevel = DIALOG;
     pub const FLOATING_SIDEBAR: ShadowLevel = panel_share(1.0, 20.0, [0.0, 6.0]);

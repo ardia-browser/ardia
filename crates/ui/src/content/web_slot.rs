@@ -1,4 +1,5 @@
 mod page_area;
+mod shades;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -8,14 +9,14 @@ use std::sync::Arc;
 use crate::scale::px;
 use engine::{PageHole, PageSlot, Rect};
 use gpui::{
-    AnyElement, App, Bounds, DevicePixels, ForeignWindowShade, IntoElement, NativeView,
-    ParentElement, Pixels, SharedString, Styled, Window, canvas, div, prelude::*, relative,
+    AnyElement, App, Bounds, ForeignWindowShadow, IntoElement, NativeView, ParentElement, Pixels,
+    SharedString, Styled, Window, canvas, div, prelude::*, relative,
 };
 use state::omnibox::url::display_url;
 use state::tabs::Tab;
 use state::{TabId, WindowId};
 
-use super::page_cuts::{holes_by_tab, shade_id};
+use super::page_cuts::holes_by_tab;
 use crate::look::Palette;
 use crate::primitives::controls::spinner;
 use crate::primitives::{favicon::render_favicon, tokens::space};
@@ -27,6 +28,7 @@ struct Measured {
     frames: Vec<(TabId, PageSlot)>,
     holes: Vec<(usize, PageHole)>,
     shades: Vec<(usize, f32)>,
+    shadows: Vec<(usize, ForeignWindowShadow)>,
     area: Option<(Rect, [i32; 2])>,
 }
 
@@ -76,7 +78,7 @@ impl PageSlots {
             let measured = taken.0.take();
             let holes = holes_by_tab(&measured.frames, &measured.holes);
             if window.shades_foreign_windows() {
-                window.set_foreign_window_shades(page_shades(&measured));
+                window.set_foreign_window_shades(shades::page_shades(&measured));
             }
             page_area::send(&host, &id, measured.area);
             super::page_cuts::send(&host, id, measured.frames, holes, window);
@@ -129,30 +131,6 @@ impl PageSlots {
         .absolute()
         .inset_0()
     }
-}
-
-fn page_shades(measured: &Measured) -> Vec<ForeignWindowShade> {
-    let device = |value: f64| DevicePixels(value.round() as i32);
-    let mut shades: Vec<ForeignWindowShade> = Vec::new();
-    for (below, opacity) in &measured.shades {
-        for (tab, slot) in measured.frames.iter().take(*below) {
-            let frame = slot.frame;
-            let id = shade_id(tab);
-            let bounds = Bounds {
-                origin: gpui::point(device(frame.x), device(frame.y)),
-                size: gpui::size(device(frame.width), device(frame.height)),
-            };
-            match shades.iter_mut().find(|shade| shade.id == id) {
-                Some(shade) => shade.opacity = shade.opacity.max(*opacity),
-                None => shades.push(ForeignWindowShade {
-                    id,
-                    bounds,
-                    opacity: *opacity,
-                }),
-            }
-        }
-    }
-    shades
 }
 
 pub fn page_shade(opacity: f32) -> impl IntoElement {
@@ -216,7 +194,7 @@ pub fn page_hole(radius: f32) -> impl IntoElement {
     let parts = crate::window::parts::enclosing_parts();
     canvas(
         move |bounds, window, _| record_drawn_hole(window, bounds, radius, pane, &parts),
-        |_, (), _, _| {},
+        |_, _, _, _| {},
     )
     .absolute()
     .inset_0()
@@ -228,26 +206,25 @@ fn record_drawn_hole(
     radius: f32,
     pane: Option<gpui::EntityId>,
     parts: &[gpui::EntityId],
-) {
+) -> Option<gpui::Hitbox> {
     if !has_area(bounds) {
-        return;
+        return None;
     }
     super::page_cuts::draw_with_the_window(window, pane, parts);
     let window_id = window.window_handle().window_id();
-    let Some(measured) = OPEN_SLOTS.with_borrow(|open| open.get(&window_id).cloned()) else {
-        return;
-    };
+    let measured = OPEN_SLOTS.with_borrow(|open| open.get(&window_id).cloned())?;
     let drawn = window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal);
     let visible = drawn.bounds.intersect(&drawn.content_mask.bounds);
     let scale = window.scale_factor();
     let Some(frame) = covering_frame(visible, scale) else {
-        return;
+        return Some(drawn);
     };
     let whole = covering_frame(drawn.bounds, scale).unwrap_or(frame);
     let radius = hole_radius(radius, crate::scale::current(), window.paint_scale(), scale);
     for hole in clipped_hole(whole, frame, radius) {
         record_hole(window_id, &measured, None, hole, pane, parts);
     }
+    Some(drawn)
 }
 
 fn clipped_hole(whole: Rect, visible: Rect, radius: f64) -> Vec<PageHole> {
@@ -648,14 +625,23 @@ impl gpui::Element for PageHoleCover {
 pub struct PageHoleShell<E> {
     shell: E,
     radius: f32,
+    casts_on_page: bool,
     pane: Option<gpui::EntityId>,
     parts: Vec<gpui::EntityId>,
+}
+
+impl<E> PageHoleShell<E> {
+    pub fn cast_shadow_on_page(mut self) -> Self {
+        self.casts_on_page = true;
+        self
+    }
 }
 
 pub fn page_hole_shell<E: gpui::Element + Styled>(shell: E, radius: f32) -> PageHoleShell<E> {
     PageHoleShell {
         shell,
         radius,
+        casts_on_page: false,
         pane: crate::window::panes::drawing_pane(),
         parts: crate::window::parts::enclosing_parts(),
     }
@@ -739,12 +725,20 @@ impl<E: gpui::Element + Styled> gpui::Element for PageHoleShell<E> {
         let radius = self.radius;
         let pane = self.pane;
         let parts = self.parts.clone();
+        let shadows = (self.casts_on_page && window.shades_foreign_windows())
+            .then(|| self.shell.style().box_shadow.clone())
+            .flatten()
+            .unwrap_or_default();
         window.with_transform_xy(
             bounds.center(),
             scale * scale_x,
             scale * scale_y,
             angle,
-            |window| record_drawn_hole(window, bounds, radius, pane, &parts),
+            |window| {
+                if let Some(drawn) = record_drawn_hole(window, bounds, radius, pane, &parts) {
+                    shades::record_shadows(window, &drawn, radius, &shadows);
+                }
+            },
         );
         self.shell
             .prepaint(id, inspector_id, bounds, request_layout, window, cx)
@@ -1277,7 +1271,7 @@ mod tests {
             shades: vec![(2, 0.25), (1, 0.45)],
             ..Default::default()
         };
-        let shades = page_shades(&measured);
+        let shades = shades::page_shades(&measured);
         let shaded = shades
             .iter()
             .map(|shade| {
@@ -1293,7 +1287,10 @@ mod tests {
             vec![(0, 400, 0.45), (400, 400, 0.25)],
             "the pages beneath the scrim are shaded at its opacity, the darker of two wins, and the Peek's own page never is"
         );
-        assert_eq!(shades[0].id, shade_id(&TabId::new("main")));
+        assert_eq!(
+            shades[0].id,
+            crate::content::page_cuts::shade_id(&TabId::new("main"))
+        );
         assert_ne!(
             shades[0].id, shades[1].id,
             "each page keeps its own shade while its slot moves"
@@ -1306,7 +1303,7 @@ mod tests {
             frames: vec![(TabId::new("main"), Rect::new(0.0, 0.0, 400.0, 600.0).into())],
             ..Default::default()
         };
-        assert!(page_shades(&measured).is_empty());
+        assert!(shades::page_shades(&measured).is_empty());
     }
 
     #[test]

@@ -215,3 +215,231 @@ fn pages_drawn_under_the_app_keep_the_scrim_drawn_over_them(cx: &mut TestAppCont
     assert!(browser.bounds(cx, "peek-scrim").is_some());
     assert!(shades(&browser, cx).is_empty());
 }
+
+#[gpui::test]
+fn a_menu_casts_its_shadow_on_the_page_until_it_closes(cx: &mut TestAppContext) {
+    let browser = slotted(cx, true);
+    let page = page_of(&browser, &browser.active());
+    assert!(shades(&browser, cx).is_empty());
+    let open = |at: Option<gpui::Point<gpui::Pixels>>, cx: &mut TestAppContext| {
+        browser.update(cx, |view, window, cx| {
+            let menu = at.map(|at| (crate::msg::MenuTarget::App, at));
+            view.handle(Msg::Menu(menu), window, cx)
+        })
+    };
+    let at = gpui::point(
+        gpui::px(page.x as f32 + 200.0),
+        gpui::px(page.y as f32 + 40.0),
+    );
+    open(Some(at), cx);
+    let shaded = shades(&browser, cx);
+    let [shade] = shaded.as_slice() else {
+        panic!("one shade for the one page: {shaded:?}");
+    };
+    assert!(shades_page(shade, page));
+    assert_eq!(shade.opacity, 0.0, "the page itself isn't dimmed");
+    let menu = browser.drawn(cx, "context-menu");
+    assert!(!shade.shadows.is_empty(), "the menu's shadow: {shade:?}");
+    for shadow in &shade.shadows {
+        assert_eq!(shadow.caster.origin.x.0, f32::from(menu.left()) as i32);
+        assert_eq!(shadow.caster.origin.y.0, f32::from(menu.top()) as i32);
+        assert!(shadow.bounds.origin.y.0 > shadow.caster.origin.y.0);
+        assert!(shadow.blur > 0.0 && shadow.color.a > 0.0);
+    }
+    open(None, cx);
+    assert!(
+        shades(&browser, cx).is_empty(),
+        "the shadow outlived the menu"
+    );
+}
+
+#[gpui::test]
+fn only_windows_menus_use_the_two_softer_shadows(cx: &mut TestAppContext) {
+    use state::platform::Platform;
+    for (platform, blurs) in [
+        (Platform::Windows, vec![3.5, 13.0]),
+        (Platform::Mac, vec![theme::tokens::shadow::POPOVER.radius]),
+        (Platform::Linux, vec![theme::tokens::shadow::POPOVER.radius]),
+    ] {
+        let _drawn = super::support::DrawnPlatform::on(cx, platform);
+        let browser = slotted(cx, true);
+        let page = page_of(&browser, &browser.active());
+        let at = gpui::point(
+            gpui::px(page.x as f32 + 200.0),
+            gpui::px(page.y as f32 + 40.0),
+        );
+        browser.update(cx, |view, window, cx| {
+            view.handle(
+                Msg::Menu(Some((crate::msg::MenuTarget::App, at))),
+                window,
+                cx,
+            )
+        });
+        let shaded = shades(&browser, cx);
+        let drawn: Vec<f32> = shaded[0].shadows.iter().map(|shadow| shadow.blur).collect();
+        assert_eq!(drawn, blurs, "{platform:?}");
+        for shadow in &shaded[0].shadows {
+            assert!(shadow.radius <= shadow.caster_radius, "{platform:?}");
+        }
+        browser.remove_window(cx);
+    }
+}
+
+#[gpui::test]
+fn a_menu_shadow_is_cut_off_and_faded_with_the_plugin_element_around_the_menu(
+    cx: &mut TestAppContext,
+) {
+    use crate::chrome_slots::{Composition, Contribution, SlotId, register};
+    use gpui::{IntoElement as _, ParentElement as _, Styled as _};
+    let browser = slotted(cx, true);
+    let page = page_of(&browser, &browser.active());
+    let at = gpui::point(
+        gpui::px(page.x as f32 + 200.0),
+        gpui::px(page.y as f32 + 40.0),
+    );
+    let toggle = |at: Option<gpui::Point<gpui::Pixels>>, cx: &mut TestAppContext| {
+        browser.update(cx, |view, window, cx| {
+            let menu = at.map(|at| (crate::msg::MenuTarget::App, at));
+            view.handle(Msg::Menu(menu), window, cx)
+        });
+        shades(&browser, cx)
+    };
+    let stock = toggle(Some(at), cx)[0].shadows.clone();
+    toggle(None, cx);
+    for opacity in [0.5, 0.0] {
+        let wrapper = cx.update(|cx| {
+            register(
+                Contribution::new(
+                    "menu",
+                    SlotId::MenusApp,
+                    Composition::Wrap,
+                    move |_, inner| {
+                        gpui::div()
+                            .h(gpui::px(60.0))
+                            .overflow_hidden()
+                            .opacity(opacity)
+                            .children(inner)
+                            .into_any_element()
+                    },
+                ),
+                cx,
+            )
+        });
+        let shaded = toggle(Some(at), cx);
+        if opacity == 0.0 {
+            assert!(shaded.is_empty(), "an invisible menu's shadow: {shaded:?}");
+        } else {
+            let menu = browser.drawn(cx, "context-menu");
+            assert_eq!(shaded[0].shadows.len(), stock.len());
+            for (shadow, stock) in shaded[0].shadows.iter().zip(&stock) {
+                assert_eq!(shadow.mask.origin.y.0, f32::from(menu.top()) as i32);
+                assert_eq!(shadow.mask.size.height.0, 60);
+                assert!((shadow.color.a - stock.color.a * opacity).abs() < 0.001);
+            }
+        }
+        toggle(None, cx);
+        cx.update(|cx| assert!(wrapper.dispose(cx)));
+    }
+}
+
+#[gpui::test]
+fn a_menu_shadow_shrinks_with_the_plugin_element_around_the_menu(cx: &mut TestAppContext) {
+    use crate::chrome_slots::{Composition, Contribution, SlotId, register};
+    use gpui::{IntoElement as _, ParentElement as _, Styled as _};
+    let browser = slotted(cx, true);
+    let source = browser.active();
+    let page = page_of(&browser, &source);
+    let at = gpui::point(
+        gpui::px(page.x as f32 + 200.0),
+        gpui::px(page.y as f32 + 40.0),
+    );
+    let drawn_at = |scale: (f32, f32), lowered: f32, cx: &mut TestAppContext| {
+        let wrapper = cx.update(|cx| {
+            register(
+                Contribution::new(
+                    "menu",
+                    SlotId::MenusApp,
+                    Composition::Wrap,
+                    move |_, inner| {
+                        gpui::div()
+                            .h(gpui::px(60.0))
+                            .overflow_hidden()
+                            .scale_xy(scale.0, scale.1)
+                            .child(
+                                gpui::div()
+                                    .relative()
+                                    .top(gpui::px(lowered))
+                                    .children(inner),
+                            )
+                            .into_any_element()
+                    },
+                ),
+                cx,
+            )
+        });
+        let toggle = |at: Option<gpui::Point<gpui::Pixels>>, cx: &mut TestAppContext| {
+            browser.update(cx, |view, window, cx| {
+                let menu = at.map(|at| (crate::msg::MenuTarget::App, at));
+                view.handle(Msg::Menu(menu), window, cx)
+            });
+            shades(&browser, cx)
+        };
+        let shadows = toggle(Some(at), cx)[0].shadows.clone();
+        let holes = browser.host.measured_page_holes_for(&source);
+        toggle(None, cx);
+        cx.update(|cx| assert!(wrapper.dispose(cx)));
+        (shadows, holes)
+    };
+    let (whole, _) = drawn_at((1.0, 1.0), 0.0, cx);
+    let (halved, holes) = drawn_at((0.5, 0.5), 0.0, cx);
+    assert!(!halved.is_empty() && halved.len() == whole.len());
+    let edge = |of: fn(&Rect) -> f64| holes.iter().map(move |hole| of(&hole.frame));
+    let left = edge(|frame| frame.x).fold(f64::INFINITY, f64::min);
+    let top = edge(|frame| frame.y).fold(f64::INFINITY, f64::min);
+    let right = edge(|frame| frame.x + frame.width).fold(0.0, f64::max);
+    let half = |halved: i32, whole: i32| (halved * 2 - whole).abs() <= 2;
+    for (halved, whole) in halved.iter().zip(&whole) {
+        assert_eq!(
+            (
+                halved.caster.left().0,
+                halved.caster.top().0,
+                halved.caster.right().0,
+            ),
+            (left as i32, top as i32, right as i32),
+            "the shadow left its menu: {halved:?} {holes:?}"
+        );
+        for (halved, whole) in [
+            (halved.caster, whole.caster),
+            (halved.bounds, whole.bounds),
+            (halved.mask, whole.mask),
+        ] {
+            assert!(half(halved.size.width.0, whole.size.width.0));
+            assert!(half(halved.size.height.0, whole.size.height.0));
+        }
+        assert!(half(
+            halved.bounds.origin.y.0 - halved.caster.origin.y.0,
+            whole.bounds.origin.y.0 - whole.caster.origin.y.0,
+        ));
+        for (halved, whole) in [
+            (halved.blur, whole.blur),
+            (halved.radius, whole.radius),
+            (halved.caster_radius, whole.caster_radius),
+        ] {
+            assert!((halved * 2.0 - whole).abs() < 0.01, "{halved} {whole}");
+        }
+    }
+    let (squashed, _) = drawn_at((1.0, 0.5), 0.0, cx);
+    assert_eq!(squashed.len(), whole.len());
+    for (squashed, whole) in squashed.iter().zip(&whole) {
+        assert!((squashed.radius * 2.0 - whole.radius).abs() < 0.01);
+        assert!((squashed.blur * 2.0 - whole.blur).abs() < 0.01);
+        assert_eq!(squashed.caster_radius, whole.caster_radius);
+    }
+    let (hidden, holes) = drawn_at((1.0, 1.0), 62.0, cx);
+    assert!(holes.is_empty(), "the menu is cut away: {holes:?}");
+    assert_eq!(hidden.len(), whole.len(), "its shadow still reaches back");
+    for (hidden, whole) in hidden.iter().zip(&whole) {
+        assert_eq!(hidden.mask, whole.mask);
+        assert!(hidden.caster.top().0 > hidden.mask.bottom().0);
+    }
+}

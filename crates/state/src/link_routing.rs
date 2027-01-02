@@ -1,9 +1,12 @@
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use crate::BrowserState;
 use crate::air_traffic::{LinkCondition, LinkSource, OpenAs, RoutedBy, SourceApp, Target};
 use crate::group_names::{Member, group_label_or_fallback};
+use crate::groups::TabGroup;
 use crate::ids::ProfileId;
+use crate::windows::WindowKind;
 
 pub const USED_LAST: &str = "Profile you used last";
 pub const CLOSED_GROUP: &str = "A closed tab group";
@@ -192,6 +195,26 @@ pub fn routable_profiles(state: &BrowserState) -> Vec<(ProfileId, String)> {
         .filter(|id| !id.is_incognito())
         .filter_map(|id| state.profiles.get(id).map(|p| (id.clone(), p.name.clone())))
         .collect()
+}
+
+impl BrowserState {
+    pub fn link_group(&self, profile: &ProfileId, key: &str) -> Option<&TabGroup> {
+        self.groups
+            .values()
+            .filter(|g| &g.profile_id == profile && g.pin_key() == key)
+            .filter(|g| {
+                self.windows
+                    .get(&g.window_id)
+                    .is_some_and(|w| w.kind == WindowKind::Main)
+            })
+            .min_by_key(|g| {
+                self.focus_order
+                    .iter()
+                    .position(|id| id == &g.window_id)
+                    .unwrap_or(usize::MAX)
+            })
+            .map(Arc::as_ref)
+    }
 }
 
 pub fn route_groups(state: &BrowserState, profile: &ProfileId) -> Vec<RouteGroup> {

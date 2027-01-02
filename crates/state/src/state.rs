@@ -1053,11 +1053,7 @@ impl BrowserState {
         let usable = |p: &ProfileId, group: Option<&str>| {
             self.profiles.contains_key(p)
                 && !p.is_incognito()
-                && group.is_none_or(|key| {
-                    self.groups
-                        .values()
-                        .any(|g| &g.profile_id == p && g.pin_key() == key)
-                })
+                && group.is_none_or(|key| self.link_group(p, key).is_some())
         };
         match self.air_traffic.route(url, source, usable) {
             Some(route) => LinkDecision {

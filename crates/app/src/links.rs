@@ -265,18 +265,10 @@ pub fn plan_link(
             profile,
         },
         OpenAs::Tab => {
-            let group = decision.group_key.as_deref().and_then(|key| {
-                state
-                    .groups
-                    .values()
-                    .find(|group| group.profile_id == profile && group.pin_key() == key)
-                    .filter(|group| {
-                        state
-                            .windows
-                            .get(&group.window_id)
-                            .is_some_and(|window| window.kind == WindowKind::Main)
-                    })
-            });
+            let group = decision
+                .group_key
+                .as_deref()
+                .and_then(|key| state.link_group(&profile, key));
             if let Some(group) = group {
                 return LinkPlan::NewTab {
                     window: group.window_id.clone(),
@@ -524,6 +516,8 @@ pub fn is_openable(url: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    mod routing;
+
     use super::*;
     use serde_json::json;
     use state::actions::Action;
@@ -1932,6 +1926,36 @@ mod tests {
                 tabs_in(&app, &private)
             );
             assert!(!urls(&app).contains(&"https://free.test/b".to_owned()));
+        }
+
+        #[test]
+        fn out_of_order_links_open_once_across_a_rule_edit() {
+            let _scope = crate::control_scope::ControlScope::isolated();
+            let app = app(tabs_in_main_windows());
+            let batch = super::Batch {
+                id: app.new_link_batch(),
+                len: 2,
+                index: 1,
+            };
+            let first = "https://first.test/";
+            let second = "https://second.test/";
+            assert!(app.open_url_at(second, batch));
+            settle(&app);
+            assert!(!urls(&app).iter().any(|url| url == second));
+            let config = super::AirTrafficConfig::from_value(&serde_json::json!({
+                "rules": [{"id":"little","enabled":true,"from":null,"when":{"kind":"any"},
+                    "open":"littleArdia","profileId":null}]
+            }));
+            app.dispatch_action(Action::SetAirTraffic { config })
+                .unwrap();
+            assert!(app.open_url_at(first, super::Batch { index: 0, ..batch }));
+            settle(&app);
+            let state = app.store().snapshot();
+            for (url, kind) in [(first, WindowKind::LittleArdia), (second, WindowKind::Main)] {
+                let mut tabs = state.tabs.values().filter(|t| t.url == url);
+                assert_eq!(state.windows[&tabs.next().unwrap().window_id].kind, kind);
+                assert!(tabs.next().is_none());
+            }
         }
 
         #[test]

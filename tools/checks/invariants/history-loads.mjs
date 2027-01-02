@@ -18,3 +18,12 @@ test("history readiness and reloads use the same engine folder (#20908)", () => 
   assert.match(waiting, /folders\.get\(&state\.engine_profile\(profile\)\)/);
   assert.match(functionBody(query, "reload_engine_history"), /state\.engine_profile\(owner\) != engine/);
 });
+
+test("history decodes bounded rows directly from bytes (#20908)", () => {
+  const decode = production(read("crates/app/src/history_sync/decode.rs"));
+  assert.doesNotMatch(decode, /Vec\s*<\s*WireHistoryRow\s*>/);
+  assert.match(functionBody(decode, "decode_history_bytes"), /serde_json::from_slice::<WireHistoryReply>\(raw\)/);
+  const rows = functionBody(decode, "visit_seq");
+  assert.match(rows, /for _ in 0\.\.MAX_ENTRIES\s*\{\s*let Some\(row\) = rows\.next_element::<WireHistoryRow>/);
+  assert.match(rows, /rows\.next_element::<IgnoredAny>/);
+});

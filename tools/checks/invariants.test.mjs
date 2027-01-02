@@ -6367,8 +6367,6 @@ test("history changes coalesce before publication and queries decode on workers"
   assert.doesNotMatch(changes, /dispatch_quietly|\.dispatch\(/);
   assert.match(changes, /\.dispatch_batch\(/);
   assert.match(sync, /history_worker\(app, move \|\| prepare\(base.as_deref\(\)\)\)/);
-  assert.doesNotMatch(sync, /Vec\s*<\s*WireHistoryRow\s*>/, "convert history rows as they arrive (#20908)");
-  assert.match(sync, /serde_json::from_slice::<WireHistoryReply>\(raw\)/);
   for (const path of rust(app)) {
     const source = production(read(path));
     assert.doesNotMatch(source, /\.history\(\)\s*\.query\(/, path);

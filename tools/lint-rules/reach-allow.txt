@@ -73,7 +73,6 @@ crates/app/src/file_arms/mod.rs::finish from crates/app/src/control_ops/files.rs
 crates/app/src/file_arms/paths/unix.rs::private_folder from crates/app/src/file_arms/mod.rs::download_picks create_dir_all prepares the control socket's folder or pipe once at launch (#13501)
 crates/app/src/file_arms/paths/windows.rs::remove_empty_dir from crates/app/src/file_arms/mod.rs::finish remove_dir deletes or makes folders for files a control client picked; only control sessions have any (#13501)
 crates/app/src/global_hotkey/windows.rs::start from sync recv waits, with no limit, for the new shortcut thread to run once (#13501)
-crates/app/src/history_sync/worker.rs::history_worker from crates/app/src/history_sync.rs::apply block_on waits only in tests that have no spawner; the app awaits the worker
 crates/app/src/history_sync/worker.rs::history_worker from crates/app/src/history_sync.rs::carry block_on waits only in tests that have no spawner; the app awaits the worker
 crates/app/src/history_sync/worker.rs::history_worker from crates/app/src/history_sync.rs::publish block_on waits only in tests that have no spawner; the app awaits the worker
 crates/app/src/idle_profiles/folders.rs::dir_identity_match from same_folder_in same_target compares two profile folders when a profile is deleted or shares data (#13501)

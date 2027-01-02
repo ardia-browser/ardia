@@ -62,6 +62,20 @@ pub(super) fn is_history_load_due<D>(state: Option<&HistoryLoadState<D>>, now: I
     }
 }
 
+pub(super) fn next_due_load<'a, P, D: 'a>(
+    loads: impl IntoIterator<Item = (P, Option<&'a HistoryLoadState<D>>)>,
+    now: Instant,
+) -> Option<P> {
+    loads
+        .into_iter()
+        .filter(|(_, load)| is_history_load_due(*load, now))
+        .min_by_key(|(_, load)| match load {
+            Some(HistoryLoadState::RetryAt(at)) => Some(*at),
+            _ => None,
+        })
+        .map(|(profile, _)| profile)
+}
+
 pub(super) fn can_rebase(removed: usize, changed: usize) -> bool {
     removed == 0 && changed != 0
 }
@@ -151,6 +165,29 @@ fn all_ticket_transitions() {
 }
 
 #[test]
+fn slow_failures_never_starve_an_untried_or_older_retry() {
+    use std::time::Duration;
+
+    let backoff = Duration::from_secs(5);
+    for seconds in [1, 5, 6, 30] {
+        let mut now = Instant::now();
+        let mut states: [Option<HistoryLoadState<u8>>; 3] = [None, None, None];
+        let mut tried = Vec::new();
+        while tried.len() < 9 {
+            let loads = states.iter().map(Option::as_ref).enumerate();
+            let Some(profile) = next_due_load(loads, now) else {
+                now += Duration::from_secs(1);
+                continue;
+            };
+            tried.push(profile);
+            now += Duration::from_secs(seconds);
+            states[profile] = Some(HistoryLoadState::RetryAt(now + backoff));
+        }
+        assert_eq!(tried, [0, 1, 2, 0, 1, 2, 0, 1, 2], "{seconds}s failures");
+    }
+}
+
+#[test]
 fn query_slot_and_backoff_state_space_never_overlap_or_spin() {
     use std::time::Duration;
 
@@ -204,7 +241,7 @@ fn query_slot_and_backoff_state_space_never_overlap_or_spin() {
                         {
                             assert!(active.is_some());
                         } else if let Some(idx) =
-                            (0..2).find(|&i| is_history_load_due(states[i].as_ref(), now))
+                            next_due_load(states.iter().map(Option::as_ref).enumerate(), now)
                         {
                             let token = slot.acquire().unwrap();
                             let ticket = Arc::new(());

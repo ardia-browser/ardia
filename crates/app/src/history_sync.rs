@@ -106,7 +106,7 @@ fn remove_range(history: &mut History, (since, until): ClearedRange) -> usize {
     history.remove_between(since, until.saturating_add(1))
 }
 
-use load::is_history_load_due;
+use load::{is_history_load_due, next_due_load};
 use schedule::{
     ActiveHistoryQuery, has_waiting_history_profile, mark_shared_engine_ready,
     ordered_history_profiles,
@@ -447,13 +447,14 @@ impl AppCoordinator {
             {
                 return;
             }
-            let Some(profile) = ordered.into_iter().find(|profile| {
-                bridge.profiles.engine_of(profile).is_some()
-                    && is_history_load_due(bridge.history_loaded.get(profile), now)
-            }) else {
+            let loads = ordered
+                .iter()
+                .filter(|profile| bridge.profiles.engine_of(profile).is_some())
+                .map(|profile| (profile, bridge.history_loaded.get(profile)));
+            let Some(profile) = next_due_load(loads, now) else {
                 return;
             };
-            HistoryLoad::begin_query(self, &state, &profile, &mut bridge)
+            HistoryLoad::begin_query(self, &state, profile, &mut bridge)
         };
         let Some((load, active_query)) = reservation else {
             return;

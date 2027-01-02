@@ -19,6 +19,7 @@ const serializesLoads = (source) => {
   return (
     activeQueryGuard.test(body) &&
     /ordered_history_profiles\(&state,\s*&shown_profiles\)/.test(body) &&
+    /next_due_load\(loads,\s*now\)/.test(body) &&
     /mark_shared_engine_ready\(&mut bridge,\s*&state,\s*engine\)/.test(body) &&
     !/for profile in state\.profile_order\.iter\(\)/.test(body)
   );
@@ -48,6 +49,7 @@ test("reintroducing parallel queries, duplicate shared loads, or buffered replie
     [sync, serializesLoads, guardMatch, ""],
     [sync, serializesLoads, guardMatch, guardMatch.replace("bridge.history_query.is_active()", "false")],
     [sync, serializesLoads, "ordered_history_profiles(&state, &shown_profiles)", "state.profile_order.clone()"],
+    [sync, serializesLoads, "next_due_load(loads, now)", "loads.map(|(profile, _)| profile).next()"],
     [sync, serializesLoads, "mark_shared_engine_ready(&mut bridge, &state, engine);", ""],
     [sync, invalidatesSharedReload, "|| state.engine_profile(owner) == engine", ""],
     [decode, streamsDecode, "while seq.next_element::<IgnoredAny>()?.is_some() {}", ""],

@@ -43,9 +43,8 @@ function datePart(kind: string, text: string, value: string): string {
 
 function timePart(kind: string, text: string, value: string): string {
   const match = TIME.fullmatch(trimSpace(value));
-  if (!match || (match.groups[1] === undefined && !match.groups[4])) refuse(kind, text);
-  const [hourText, minuteText, second, , meridiem] = match.digits;
-  const fraction = match.groups[3];
+  if (!match || (match.digits[1] === undefined && !match.digits[4])) refuse(kind, text);
+  const [hourText, minuteText, second, fraction, meridiem] = match.digits;
   let hour = Number(hourText);
   const minute = Number(minuteText ?? 0);
   if (meridiem) {

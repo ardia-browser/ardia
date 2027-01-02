@@ -300,6 +300,8 @@ jobs:
         run: |
           GPUI_CHECKS_HERE=1 scripts/check.sh fmt
           cargo clippy --locked --workspace --exclude 'gpui*' --no-deps --all-targets -- -D warnings
+          cargo clippy --locked -p update-core --features post-quantum --no-deps --all-targets -- -D warnings
+          cargo test --locked -p update-core --features post-quantum
           scripts/ci/core-smoke.sh
       - uses: ./.github/actions/rust-cache-save
         if: github.event_name == 'push'

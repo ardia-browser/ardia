@@ -427,17 +427,19 @@ fn check_repin(w: &mut World, action: &Action, id: &TabId, displaced: &TabId, ca
     assert!(!w.state.in_pinned_container(back.id.as_str()), "{case}");
 }
 
+const PAGES: [&str; 6] = [
+    AWAY,
+    OTHER,
+    OWN,
+    "https://own.test",
+    "https://own.test/#notes",
+    "https://own.test/?q=2",
+];
+
 #[test]
 fn repinning_after_a_split_keeps_both_pages() {
     let mut checked = 0;
-    for other in [
-        AWAY,
-        OTHER,
-        OWN,
-        "https://own.test",
-        "https://own.test/#notes",
-        "https://own.test/?q=2",
-    ] {
+    for other in PAGES {
         for (third, in_folder) in [(false, false), (false, true), (true, false), (true, true)] {
             let (mut w, tab, copy) = after_split(other, third, in_folder);
             let before = w.state.clone();
@@ -452,4 +454,197 @@ fn repinning_after_a_split_keeps_both_pages() {
         }
     }
     assert_eq!(checked, 336);
+}
+
+fn ways_to_close(s: &BrowserState, id: &TabId) -> Vec<Action> {
+    let tabs = vec![id.clone()];
+    let mut ways = vec![
+        Action::CloseTabs {
+            tabs: tabs.clone(),
+            last_closes_window: false,
+        },
+        Action::CloseTabs {
+            tabs: tabs.clone(),
+            last_closes_window: true,
+        },
+        Action::CleanUpTabs { tabs },
+        Action::ClearUnpinned {
+            window: s.tabs[id].window_id.clone(),
+        },
+    ];
+    if let Some(g) = s.group_of(id.as_str()) {
+        ways.push(Action::CloseGroup {
+            group: g.id.clone(),
+        });
+        ways.push(Action::DeleteGroup {
+            group: g.id.clone(),
+        });
+    }
+    ways
+}
+
+fn check_shared_close(w: &mut World, action: &Action, id: &TabId, displaced: &TabId, case: &str) {
+    let before = w.state.clone();
+    let asked = &before.tabs[id];
+    let left = &before.tabs[displaced];
+    w.act(action.clone());
+    check_invariants(&w.state);
+    let lost = lost_for_good(&before, action, &w.state, w.now);
+    assert!(lost.is_empty(), "{lost:?} lost by {case}");
+    let closed = &w.state.closed;
+    if w.state.tabs.contains_key(id) {
+        assert!(
+            matches!(
+                action,
+                Action::CleanUpTabs { .. } | Action::ClearUnpinned { .. }
+            ),
+            "{case}"
+        );
+        assert!(w.state.tabs.contains_key(displaced), "{case}");
+        assert!(closed.tabs.is_empty(), "{case}");
+        return;
+    }
+    let separate = !same_address(&asked.url, &left.url);
+    let entry = match action {
+        Action::CloseGroup { .. } => &closed.groups.last().unwrap().tabs[0],
+        Action::DeleteGroup { .. } => &closed.deleted_groups.last().unwrap().tabs[0],
+        Action::CleanUpTabs { .. } => &closed.all_cleaned().next().unwrap().tab,
+        _ => &closed.tabs.last().unwrap().tab,
+    };
+    assert_eq!(entry.url, asked.url, "{case}");
+    let count = closed.tabs.len()
+        + closed.all_cleaned().count()
+        + closed.groups.len()
+        + closed.deleted_groups.len();
+    assert_eq!(count, 1 + usize::from(separate), "{case}");
+    if !separate {
+        return;
+    }
+    let extra = &closed.tabs[0];
+    assert_eq!(extra.tab.url, left.url, "{case}");
+    assert_eq!(extra.tab_id.as_ref(), Some(displaced), "{case}");
+    let restore = Action::RestoreClosed {
+        id: extra.id.clone(),
+        window: None,
+    };
+    w.state = reloaded(&w.state, w.now);
+    w.act(restore);
+    check_invariants(&w.state);
+    let back = w.state.active_tab(left.window_id.as_str()).expect(case);
+    assert_eq!(back.url, left.url, "{case}");
+    assert_eq!(back.history_key(), left.history_key(), "{case}");
+    assert!(!w.state.in_pinned_container(back.id.as_str()), "{case}");
+}
+
+#[test]
+fn closing_after_a_split_keeps_both_pages() {
+    let mut checked = 0;
+    for other in PAGES {
+        for (third, in_folder) in [(false, false), (false, true), (true, false), (true, true)] {
+            let (mut w, tab, copy) = after_split(other, third, in_folder);
+            let before = w.state.clone();
+            for (id, displaced) in [(&tab, &copy), (&copy, &tab)] {
+                for action in ways_to_close(&before, id) {
+                    w.state = before.clone();
+                    let case = format!("{action:?}, {other}, third: {third}, folder: {in_folder}");
+                    check_shared_close(&mut w, &action, id, displaced, &case);
+                    checked += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(checked, 240);
+}
+
+#[test]
+fn forgetting_or_removing_elsewhere_never_lists_the_other_copy() {
+    for (third, in_folder) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (mut w, tab, copy) = after_split(AWAY, third, in_folder);
+        let before = w.state.clone();
+        for id in [tab, copy] {
+            let tabs = vec![id.clone()];
+            for action in [
+                Action::ForgetTabs { tabs: tabs.clone() },
+                Action::CloseSyncedTabs { tabs: tabs.clone() },
+                Action::CloseTabsClosedElsewhere { tabs },
+            ] {
+                w.state = before.clone();
+                w.act(action.clone());
+                check_invariants(&w.state);
+                let closed = &w.state.closed;
+                if matches!(action, Action::ForgetTabs { .. }) {
+                    assert!(closed.tabs.is_empty());
+                } else {
+                    assert_eq!(closed.tabs.len(), 1);
+                    assert_eq!(closed.tabs[0].tab_id.as_ref(), Some(&id));
+                }
+                assert!(closed.groups.is_empty() && closed.all_cleaned().next().is_none());
+            }
+        }
+    }
+}
+
+#[test]
+fn reopen_after_a_shared_close_brings_back_the_requested_page_first() {
+    for live in [false, true] {
+        let (mut w, tab, copy) = after_split(AWAY, true, true);
+        let (first, second) = if live { (copy, tab) } else { (tab, copy) };
+        let before = w.state.clone();
+        w.close(&[&first]);
+        w.state = reloaded(&w.state, w.now);
+        for id in [first, second] {
+            let was = &before.tabs[&id];
+            w.act(Action::ReopenClosed { window: None });
+            check_invariants(&w.state);
+            let back = w.state.active_tab(was.window_id.as_str()).unwrap();
+            assert_eq!(back.url, was.url);
+            assert_eq!(back.history_key(), was.history_key());
+        }
+        assert!(w.state.closed.tabs.is_empty());
+        for url in [AWAY, OWN] {
+            assert!(w.state.tabs.values().any(|t| t.url == url));
+        }
+    }
+}
+
+#[test]
+fn closing_shared_tabs_together_only_adds_the_missing_page() {
+    for third in [false, true] {
+        let (mut w, tab, copy) = after_split(AWAY, third, false);
+        let one = w.state.tabs[&tab].window_id.clone();
+        let other = w
+            .order(&one)
+            .into_iter()
+            .find(|t| w.state.tabs[t].url == OTHER)
+            .unwrap();
+        let before = w.state.clone();
+        w.close(&[&tab, &other]);
+        check_invariants(&w.state);
+        let entries = &w.state.closed.tabs;
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0].tab_id.as_ref(), Some(&copy));
+        assert!(entries[1].close_batch.is_some());
+        assert_eq!(entries[1].close_batch, entries[2].close_batch);
+        let store =
+            state::store::BrowserStore::in_memory(before, state::ids::IdGen::with_launch("mixed"));
+        store
+            .dispatch_batch(vec![
+                Action::CloseTabs {
+                    tabs: vec![tab],
+                    last_closes_window: false,
+                },
+                Action::CloseTabsClosedElsewhere { tabs: vec![other] },
+            ])
+            .unwrap();
+        let after = store.snapshot();
+        check_invariants(&after);
+        let mut urls: Vec<_> = after
+            .closed
+            .tabs
+            .iter()
+            .map(|c| c.tab.url.as_str())
+            .collect();
+        urls.sort();
+        assert_eq!(urls, [AWAY, OTHER, OWN]);
+    }
 }

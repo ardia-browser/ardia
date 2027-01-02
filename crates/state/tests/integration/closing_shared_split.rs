@@ -234,6 +234,10 @@ fn choices(s: &BrowserState, key: &str) -> Vec<Action> {
             continue;
         };
         let id = &copy.id;
+        actions.push(Action::CloseTabs {
+            tabs: vec![id.clone()],
+            last_closes_window: false,
+        });
         let own = [PAGE, OTHER][at % 2];
         if copy.page.has_page() && copy.url != own {
             actions.push(load(id, own));

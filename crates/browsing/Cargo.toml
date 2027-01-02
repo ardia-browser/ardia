@@ -12,6 +12,8 @@ doctest = false
 omnibox.workspace = true
 theme.workspace = true
 icu_properties = { version = "2.4", default-features = false, features = ["compiled_data"] }
+memchr = "2"
+regex = "1"
 serde_json = { workspace = true, features = ["raw_value"] }
 url.workspace = true
 

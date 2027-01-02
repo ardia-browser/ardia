@@ -3,6 +3,7 @@
 pub mod actor;
 pub mod delta;
 pub mod error;
+pub mod full_text;
 pub mod layout;
 mod lists;
 pub mod mailbox;

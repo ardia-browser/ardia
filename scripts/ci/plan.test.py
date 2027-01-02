@@ -269,7 +269,7 @@ console.log(JSON.stringify(process.argv.slice(2).map(path => plan([path])[proces
             self.assertIn("omnibox", scope["linux_crates_csv"].split(","))
             self.assertEqual(scope["macos_crates_csv"].split(","), [
                 "app", "browsing", "dev-dylib", "import-readers",
-                "omnibox", "state", "sync", "ui", "webkit",
+                "omnibox", "state", "storage", "sync", "ui", "webkit",
             ])
 
     def test_macos_inputs_follow_cfg_land_workspace_and_standalone_runs(self):

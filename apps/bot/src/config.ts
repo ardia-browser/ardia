@@ -36,7 +36,11 @@ function parseOtelHeaders(raw: string | undefined, ingestKey: string | undefined
       const key = entry.slice(0, idx).trim();
       const value = entry.slice(idx + 1).trim();
       if (key && value) {
-        headers[key] = decodeURIComponent(value);
+        try {
+          headers[key] = decodeURIComponent(value);
+        } catch {
+          headers[key] = value;
+        }
       }
     }
   }

@@ -11,7 +11,16 @@ const defaultScriptPath = new NativeURL("../src/page_script.js", import.meta.url
 
 const LATE_SECURE_OBJECTS = ["MediaKeySystemAccess", "MediaKeys", "MediaKeySession", "MediaKeyStatusMap", "Notification", "ServiceWorkerRegistration"];
 
-function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultScriptPath, top = true, idle = false, hidden = false, viewport = { width: 1280, height: 800 }, overrides = {}, prepare = () => {} } = {}) {
+const heldBy = (frame, above) =>
+  Object.defineProperty(frame, "frameElement", {
+    get() {
+      const holder = above(this);
+      return holder ? { ownerDocument: { defaultView: holder } } : null;
+    },
+    configurable: true,
+  });
+
+function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultScriptPath, top = true, idle = false, hidden = false, viewport = { width: 1280, height: 800 }, overrides = {}, prepare = () => {}, linkFrames = (sandbox) => heldBy(sandbox, () => sandbox.top) } = {}) {
   const source = readFileSync(scriptPath, "utf8");
   const messages = [];
   const frames = [];
@@ -624,6 +633,7 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
   sandbox.navigation = new EventTarget();
   sandbox.top = top ? sandbox : { document: {} };
   sandbox.parent = sandbox.top;
+  if (!top) linkFrames(sandbox);
   sandbox.self = sandbox;
 
   const readTooEarly = new Set();
@@ -3844,6 +3854,70 @@ for (const scriptPath of [defaultScriptPath, linuxScriptPath]) {
     assert.deepEqual(env.pendingDelays(), []);
     assert.equal(env.frames.length, 0);
     assert.equal(env.layoutReads(), 0);
+  });
+
+  const reportsInput = (env) => {
+    env.sandbox.dispatchEvent(new env.sandbox.Event("mousedown", { isTrusted: true }));
+    return env.messages.some((m) => m.kind === "trustedInput");
+  };
+
+  test(`${platform} a frame finds the top window when it and the frame above name themselves as their parent`, () => {
+    const load = (sameOriginTop) =>
+      loadPageScript({
+        scriptPath,
+        top: false,
+        linkFrames: (sandbox) => {
+          let reads = 0;
+          const above = { document: {} };
+          for (const frame of [sandbox, above])
+            Object.defineProperty(frame, "parent", {
+              get() {
+                if (++reads > 1000) throw new Error("the walk never ended");
+                return frame;
+              },
+            });
+          heldBy(sandbox, (w) => (w !== above ? above : sameOriginTop ? sandbox.top : null));
+        },
+      });
+    assert.equal(reportsInput(load(true)), false);
+    assert.equal(reportsInput(load(false)), true);
+  });
+
+  for (const [frames, back] of [[1, 0], [2, 0], [2, 1], [3, 0]]) {
+    test(`${platform} a frame still loads when the frameElement of window ${frames} in its chain leads back to window ${back + 1}`, () => {
+      let reads = 0;
+      const env = loadPageScript({
+        scriptPath,
+        top: false,
+        linkFrames: (sandbox) => {
+          const chain = [sandbox, ...Array.from({ length: frames - 1 }, () => ({ document: {} }))];
+          heldBy(sandbox, (w) => {
+            if (!reads++) chain[0] = w;
+            if (reads > 1000) throw new Error("the walk never ended");
+            return chain[chain.indexOf(w) + 1] ?? chain[back];
+          });
+        },
+      });
+      assert.equal(env.messages[0].kind, "hello");
+      assert.equal(reportsInput(env), true);
+      assert.equal(reads, frames);
+    });
+  }
+
+  test(`${platform} a frame still loads when its frameElement leads to a new window every time`, () => {
+    let reads = 0;
+    const env = loadPageScript({
+      scriptPath,
+      top: false,
+      linkFrames: (sandbox) =>
+        heldBy(sandbox, () => {
+          if (++reads > 5000) throw new Error("the walk never ended");
+          return { document: {} };
+        }),
+    });
+    assert.equal(env.messages[0].kind, "hello");
+    assert.equal(reportsInput(env), true);
+    assert.equal(reads, 1000);
   });
 
   test(`${platform} a frame that took pointer lock still releases its hold on trusted teardown`, () => {

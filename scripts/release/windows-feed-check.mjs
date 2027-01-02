@@ -39,7 +39,6 @@ const malformed = (message) => refuse("manifest", message);
 const isDigit = (byte) => byte >= 0x30 && byte <= 0x39;
 const isAlphanumeric = (byte) => isDigit(byte) || (byte >= 0x41 && byte <= 0x5a) || (byte >= 0x61 && byte <= 0x7a);
 const isUrlPathByte = (byte) => isAlphanumeric(byte) || ".-_+/".includes(String.fromCharCode(byte));
-const isHostByte = (byte) => isAlphanumeric(byte) || byte === 0x2e || byte === 0x2d;
 const allBytes = (text, test) => [...Buffer.from(text, "latin1")].every(test);
 
 export function isAppVersion(text) {
@@ -54,6 +53,10 @@ export function isValidWindowsVersion(text) {
 function hasValidPathSegments(path) {
   if (path.includes("..") || path.includes("//") || !allBytes(path, isUrlPathByte)) return false;
   return path.split("/").every((segment) => segment !== ".");
+}
+
+function isValidHost(host) {
+  return host.split(".").every((label) => /^(?!-)[A-Za-z0-9-]{1,63}$/.test(label) && !label.endsWith("-"));
 }
 
 function isValidPort(port) {
@@ -77,7 +80,7 @@ export function isValidWindowsPublishedUnder(prefix) {
   const colon = authority.indexOf(":");
   const host = colon < 0 ? authority : authority.slice(0, colon);
   if (colon >= 0 && !isValidPort(authority.slice(colon + 1))) return false;
-  if (host.length === 0 || host.startsWith(".") || host.endsWith(".") || !allBytes(host, isHostByte)) return false;
+  if (!isValidHost(host)) return false;
   return !isHttp || ["127.0.0.1", "localhost", "10.0.2.2"].includes(host);
 }
 

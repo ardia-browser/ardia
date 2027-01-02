@@ -2446,6 +2446,150 @@
     {
       "cpu": "x64",
       "currentBuild": 59,
+      "manifest": "{\n  \"build\": 60,\n  \"version\": \"0.2.48\",\n  \"x64\": {\n    \"bytes\": 10,\n    \"sha256\": \"6c4961f6d9349fac780739ccd45cedd5154bb4c2aa77c2fd9bad7c23795a491e\",\n    \"url\": \"https://my-host.example.com/feed/Ardia-Setup-x64-60.exe\"\n  }\n}\n",
+      "name": "publishedUnder host with an inner hyphen",
+      "outcome": {
+        "build": 60,
+        "bytes": 10,
+        "sha256": "6c4961f6d9349fac780739ccd45cedd5154bb4c2aa77c2fd9bad7c23795a491e",
+        "url": "https://my-host.example.com/feed/Ardia-Setup-x64-60.exe",
+        "version": "0.2.48"
+      },
+      "parse": {
+        "build": 60,
+        "bytes": 10,
+        "sha256": "6c4961f6d9349fac780739ccd45cedd5154bb4c2aa77c2fd9bad7c23795a491e",
+        "url": "https://my-host.example.com/feed/Ardia-Setup-x64-60.exe",
+        "version": "0.2.48"
+      },
+      "publicKey": "2012cb90ca60e8e5d8daf66e2272d2233e0486d557e8c66141ed8920177d7eb7",
+      "publishedUnder": "https://my-host.example.com/feed/",
+      "signature": "55213488015a535d9ad4942273d29d618c04fb0b134745e5580c1cd3a7ad7fd8a5b860317db9458faba82080af3bb330d3e88f4d16fd591a0ecb5567946ee404",
+      "signatureValid": true
+    },
+    {
+      "cpu": "x64",
+      "currentBuild": 59,
+      "manifest": "{\n  \"build\": 60,\n  \"version\": \"0.2.48\",\n  \"x64\": {\n    \"bytes\": 10,\n    \"sha256\": \"6c4961f6d9349fac780739ccd45cedd5154bb4c2aa77c2fd9bad7c23795a491e\",\n    \"url\": \"https://a23456789-123456789-123456789-123456789-123456789-123456789-123.example.com/feed/Ardia-Setup-x64-60.exe\"\n  }\n}\n",
+      "name": "publishedUnder host with a 63-byte label",
+      "outcome": {
+        "build": 60,
+        "bytes": 10,
+        "sha256": "6c4961f6d9349fac780739ccd45cedd5154bb4c2aa77c2fd9bad7c23795a491e",
+        "url": "https://a23456789-123456789-123456789-123456789-123456789-123456789-123.example.com/feed/Ardia-Setup-x64-60.exe",
+        "version": "0.2.48"
+      },
+      "parse": {
+        "build": 60,
+        "bytes": 10,
+        "sha256": "6c4961f6d9349fac780739ccd45cedd5154bb4c2aa77c2fd9bad7c23795a491e",
+        "url": "https://a23456789-123456789-123456789-123456789-123456789-123456789-123.example.com/feed/Ardia-Setup-x64-60.exe",
+        "version": "0.2.48"
+      },
+      "publicKey": "2012cb90ca60e8e5d8daf66e2272d2233e0486d557e8c66141ed8920177d7eb7",
+      "publishedUnder": "https://a23456789-123456789-123456789-123456789-123456789-123456789-123.example.com/feed/",
+      "signature": "82741c3877bc7e4591419b8b268b08b8f980b9a388e11824e475c4732921e8a4f83331987105862e42c4f7bebac00ec624e60d9b00ff379827ba785302755106",
+      "signatureValid": true
+    },
+    {
+      "cpu": "x64",
+      "currentBuild": 59,
+      "manifest": "{\n  \"build\": 60,\n  \"version\": \"0.2.48\",\n  \"x64\": {\n    \"bytes\": 10,\n    \"sha256\": \"6c4961f6d9349fac780739ccd45cedd5154bb4c2aa77c2fd9bad7c23795a491e\",\n    \"url\": \"https://a23456789-123456789-123456789-123456789-123456789-123456789-1234.example.com/feed/Ardia-Setup-x64-60.exe\"\n  }\n}\n",
+      "name": "publishedUnder host with a 64-byte label",
+      "outcome": {
+        "error": "manifest"
+      },
+      "parse": {
+        "error": "manifest"
+      },
+      "publicKey": "2012cb90ca60e8e5d8daf66e2272d2233e0486d557e8c66141ed8920177d7eb7",
+      "publishedUnder": "https://a23456789-123456789-123456789-123456789-123456789-123456789-1234.example.com/feed/",
+      "signature": "9cc59b51a240b6d9d0f22e8118023e20a736a0dc6332b21f07c4c1054793496eef3c32f824014d4587cbe2a3372dee7ba7757072f9887bfaf308812ed6a1750b",
+      "signatureValid": true
+    },
+    {
+      "cpu": "x64",
+      "currentBuild": 59,
+      "manifest": "{\n  \"build\": 60,\n  \"version\": \"0.2.48\",\n  \"x64\": {\n    \"bytes\": 10,\n    \"sha256\": \"6c4961f6d9349fac780739ccd45cedd5154bb4c2aa77c2fd9bad7c23795a491e\",\n    \"url\": \"https://example..com/feed/Ardia-Setup-x64-60.exe\"\n  }\n}\n",
+      "name": "publishedUnder host with an empty label",
+      "outcome": {
+        "error": "manifest"
+      },
+      "parse": {
+        "error": "manifest"
+      },
+      "publicKey": "2012cb90ca60e8e5d8daf66e2272d2233e0486d557e8c66141ed8920177d7eb7",
+      "publishedUnder": "https://example..com/feed/",
+      "signature": "acf829f7be4cb5ed4948d0b883bbf2f80d1c5ceb45076da590402189e36604d7a27057899a043da330e933f4830ba15ab83eb5b9dc941425343c65ea1a0f0d05",
+      "signatureValid": true
+    },
+    {
+      "cpu": "x64",
+      "currentBuild": 59,
+      "manifest": "{\n  \"build\": 60,\n  \"version\": \"0.2.48\",\n  \"x64\": {\n    \"bytes\": 10,\n    \"sha256\": \"6c4961f6d9349fac780739ccd45cedd5154bb4c2aa77c2fd9bad7c23795a491e\",\n    \"url\": \"https://-example.com/feed/Ardia-Setup-x64-60.exe\"\n  }\n}\n",
+      "name": "publishedUnder host starting with a hyphen",
+      "outcome": {
+        "error": "manifest"
+      },
+      "parse": {
+        "error": "manifest"
+      },
+      "publicKey": "2012cb90ca60e8e5d8daf66e2272d2233e0486d557e8c66141ed8920177d7eb7",
+      "publishedUnder": "https://-example.com/feed/",
+      "signature": "754b845fad72a1491c276c7102cabd8ad0c127ba31a7502644ea60d7d6817c25c80c4ec1778d158a4550769d4ecd07d744c0902da82c4aeebc2c864556f9a809",
+      "signatureValid": true
+    },
+    {
+      "cpu": "x64",
+      "currentBuild": 59,
+      "manifest": "{\n  \"build\": 60,\n  \"version\": \"0.2.48\",\n  \"x64\": {\n    \"bytes\": 10,\n    \"sha256\": \"6c4961f6d9349fac780739ccd45cedd5154bb4c2aa77c2fd9bad7c23795a491e\",\n    \"url\": \"https://example.com-/feed/Ardia-Setup-x64-60.exe\"\n  }\n}\n",
+      "name": "publishedUnder host ending with a hyphen",
+      "outcome": {
+        "error": "manifest"
+      },
+      "parse": {
+        "error": "manifest"
+      },
+      "publicKey": "2012cb90ca60e8e5d8daf66e2272d2233e0486d557e8c66141ed8920177d7eb7",
+      "publishedUnder": "https://example.com-/feed/",
+      "signature": "9aa149618da592a8f44d9c79882fe9245da60b096236cace7806228167c35aff58b9e9e03f11ad319c1e4de08ed0beae8aa060377c5548faa319efee4fc99a09",
+      "signatureValid": true
+    },
+    {
+      "cpu": "x64",
+      "currentBuild": 59,
+      "manifest": "{\n  \"build\": 60,\n  \"version\": \"0.2.48\",\n  \"x64\": {\n    \"bytes\": 10,\n    \"sha256\": \"6c4961f6d9349fac780739ccd45cedd5154bb4c2aa77c2fd9bad7c23795a491e\",\n    \"url\": \"https://example-.com/feed/Ardia-Setup-x64-60.exe\"\n  }\n}\n",
+      "name": "publishedUnder label ending with a hyphen",
+      "outcome": {
+        "error": "manifest"
+      },
+      "parse": {
+        "error": "manifest"
+      },
+      "publicKey": "2012cb90ca60e8e5d8daf66e2272d2233e0486d557e8c66141ed8920177d7eb7",
+      "publishedUnder": "https://example-.com/feed/",
+      "signature": "7db23c6d5b1b98d84eba7ffa4372dd5f09820bb4da3feee4dd4887c467edd00f604e5d41e5792058079b7c3369ff3633d6f5e490f12c0e86a8342ce905d91b05",
+      "signatureValid": true
+    },
+    {
+      "cpu": "x64",
+      "currentBuild": 59,
+      "manifest": "{\n  \"build\": 60,\n  \"version\": \"0.2.48\",\n  \"x64\": {\n    \"bytes\": 10,\n    \"sha256\": \"6c4961f6d9349fac780739ccd45cedd5154bb4c2aa77c2fd9bad7c23795a491e\",\n    \"url\": \"https://a.-b.com:8443/feed/Ardia-Setup-x64-60.exe\"\n  }\n}\n",
+      "name": "publishedUnder label starting with a hyphen",
+      "outcome": {
+        "error": "manifest"
+      },
+      "parse": {
+        "error": "manifest"
+      },
+      "publicKey": "2012cb90ca60e8e5d8daf66e2272d2233e0486d557e8c66141ed8920177d7eb7",
+      "publishedUnder": "https://a.-b.com:8443/feed/",
+      "signature": "812a50c8bc5cf06917afc78c0437d06bc57e2dc0ef1a75bbb714bcd9ac965f6eb2cf60ca0b8a63545b498cd258b567c4bbad7e680aedc0dd8650dd4c893de70c",
+      "signatureValid": true
+    },
+    {
+      "cpu": "x64",
+      "currentBuild": 59,
       "helper": {
         "error": "manifest"
       },

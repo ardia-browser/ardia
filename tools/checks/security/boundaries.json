@@ -1379,10 +1379,11 @@
     {
       "id": "update:windows-manifest",
       "source": "update",
-      "guard": "windows-update.json and its 64-byte windows-update.json.sig are checked only by ardia-update-verify (update-core) against the pinned windows-update.pem: anything unsigned, tampered, malformed, oversized or outside the allowed HTTPS prefix is refused; the shared hostile list runs through the verifier binary",
+      "guard": "windows-update.json and its 64-byte windows-update.json.sig are checked only by ardia-update-verify (update-core) against the pinned windows-update.pem: anything unsigned, tampered, malformed, oversized or outside the allowed HTTPS prefix is refused, and so is a prefix whose host has an empty label, a label over 63 bytes or one that starts or ends with a hyphen; the shared hostile list runs through the verifier binary",
       "checks": [
         "crates/update-verify/src/main.rs#fn verify_windows(",
         "crates/update-core/src/windows.rs#pub fn verify_windows_update",
+        "crates/update-core/src/windows.rs#fn windows_published_under_rejects_empty_and_hyphen_bounded_labels",
         "crates/import-core/tests/windows-update/test_windows_update.py#test_no_hostile_string_passes_the_windows_verifier"
       ],
       "detected": false

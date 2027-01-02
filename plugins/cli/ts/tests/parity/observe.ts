@@ -322,7 +322,9 @@ async function listedAllAsync(): Promise<{ rows: ProcessRow[]; failure: string |
         child.stdout.destroy();
         done("ps timed out");
       }, 60_000);
-      child.stdout.on("data", (chunk: Buffer) => {
+      child.once("error", (error) => done(error.message));
+      child.once("close", (code, signal) => done(code === 0 ? undefined : signal ? `signal ${signal}` : `exit ${code}`));
+      child.stdout?.on("data", (chunk: Buffer) => {
         bytes += chunk.length;
         if (bytes > MAX_PS_BYTES) {
           try {
@@ -334,8 +336,6 @@ async function listedAllAsync(): Promise<{ rows: ProcessRow[]; failure: string |
         }
         chunks.push(chunk);
       });
-      child.once("error", (error) => done(error.message));
-      child.once("close", (code, signal) => done(code === 0 ? undefined : signal ? `signal ${signal}` : `exit ${code}`));
     });
   }
   try {

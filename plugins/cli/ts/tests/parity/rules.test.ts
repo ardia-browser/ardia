@@ -1,13 +1,13 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { join } from "node:path";
 import { test } from "bun:test";
 import { agedLikeCapture, caseFromRow, checkCaseFitsExec, LINUX_MAX_ARG_STRLEN, loadCases, PARITY, PLACEHOLDER_ROOM, UnsafeCase, type Case } from "./cases.ts";
 import { compare, datedFiles, decodeExpected, fallbackRequests, TODAY_MARK, type Comparable } from "./compare.ts";
 import { DEFAULT_HELLO, FakeArdia } from "./fakes.ts";
-import { createReaper, Install, isoTime, materialize, type ProcessListing, reap, reapAsync, runSide, scrubTimes, timeMarker, translatePattern, writeStubForTest } from "./observe.ts";
+import { createReaper, Install, isoTime, materialize, type ProcessListing, type ProcessRow, reap, reapAsync, runSide, scrubTimes, timeMarker, translatePattern, writeStubForTest } from "./observe.ts";
 import { canonical, dumps, fromJs, loads, PyFloat, PyJsonError, type Py } from "./pyjson.ts";
 import { programPath, runCases } from "./run.ts";
 
@@ -239,10 +239,37 @@ test("the sandbox keeps writes, sockets and helpers inside", () => {
   }
 }, SLOW);
 
+test("a process listing that cannot spawn rejects with its cause and leaves no uncaught error", () => {
+  if (process.platform !== "darwin") return;
+  const folder = scratch("unspawned");
+  try {
+    const script = join(folder, "exhausted.ts");
+    writeFileSync(script, `
+      import { openSync, writeSync } from "node:fs";
+      import { reapAsync } from ${JSON.stringify(join(import.meta.dir, "observe.ts"))};
+      const said: string[] = [];
+      process.on("uncaughtException", (error) => said.push("uncaught " + error.message));
+      try {
+        for (;;) openSync("/dev/null", "r");
+      } catch {}
+      await reapAsync("/tmp/unlisted-box").then(() => said.push("resolved"), (error) => said.push(error.message));
+      await new Promise((resolve) => setImmediate(resolve));
+      writeSync(1, JSON.stringify(said));
+      process.exit(0);
+    `);
+    const done = spawnSync("/bin/sh", ["-c", 'ulimit -n 256 && exec "$0" "$1"', process.execPath, script], { encoding: "utf8", timeout: 20_000 });
+    const said: string[] = JSON.parse(done.stdout);
+    equal(said.length, 1);
+    if (!said[0]?.includes("EMFILE")) throw new Error(`the listing failure lost its cause: ${said[0]}`);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}, SLOW);
+
 test("createReaper preserves snapshot-after-enqueue ordering, coalescing, and settlement across all transition schedules", async () => {
   type OutcomeKind = "ok" | "fail" | "throw";
   type Op = "enqueue" | "finish_ok" | "finish_fail" | "finish_throw";
-  type PendingScan = { startedAt: number; rows: { pid: number; text: string }[]; resolve: (v: ProcessListing) => void; reject: (e: Error) => void };
+  type PendingScan = { startedAt: number; rows: ProcessRow[]; resolve: (v: ProcessListing) => void; reject: (e: Error) => void };
   const schedules: Op[][] = [];
   const build = (seq: Op[], enqueued: number, maxEnqueues: number) => {
     if (enqueued === maxEnqueues) {
@@ -264,7 +291,7 @@ test("createReaper preserves snapshot-after-enqueue ordering, coalescing, and se
   for (const schedule of schedules) {
     let tick = 0;
     let nextId = 1;
-    const liveRows: { pid: number; text: string }[] = [];
+    const liveRows: ProcessRow[] = [];
     const killed = new Set<number>();
     const pendingScans: PendingScan[] = [];
     const scanBatchSizes = new Map<number, number>();

@@ -107,9 +107,82 @@ struct AirTrafficStoreTests {
   }
 
   @Test func `damaged storage starts empty`() throws {
+    for raw in ["nope", "{broken", "\"not-an-array\"", "{\"id\":\"a\"}"] {
+      let defaults = try freshDefaults()
+      defaults.set(Data(raw.utf8), forKey: AirTrafficStore.defaultsKey)
+      #expect(AirTrafficStore(defaults: defaults).rules.isEmpty)
+    }
+  }
+
+  @Test func `unreadable rules do not hide readable ones and survive edits`() throws {
     let defaults = try freshDefaults()
-    defaults.set(Data("nope".utf8), forKey: AirTrafficStore.defaultsKey)
-    #expect(AirTrafficStore(defaults: defaults).rules.isEmpty)
+    let first = AirTrafficRule(id: "first", condition: .site(host: "github.com"), target: .space(id: "work"))
+    let second = AirTrafficRule(id: "second", condition: .contains(text: "bank"), target: .incognito)
+    let firstRaw = try JSONDecoder().decode(RawJSON.self, from: JSONEncoder().encode(first))
+    let secondRaw = try JSONDecoder().decode(RawJSON.self, from: JSONEncoder().encode(second))
+    let future: RawJSON = .object([
+      "id": .string("future"),
+      "enabled": .bool(true),
+      "condition": .object(["header": .object(["name": .string("X-Team"), "caseSensitive": .bool(false)])]),
+      "target": .object(["window": .object(["index": .int(2), "ratio": .double(1.5), "tags": .array([.string("a"), .null])])]),
+    ])
+    let encoded = try JSONEncoder().encode([firstRaw, future, secondRaw])
+    defaults.set(encoded, forKey: AirTrafficStore.defaultsKey)
+
+    let store = AirTrafficStore(defaults: defaults)
+    #expect(store.rules == [first, second])
+    #expect(store.target(for: "https://github.com/ardia") == .space(id: "work"))
+    #expect(store.target(for: "https://mybank.example/login") == .incognito)
+
+    #expect(store.add(AirTrafficRule(id: "third", condition: .anyLink, target: .incognito)))
+    #expect(store.update(AirTrafficRule(id: "first", condition: .site(host: "gitlab.com"), target: .space(id: "work"))))
+    store.setEnabled(id: "second", false)
+    store.move(fromOffsets: IndexSet(integer: 2), toOffset: 0)
+    store.remove(ids: ["second"])
+
+    let savedData = try #require(defaults.data(forKey: AirTrafficStore.defaultsKey))
+    let savedValues = try JSONDecoder().decode([RawJSON].self, from: savedData)
+    #expect(savedValues.contains(future))
+
+    let reloaded = AirTrafficStore(defaults: defaults)
+    #expect(reloaded.rules.map(\.id) == ["third", "first"])
+    #expect(reloaded.target(for: "https://gitlab.com/a") == .incognito)
+
+    reloaded.remove(ids: ["third", "first"])
+    #expect(reloaded.rules.isEmpty)
+    let clearedData = try #require(defaults.data(forKey: AirTrafficStore.defaultsKey))
+    let clearedValues = try JSONDecoder().decode([RawJSON].self, from: clearedData)
+    #expect(clearedValues == [future])
+  }
+
+  @Test func `non object elements and overflow rules are kept while duplicate ids are dropped`() throws {
+    let defaults = try freshDefaults()
+    var rawEntries: [RawJSON] = [.null, .int(42), .string("bad")]
+    for index in 0..<(AirTrafficStore.mostRules + 2) {
+      let rule = AirTrafficRule(id: "r\(index)", condition: .site(host: "s\(index).example"), target: .incognito)
+      rawEntries.append(try JSONDecoder().decode(RawJSON.self, from: JSONEncoder().encode(rule)))
+    }
+    let duplicate = AirTrafficRule(id: "r0", condition: .anyLink, target: .space(id: "dup"))
+    rawEntries.append(try JSONDecoder().decode(RawJSON.self, from: JSONEncoder().encode(duplicate)))
+    defaults.set(try JSONEncoder().encode(rawEntries), forKey: AirTrafficStore.defaultsKey)
+
+    let store = AirTrafficStore(defaults: defaults)
+    #expect(store.rules.count == AirTrafficStore.mostRules)
+    #expect(!store.canAdd)
+    #expect(store.rules.first?.id == "r0")
+    #expect(store.rules.first?.target == .incognito)
+
+    store.remove(ids: ["r0"])
+    let savedData = try #require(defaults.data(forKey: AirTrafficStore.defaultsKey))
+    let savedValues = try JSONDecoder().decode([RawJSON].self, from: savedData)
+    #expect(savedValues.contains(.null))
+    #expect(savedValues.contains(.int(42)))
+    #expect(savedValues.contains(.string("bad")))
+    #expect(savedValues.count == AirTrafficStore.mostRules - 1 + 3 + 2)
+
+    let reloaded = AirTrafficStore(defaults: defaults)
+    #expect(reloaded.rules.count == AirTrafficStore.mostRules)
+    #expect(reloaded.rules.last?.id == "r100")
   }
 
   @Test func `the target comes from the first matching rule`() throws {

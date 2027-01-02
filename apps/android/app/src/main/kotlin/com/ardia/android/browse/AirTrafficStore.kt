@@ -75,6 +75,11 @@ sealed interface AirTrafficRoute {
     data class Space(val spaceId: String) : AirTrafficRoute
 }
 
+internal data class LoadedAirTrafficRules(
+    val rules: List<AirTrafficRule>,
+    val kept: List<Any>,
+)
+
 object AirTrafficRules {
     const val MOST_RULES = 100
     const val TARGET_MISSING = "Choose where matching links open."
@@ -90,7 +95,9 @@ object AirTrafficRules {
         return usable.firstOrNull { it.id == id }?.route
     }
 
-    fun encode(rules: List<AirTrafficRule>): String = JSONArray().apply {
+    fun encode(rules: List<AirTrafficRule>): String = encode(rules, emptyList())
+
+    internal fun encode(rules: List<AirTrafficRule>, kept: List<Any>): String = JSONArray().apply {
         rules.take(MOST_RULES).forEach { rule ->
             put(
                 JSONObject()
@@ -102,24 +109,66 @@ object AirTrafficRules {
                     .put("incognito", rule.incognito),
             )
         }
+        kept.forEach { put(it) }
     }.toString()
 
-    fun decode(text: String?): List<AirTrafficRule> {
-        if (text.isNullOrBlank()) return emptyList()
-        val array = runCatching { JSONArray(text) }.getOrNull() ?: return emptyList()
+    fun decode(text: String?): List<AirTrafficRule> = decodeWithKept(text).rules
+
+    internal fun decodeWithKept(text: String?): LoadedAirTrafficRules {
+        if (text.isNullOrBlank()) return LoadedAirTrafficRules(emptyList(), emptyList())
+        val array = runCatching { JSONArray(text) }.getOrNull() ?: return LoadedAirTrafficRules(emptyList(), emptyList())
+        val rules = ArrayList<AirTrafficRule>()
+        val kept = ArrayList<Any>()
         val seen = HashSet<String>()
-        return (0 until array.length()).mapNotNull { index ->
-            val item = array.optJSONObject(index) ?: return@mapNotNull null
-            val id = item.optString("id").takeIf { it.isNotBlank() && seen.add(it) } ?: return@mapNotNull null
-            val kind = LinkConditionKind.of(item.optString("kind")) ?: return@mapNotNull null
-            AirTrafficRule(
-                id = id,
-                enabled = item.optBoolean("enabled", true),
-                condition = kind.condition(item.optString("text")),
-                spaceId = item.optString("spaceId").takeIf { !item.isNull("spaceId") && it.isNotBlank() },
-                incognito = item.optBoolean("incognito", false),
+        for (index in 0 until array.length()) {
+            val raw = array.opt(index) ?: JSONObject.NULL
+            val item = raw as? JSONObject
+            if (item == null) {
+                kept.add(raw)
+                continue
+            }
+            val id = (item.opt("id") as? String)?.takeIf { it.isNotBlank() }
+            val kind = LinkConditionKind.of(item.opt("kind") as? String)
+            val rawText = item.opt("text")
+            val textValue = when {
+                rawText == null || rawText === JSONObject.NULL -> ""
+                rawText is String -> rawText
+                else -> null
+            }
+            val rawSpaceId = item.opt("spaceId")
+            val spaceIdValid = rawSpaceId == null || rawSpaceId === JSONObject.NULL || rawSpaceId is String
+            val rawEnabled = item.opt("enabled")
+            val enabled = when {
+                rawEnabled == null || rawEnabled === JSONObject.NULL -> true
+                rawEnabled is Boolean -> rawEnabled
+                else -> null
+            }
+            val rawIncognito = item.opt("incognito")
+            val incognito = when {
+                rawIncognito == null || rawIncognito === JSONObject.NULL -> false
+                rawIncognito is Boolean -> rawIncognito
+                else -> null
+            }
+            if (id == null || kind == null || textValue == null || !spaceIdValid || enabled == null || incognito == null) {
+                kept.add(raw)
+                continue
+            }
+            if (!seen.add(id)) continue
+            if (rules.size >= MOST_RULES) {
+                kept.add(raw)
+                continue
+            }
+            rules.add(
+                AirTrafficRule(
+                    id = id,
+                    enabled = enabled,
+                    condition = kind.condition(textValue),
+                    spaceId = (rawSpaceId as? String)?.takeIf { it.isNotBlank() },
+                    incognito = incognito,
+                ),
             )
-        }.take(MOST_RULES)
+        }
+        return LoadedAirTrafficRules(rules, kept)
     }
 }
 
@@ -127,8 +176,16 @@ class AirTrafficStore(
     private val preferences: SharedPreferences,
     private val newId: () -> String = { UUID.randomUUID().toString() },
 ) {
-    private val rulesState = MutableStateFlow(AirTrafficRules.decode(preferences.getString(KEY, null)))
-    val rules: StateFlow<List<AirTrafficRule>> = rulesState.asStateFlow()
+    private val kept: List<Any>
+    private val rulesState: MutableStateFlow<List<AirTrafficRule>>
+    val rules: StateFlow<List<AirTrafficRule>>
+
+    init {
+        val loaded = AirTrafficRules.decodeWithKept(preferences.getString(KEY, null))
+        kept = loaded.kept
+        rulesState = MutableStateFlow(loaded.rules)
+        rules = rulesState.asStateFlow()
+    }
 
     val isFull: Boolean get() = rulesState.value.size >= AirTrafficRules.MOST_RULES
 
@@ -158,9 +215,9 @@ class AirTrafficStore(
     }
 
     private fun save(rules: List<AirTrafficRule>) {
-        val kept = rules.take(AirTrafficRules.MOST_RULES)
-        rulesState.value = kept
-        preferences.edit().putString(KEY, AirTrafficRules.encode(kept)).apply()
+        val visible = rules.take(AirTrafficRules.MOST_RULES)
+        rulesState.value = visible
+        preferences.edit().putString(KEY, AirTrafficRules.encode(visible, kept)).apply()
     }
 
     companion object {

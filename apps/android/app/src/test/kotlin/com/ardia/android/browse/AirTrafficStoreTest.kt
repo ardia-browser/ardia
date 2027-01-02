@@ -4,6 +4,8 @@ import com.ardia.android.testing.MemorySharedPreferences
 import com.ardia.android.ui.AirTrafficWords
 import com.ardia.android.ui.RuleDraft
 import com.ardia.mobile.LinkRuleCondition
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -116,5 +118,163 @@ class AirTrafficStoreTest {
         assertEquals("Opens in ${AirTrafficWords.MISSING_SPACE}", AirTrafficWords.target(rule, emptyMap()))
         assertEquals("Opens in Incognito", AirTrafficWords.target(rule.copy(incognito = true, spaceId = null), emptyMap()))
         assertEquals(LinkConditionKind.Any, LinkConditionKind.of(LinkRuleCondition.Any))
+    }
+
+    @Test
+    fun unreadableRulesStayOutOfTheWayAndSurviveEdits() {
+        val future = JSONObject()
+            .put("id", "future-1")
+            .put("enabled", true)
+            .put("kind", "header")
+            .put("text", "X-Team: core")
+            .put("caseSensitive", false)
+            .put("priority", 7)
+            .put("meta", JSONObject().put("nested", true))
+        val initial = JSONArray()
+            .put(JSONObject().put("id", "a").put("enabled", true).put("kind", "site").put("text", "github.com").put("spaceId", "work").put("incognito", false))
+            .put(future)
+            .put(JSONObject().put("id", "b").put("enabled", true).put("kind", "contains").put("text", "bank").put("spaceId", JSONObject.NULL).put("incognito", true))
+        preferences.edit().putString(AirTrafficStore.KEY, initial.toString()).apply()
+
+        val store = store()
+        assertEquals(listOf("a", "b"), store.rules.value.map { it.id })
+        assertEquals(AirTrafficRoute.Space("work"), store.route("https://github.com/ardia/ardia"))
+        assertEquals(AirTrafficRoute.Incognito, store.route("https://mybank.example/login"))
+
+        val added = checkNotNull(store.add(LinkRuleCondition.Any, spaceId = "home", incognito = false))
+        assertTrue(store.update(store.rules.value.first().copy(condition = LinkRuleCondition.Site("gitlab.com"))))
+        store.setEnabled("b", false)
+        store.delete("b")
+
+        val stored = JSONArray(checkNotNull(preferences.getString(AirTrafficStore.KEY, null)))
+        assertEquals(3, stored.length())
+        val preserved = (0 until stored.length()).mapNotNull { stored.optJSONObject(it) }.firstOrNull { it.optString("id") == "future-1" }
+        assertNotNull(preserved)
+        assertEquals("header", preserved?.getString("kind"))
+        assertEquals("X-Team: core", preserved?.getString("text"))
+        assertEquals(false, preserved?.getBoolean("caseSensitive"))
+        assertEquals(7, preserved?.getInt("priority"))
+        assertEquals(true, preserved?.getJSONObject("meta")?.getBoolean("nested"))
+
+        val reopened = store()
+        assertEquals(listOf("a", added.id), reopened.rules.value.map { it.id })
+        assertEquals(AirTrafficRoute.Space("work"), reopened.route("https://gitlab.com/org/repo"))
+
+        reopened.delete("a")
+        reopened.delete(added.id)
+        assertTrue(reopened.rules.value.isEmpty())
+        val afterClear = JSONArray(checkNotNull(preferences.getString(AirTrafficStore.KEY, null)))
+        assertEquals(1, afterClear.length())
+        assertEquals("future-1", afterClear.getJSONObject(0).getString("id"))
+        assertEquals("header", afterClear.getJSONObject(0).getString("kind"))
+    }
+
+    @Test
+    fun nullTextDecodesEmptyAndWrongFieldTypesStayInKept() {
+        val nullTextRule = JSONObject()
+            .put("id", "null-text")
+            .put("enabled", JSONObject.NULL)
+            .put("kind", "contains")
+            .put("text", JSONObject.NULL)
+            .put("spaceId", "work")
+            .put("incognito", JSONObject.NULL)
+        val numericId = JSONObject()
+            .put("id", 123)
+            .put("kind", "site")
+            .put("text", "example.com")
+            .put("incognito", true)
+        val arrayText = JSONObject()
+            .put("id", "multi-text")
+            .put("kind", "site")
+            .put("text", JSONArray().put("a.com").put("b.com"))
+            .put("incognito", true)
+        val numericSpaceId = JSONObject()
+            .put("id", "bad-space")
+            .put("kind", "site")
+            .put("text", "example.com")
+            .put("spaceId", 99)
+            .put("incognito", false)
+        val stringEnabled = JSONObject()
+            .put("id", "bad-enabled")
+            .put("enabled", "yes")
+            .put("kind", "site")
+            .put("text", "example.com")
+            .put("incognito", true)
+        val stringIncognito = JSONObject()
+            .put("id", "bad-incognito")
+            .put("enabled", true)
+            .put("kind", "site")
+            .put("text", "example.com")
+            .put("incognito", "true")
+        val initial = JSONArray()
+            .put(nullTextRule)
+            .put(numericId)
+            .put(arrayText)
+            .put(numericSpaceId)
+            .put(stringEnabled)
+            .put(stringIncognito)
+        preferences.edit().putString(AirTrafficStore.KEY, initial.toString()).apply()
+
+        val store = store()
+        assertEquals(1, store.rules.value.size)
+        val decoded = store.rules.value.single()
+        assertEquals("null-text", decoded.id)
+        assertEquals(LinkRuleCondition.Contains(""), decoded.condition)
+        assertTrue(decoded.enabled)
+        assertFalse(decoded.incognito)
+        assertEquals("work", decoded.spaceId)
+
+        store.delete("null-text")
+        assertTrue(store.rules.value.isEmpty())
+        val stored = JSONArray(checkNotNull(preferences.getString(AirTrafficStore.KEY, null)))
+        assertEquals(5, stored.length())
+        assertEquals(123, stored.getJSONObject(0).getInt("id"))
+        assertEquals("a.com", stored.getJSONObject(1).getJSONArray("text").getString(0))
+        assertEquals("b.com", stored.getJSONObject(1).getJSONArray("text").getString(1))
+        assertEquals(99, stored.getJSONObject(2).getInt("spaceId"))
+        assertEquals("yes", stored.getJSONObject(3).getString("enabled"))
+        assertEquals("true", stored.getJSONObject(4).getString("incognito"))
+    }
+
+    @Test
+    fun unreadableRuleWithSameIdDoesNotBlockLaterReadableRule() {
+        val raw = JSONArray()
+            .put(JSONObject().put("id", "shared").put("kind", "header").put("text", "X-Env"))
+            .put(JSONObject().put("id", "shared").put("enabled", true).put("kind", "site").put("text", "example.com").put("incognito", true))
+        preferences.edit().putString(AirTrafficStore.KEY, raw.toString()).apply()
+
+        val store = store()
+        assertEquals(listOf("shared"), store.rules.value.map { it.id })
+        assertEquals(AirTrafficRoute.Incognito, store.route("https://example.com/path"))
+    }
+
+    @Test
+    fun nonObjectElementsAndOverflowRulesArePreserved() {
+        val raw = JSONArray()
+            .put(JSONObject.NULL)
+            .put(42)
+            .put("bad")
+        repeat(AirTrafficRules.MOST_RULES + 2) { index ->
+            raw.put(
+                JSONObject()
+                    .put("id", "r$index")
+                    .put("enabled", true)
+                    .put("kind", "site")
+                    .put("text", "site$index.example")
+                    .put("incognito", true),
+            )
+        }
+        preferences.edit().putString(AirTrafficStore.KEY, raw.toString()).apply()
+
+        val store = store()
+        assertEquals(AirTrafficRules.MOST_RULES, store.rules.value.size)
+        assertTrue(store.isFull)
+        store.delete("r0")
+
+        val stored = JSONArray(checkNotNull(preferences.getString(AirTrafficStore.KEY, null)))
+        assertEquals(AirTrafficRules.MOST_RULES - 1 + 3 + 2, stored.length())
+        val reopened = store()
+        assertEquals(AirTrafficRules.MOST_RULES, reopened.rules.value.size)
+        assertEquals("r100", reopened.rules.value.last().id)
     }
 }

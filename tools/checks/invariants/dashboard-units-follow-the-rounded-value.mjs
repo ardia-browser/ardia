@@ -39,10 +39,16 @@ function walk(node, enter, seen = new Set()) {
 
 const isCallee = (node) => ts.isCallExpression(node.parent) && node.parent.expression === node;
 
+function resolveReceiver(expr) {
+  if (!ts.isIdentifier(expr)) return expr.getText();
+  const init = initializerOf(expr);
+  return init && ts.isIdentifier(init) ? resolveReceiver(init) : expr.text;
+}
+
 function fieldOf(node) {
   if (isCallee(node)) return null;
-  if (ts.isPropertyAccessExpression(node)) return node.name.text;
-  return ts.isElementAccessExpression(node) && ts.isLiteralExpression(node.argumentExpression) ? node.argumentExpression.text : null;
+  if (ts.isPropertyAccessExpression(node)) return `${resolveReceiver(node.expression)}.${node.name.text}`;
+  return ts.isElementAccessExpression(node) && ts.isLiteralExpression(node.argumentExpression) ? `${resolveReceiver(node.expression)}.${node.argumentExpression.text}` : null;
 }
 
 function valuesIn(node) {
@@ -180,6 +186,8 @@ test("the unit check follows if statements, derived values, named limits and nes
     "const f = (a) => (num(a) >= 1000 ? `${num(a) / 1000} s` : `${Math.round(num(a))} ms`);": ["num(a) >= 1000"],
     'const f = (v) => (v.ms >= 1000 ? `${v.ms / 1000} s` : `${Math.round(v["ms"])} ms`);': ["v.ms >= 1000"],
     "const f = (v) => { const a = v; return v.ms >= 1000 ? `${v.ms / 1000} s` : `${Math.round(a.ms)} ms`; };": ["v.ms >= 1000"],
+    "const f = (v, w) => v.ms >= 1000 ? `${v.ms / 1000} s` : w.ms >= 10 ? `${v.ms} ms` : `${Math.round(v.ms)} ms`;": ["v.ms >= 1000"],
+    "const f = (v) => { const a = v; return a.ms >= 1000 ? `${a.ms / 1000} s` : `${Math.round(v.ms)} ms`; };": ["a.ms >= 1000"],
     "const f = (n = 0) => (n >= 1000 ? `${n / 1000} s` : `${Math.round(n)} ms`);": ["n >= 1000"],
     "function f(v) { let n = 0; n = v; return n >= 1000 ? `${n / 1000} s` : `${Math.round(n)} ms`; }": ["n >= 1000"],
     "function f(s) { const rest = s % 3600; return `${Math.floor(s / 3600)} h ${Math.round(rest / 60)} min`; }": ["Math.round(rest / 60)"],

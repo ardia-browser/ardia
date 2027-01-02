@@ -10,6 +10,7 @@ use super::kit::{
     act, ask_for_caller, bad, didnt, expect, failed, later, now, or_done, profile_arg, refused,
 };
 use super::schema;
+use super::shared_folders::FolderGuard;
 use super::table::{Done, SocketMethod, method};
 use super::targets::Serving;
 use crate::coordinator::AppCoordinator;
@@ -283,27 +284,17 @@ fn set_default(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlEr
     Ok(row(&now(c), &id))
 }
 
-fn has_bound_folders(c: &AppCoordinator, id: &ProfileId) -> bool {
-    let Some(folders) = crate::sync_engine::ui_bridge::shared_folders(c) else {
-        return false;
-    };
-    let s = now(c);
-    s.groups.keys().any(|g| {
-        crate::shared_folders::shared_group_of(&s, &folders, g).is_some_and(|(p, _, _)| p == *id)
-    })
-}
-
 fn delete(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
     let s = now(c);
     let id = or_done!(profile_arg(&s, p.get("profile")), done);
     if s.profile_order.len() <= 1 {
         return done(Err(refused("That's the only profile.")));
     }
-    if has_bound_folders(c, &id) {
-        return done(Err(refused(format!(
+    if let Some(folders) = FolderGuard::for_profile(c, &s, &id) {
+        return done(Err(refused(folders.message(format!(
             "Profile {id} has groups synced to shared folders; {}, so it can be deleted only from the sidebar.",
             crate::control_apply::SHARED_GROUPS_SIDEBAR_ONLY
-        ))));
+        )))));
     }
     let Some(window) = crate::ipc::control_window(&s) else {
         return done(Err(refused(format!(
@@ -333,7 +324,7 @@ fn delete(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
             format!("Profile {id} wasn't deleted"),
         )
         .await?;
-        if yes && !has_bound_folders(&c, &id) {
+        if yes && FolderGuard::for_profile(&c, &now(&c), &id).is_none() {
             let _write = crate::request_ticket::admit_write()?;
             let _ = c.dispatch_action(Action::DeleteProfile {
                 profile: id.clone(),

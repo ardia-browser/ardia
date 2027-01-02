@@ -1,0 +1,113 @@
+id: byte-copy-from-field-reference
+valid:
+  - |
+    fn pack(quad: &Quad, dst: *mut u8) {
+        unsafe {
+            ptr::copy_nonoverlapping(
+                ptr::from_ref(quad).cast::<u8>().add(offset_of!(Quad, bounds)),
+                dst,
+                32,
+            )
+        };
+    }
+  - |
+    fn pack(color: &[f32; 4], dst: *mut u8) {
+        unsafe { ptr::copy_nonoverlapping(ptr::from_ref(color).cast::<u8>(), dst, 16) };
+    }
+  - |
+    fn kind(quad: &Quad) -> u32 {
+        unsafe { ptr::from_ref(&quad.background).cast::<u32>().read() }
+    }
+  - |
+    fn store(quad: &Quad, slot: *mut Bounds) {
+        unsafe { ptr::copy_nonoverlapping(ptr::from_ref(&quad.bounds).cast(), slot, 1) };
+    }
+  - |
+    fn store(quad: &Quad, slot: *mut Bounds) {
+        unsafe { ptr::from_ref(&quad.bounds).cast().copy_to_nonoverlapping(slot, 1) };
+    }
+  - |
+    fn store(quad: &Quad, dst: *mut u8) {
+        unsafe { ptr::from_ref(quad).cast::<u8>().copy_to_nonoverlapping(dst, 32) };
+    }
+  - |
+    fn load(src: *const u8, quad: &mut Quad) {
+        unsafe { ptr::copy_nonoverlapping(src, ptr::from_mut(&mut quad.bounds).cast::<u8>(), 16) };
+    }
+  - |
+    fn load(src: *const u8, quad: &mut Quad) {
+        unsafe { ptr::copy_nonoverlapping(src, ptr::from_mut(&mut quad.bounds).cast(), 16) };
+    }
+invalid:
+  - |
+    fn pack(quad: &Quad, dst: *mut u8) {
+        unsafe { ptr::copy_nonoverlapping(ptr::from_ref(&quad.bounds).cast::<u8>(), dst, 32) };
+    }
+  - |
+    fn pack(quad: &Quad, dst: *mut u8) {
+        unsafe { std::ptr::copy(std::ptr::from_ref(&quad.bounds).cast::<u8>(), dst, 32) };
+    }
+  - |
+    fn pack(quad: &Quad, dst: *mut u8) {
+        unsafe { copy_nonoverlapping((&quad.bounds as *const Bounds).cast::<u8>(), dst, 32) };
+    }
+  - |
+    fn pack(quad: &Quad, dst: *mut u8) {
+        unsafe { ptr::copy_nonoverlapping::<u8>(ptr::from_ref(&quad.bounds).cast::<u8>(), dst, 32) };
+    }
+  - |
+    fn pack(quad: &Quad, dst: *mut u8) {
+        unsafe { ptr::copy_nonoverlapping(ptr::from_ref(&quad.bounds) as *const u8, dst, 32) };
+    }
+  - |
+    fn pack(quad: &Quad, dst: *mut u8) {
+        unsafe { ptr::copy_nonoverlapping(&quad.bounds as *const Bounds as *const u8, dst, 32) };
+    }
+  - |
+    fn pack(quad: &Quad, dst: *mut u8) {
+        unsafe { ptr::copy_nonoverlapping((&quad.bounds as *const Bounds) as *const u8, dst, 32) };
+    }
+  - |
+    fn pack(quad: &Quad, dst: *mut u8) {
+        unsafe { ptr::copy_nonoverlapping(&raw const quad.bounds as *const u8, dst, 32) };
+    }
+  - |
+    fn pack(quad: &Quad, dst: *mut u8) {
+        unsafe { ptr::copy_nonoverlapping(ptr::from_ref(&quad.bounds).cast(), dst, 32) };
+    }
+  - |
+    fn pack(quad: &Quad, dst: *mut u8) {
+        unsafe { ptr::copy_nonoverlapping((&raw const quad.bounds).cast(), dst, 32) };
+    }
+  - |
+    fn pack(quad: &mut Quad, dst: *mut u8) {
+        unsafe { ptr::from_ref(&quad.bounds).cast::<u8>().copy_to_nonoverlapping(dst, 32) };
+    }
+  - |
+    fn pack(quad: &mut Quad, dst: *mut u8) {
+        unsafe { ptr::from_ref(&quad.bounds).cast().copy_to(dst, 32) };
+    }
+  - |
+    fn pack(quad: &mut Quad, dst: *mut u8) {
+        unsafe { dst.copy_from_nonoverlapping(ptr::from_ref(&quad.bounds).cast::<u8>(), 32) };
+    }
+  - |
+    fn pack(quad: &mut Quad, dst: *mut u8) {
+        unsafe { ptr::copy_nonoverlapping(ptr::from_mut(&mut quad.bounds).cast::<u8>(), dst, 32) };
+    }
+  - |
+    fn pack(quad: &mut Quad, dst: *mut u8) {
+        unsafe { ptr::copy_nonoverlapping((&mut quad.bounds as *mut Bounds).cast::<u8>(), dst, 32) };
+    }
+  - |
+    fn pack(quad: &mut Quad, dst: *mut u8) {
+        unsafe { ptr::copy_nonoverlapping(&raw mut quad.bounds as *const u8, dst, 32) };
+    }
+  - |
+    fn pack(quad: &Quad, dst: *mut u8) {
+        consume(unsafe { ptr::copy_nonoverlapping(ptr::from_ref(&quad.bounds).cast(), dst, 32) }, 1);
+    }
+  - |
+    fn pack(quad: &Quad, dst: *mut u8) {
+        consume(unsafe { ptr::from_ref(&quad.bounds).cast().copy_to(dst, 32) }, 1);
+    }

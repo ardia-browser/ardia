@@ -1,0 +1,105 @@
+id: byte-copy-from-field-reference
+language: rust
+severity: error
+message: "this copies bytes starting from a reference to one field, which may only be read as far as that field goes, whatever follows it in memory"
+note: "Start from the whole struct: ptr::from_ref(value).cast::<u8>().add(offset_of!(Type, field)). To copy only the field, write its value instead."
+files:
+  - third_party/gpui/**
+  - crates/**
+utils:
+  field-pointer:
+    any:
+      - pattern: from_ref(&$S.$F)
+      - pattern: $P::from_ref(&$S.$F)
+      - pattern: from_mut(&mut $S.$F)
+      - pattern: $P::from_mut(&mut $S.$F)
+      - pattern: '&raw const $S.$F'
+      - pattern: '&raw mut $S.$F'
+      - pattern: '&$S.$F as *const $T'
+      - pattern: '&mut $S.$F as *mut $T'
+      - kind: parenthesized_expression
+        has:
+          matches: field-pointer-inside
+  field-pointer-inside:
+    any:
+      - pattern: '&raw const $S.$F'
+      - pattern: '&raw mut $S.$F'
+      - pattern: '&$S.$F as *const $T'
+      - pattern: '&mut $S.$F as *mut $T'
+  byte-pointer:
+    any:
+      - kind: type_cast_expression
+        all:
+          - has:
+              field: type
+              regex: '^\*\s*(const|mut)\s+u8$'
+          - has:
+              field: value
+              matches: field-pointer
+      - kind: call_expression
+        regex: 'cast::<\s*u8\s*>\(\)$'
+        has:
+          field: function
+          has:
+            field: function
+            has:
+              field: value
+              matches: field-pointer
+  untyped-pointer:
+    kind: call_expression
+    regex: '\.\s*cast\(\)$'
+    has:
+      field: function
+      has:
+        field: value
+        matches: field-pointer
+  one-value:
+    has:
+      field: arguments
+      regex: '(^\(|,)\s*1\s*,?\s*\)$'
+  copies-from-argument:
+    has:
+      field: function
+      regex: '(^|::)copy(_nonoverlapping)?(::\s*<.*>)?$|\.\s*copy_from(_nonoverlapping)?$'
+  copies-from-receiver:
+    has:
+      field: function
+      kind: field_expression
+      has:
+        field: field
+        regex: '^copy_to(_nonoverlapping)?$'
+rule:
+  kind: call_expression
+  any:
+    - all:
+        - matches: copies-from-argument
+        - has:
+            field: arguments
+            has:
+              nthChild: 1
+              matches: byte-pointer
+    - all:
+        - matches: copies-from-argument
+        - has:
+            field: arguments
+            has:
+              nthChild: 1
+              matches: untyped-pointer
+        - not:
+            matches: one-value
+    - all:
+        - matches: copies-from-receiver
+        - has:
+            field: function
+            has:
+              field: value
+              matches: byte-pointer
+    - all:
+        - matches: copies-from-receiver
+        - has:
+            field: function
+            has:
+              field: value
+              matches: untyped-pointer
+        - not:
+            matches: one-value

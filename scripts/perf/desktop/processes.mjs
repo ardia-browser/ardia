@@ -24,8 +24,16 @@ export function descendants(root, table = processTable()) {
   const children = new Map();
   for (const p of table) children.set(p.ppid, [...(children.get(p.ppid) ?? []), p]);
   const found = [];
+  const seen = new Set([root]);
   const queue = [root];
-  while (queue.length) for (const child of children.get(queue.shift()) ?? []) found.push(child), queue.push(child.pid);
+  while (queue.length) {
+    for (const child of children.get(queue.shift()) ?? []) {
+      if (seen.has(child.pid)) continue;
+      seen.add(child.pid);
+      found.push(child);
+      queue.push(child.pid);
+    }
+  }
   return found;
 }
 

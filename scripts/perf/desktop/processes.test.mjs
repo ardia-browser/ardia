@@ -94,3 +94,13 @@ test("stopping a launched tree kills its helpers and spares a process whose argu
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("descendants stops cleanly when a process table contains a cycle or self-parent", () => {
+  const cyclic = [
+    { pid: 10, ppid: 10, started: T, command: `${APP}/Contents/MacOS/Ardia` },
+    { pid: 11, ppid: 10, started: T + 1, command: `${APP}/Contents/Frameworks/Helper` },
+    { pid: 12, ppid: 11, started: T + 2, command: `${APP}/Contents/Frameworks/Helper` },
+    { pid: 11, ppid: 12, started: T + 1, command: `${APP}/Contents/Frameworks/Helper` },
+  ];
+  assert.deepEqual(descendants(10, cyclic).map((p) => p.pid), [11, 12]);
+});

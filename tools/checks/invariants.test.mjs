@@ -1098,9 +1098,10 @@ test("macOS chrome moves only with its rendered scene and ready drawable", () =>
   assert.match(body(metal, "draw"), /if chrome \{\s*texture = self\s*\.chrome_surfaces\s*\.target\([\s\S]*?composited\.retain\(\|target\| target\.backing\.is_chrome\(\) == chrome\);[\s\S]*?render_frame_inner\(/, "base and overlay must render directly into independent textures");
   assert.match(body(metal, "chrome_target"), /self\.chrome_surfaces\.target\(\s*layer,/, "an overlay's texture comes from its own layer's surfaces");
   assert.match(body(`${mac}/composited_groups.rs`, "layers_for"), /if let Some\(renderer\) = chrome \{\s*GroupSource::Chrome\(layer\.clone\(\), renderer\.chrome_target\(layer\)\?\)\s*\} else \{\s*if !surface\.in_use\.has_free_drawable\(/, "chrome glass must not wait for a drawable it never shows");
-  assert.match(draw, /set_chrome_transaction\(chrome_transaction\);\s*if this\.is_out_of_chrome_frames\(\) \{[^}]*return false;\s*\}/, "chrome frames still with the GPU stay bounded, even after a resize drops them");
-  assert.match(body(`${mac}.rs`, "is_out_of_chrome_frames"), /self\.renderer\.uses_chrome_surfaces\(\)\s*&& !self\s*\.deferred_presents\s*\.has_room\(self\.renderer\.chrome_frames_held\(\)\)/, "the limit counts the GPU's unfinished chrome frames");
-  assert.match(body(`${mac}/gesture_present.rs`, "draw"), /frame_drawable::immediate\([\s\S]*?&& !state\.is_out_of_chrome_frames\(\)\s*\}\) else/, "a gesture never builds a frame that the limit would then refuse");
+  assert.match(draw, /set_chrome_transaction\(chrome_transaction\);\s*if this\.is_out_of_chrome_frames\(\) \{\s*this\.renderer\.set_chrome_transaction\(false\);[^}]*return false;\s*\}/, "chrome frames still with the GPU stay bounded, even after a resize drops them, and a refused one ends its transaction");
+  assert.match(body(`${mac}.rs`, "is_out_of_chrome_frames"), /self\.renderer\.uses_chrome_surfaces\(\)\s*&& !self\.has_chrome_frame_room\(\)/);
+  assert.match(body(`${mac}.rs`, "has_chrome_frame_room"), /self\.deferred_presents\s*\.has_room\(self\.renderer\.chrome_frames_held\(\)\)/, "the limit counts the GPU's unfinished chrome frames");
+  assert.match(body(`${mac}/gesture_present.rs`, "draw"), /frame_drawable::immediate\([\s\S]*?&& state\.has_chrome_frame_room\(\)\s*\}\) else/, "a gesture never builds a frame that the limit would then refuse");
   const frame = body(metal, "present_frame");
   const [queued, surfaces] = frame.split("TransactionFrame::Chrome(images) => images,");
   assert.match(queued, /TransactionFrame::Queued\(drawable, composited\) => \{\s*self\.restore_queues\(\);\s*drawable\.present\(\);/, "the queue comes back together with its next frame (#16851)");

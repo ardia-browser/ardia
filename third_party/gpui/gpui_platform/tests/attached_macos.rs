@@ -6649,6 +6649,7 @@ mod macos {
         let asked = Rc::new(Cell::new(0usize));
         let asked_in_gesture = Rc::new(Cell::new(0usize));
         let refused_in_gesture = Rc::new(Cell::new(0usize));
+        let left_in_transaction = Rc::new(Cell::new(0usize));
         let layer_width = |window: &dyn PlatformWindow| {
             window.debug_state()["renderer"]["layer"]["drawable_size"][0]
                 .as_f64()
@@ -6668,6 +6669,7 @@ mod macos {
             );
             let (drawn_width, submitted, waker) =
                 (drawn_width.clone(), submitted.clone(), waker.clone());
+            let left_in_transaction = left_in_transaction.clone();
             move |_| {
                 let window = window.upgrade().unwrap();
                 let step = asked.replace(asked.get() + 1);
@@ -6676,6 +6678,11 @@ mod macos {
                 let in_gesture = in_gesture_mode(&*window);
                 gpui_macos::wait_for_drawable(&*window).expect("a drawable to draw into");
                 let drew = window.draw(&scene);
+                let state = window.debug_state();
+                let health = &state["renderer"]["health"];
+                if !drew && health["uses_chrome_surfaces"] != health["chrome_surfaces_bound"] {
+                    left_in_transaction.set(left_in_transaction.get() + 1);
+                }
                 if in_gesture {
                     asked_in_gesture.set(asked_in_gesture.get() + 1);
                     refused_in_gesture.set(refused_in_gesture.get() + usize::from(!drew));
@@ -6774,6 +6781,11 @@ mod macos {
                 .all(|(_, frames, _)| *frames <= UNFINISHED_FRAMES),
             "the GPU has finished nothing, yet more than {UNFINISHED_FRAMES} frames were drawn \
              (width, frames, frames with groups), {motion:?}: {held:?}"
+        );
+        assert_eq!(
+            left_in_transaction.get(),
+            0,
+            "a refused frame leaves its chrome transaction on, {motion:?}"
         );
         assert!(
             gesture_callbacks

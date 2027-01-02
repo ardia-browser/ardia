@@ -1064,11 +1064,13 @@ impl MacWindowState {
         }
     }
 
-    pub(in crate::window) fn is_out_of_chrome_frames(&self) -> bool {
-        self.renderer.uses_chrome_surfaces()
-            && !self
-                .deferred_presents
-                .has_room(self.renderer.chrome_frames_held())
+    fn is_out_of_chrome_frames(&self) -> bool {
+        self.renderer.uses_chrome_surfaces() && !self.has_chrome_frame_room()
+    }
+
+    pub(in crate::window) fn has_chrome_frame_room(&self) -> bool {
+        self.deferred_presents
+            .has_room(self.renderer.chrome_frames_held())
     }
 
     fn draws_a_frame(&self) -> bool {
@@ -2524,6 +2526,7 @@ impl MacWindow {
                 || (link_callback && !supports_gesture_present));
         this.renderer.set_chrome_transaction(chrome_transaction);
         if this.is_out_of_chrome_frames() {
+            this.renderer.set_chrome_transaction(false);
             this.renderer.set_frame_drawable(None);
             this.frame_drawable_discarded |= this.in_frame_callback;
             this.unpresented_frames = this.unpresented_frames.saturating_add(1);

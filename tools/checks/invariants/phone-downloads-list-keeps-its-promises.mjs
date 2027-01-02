@@ -21,5 +21,7 @@ test("Android asks whether an address can be opened before it retries a download
   assert.deepEqual(openers, [`${ANDROID}/com/ardia/android/browse/Browser.kt`]);
   const body = readCode(openers[0]).split("fun retryDownload(")[1].split(/\n    }\n/)[0];
   const guard = body.search(/if \(!DownloadRetries\.canOpen\(failed\.sourceUrl\)\) \{\s*notice\([^\n]*\)\s*return\s*\}/);
+  const tabless = body.search(/DownloadRetries\.withoutATab\(failed\)\?\.let \{\s*downloads\.ask\(it\)\s*return\s*\}/);
+  assert.ok(tabless > guard && tabless < body.indexOf("loadBehind(") && tabless < body.indexOf("openTab("));
   assert.ok(guard >= 0 && guard < body.indexOf("loadBehind(") && guard < body.indexOf("openTab("));
 });

@@ -1,7 +1,9 @@
 package com.ardia.android.browse
 
+import com.ardia.browser.DataUrls
 import com.ardia.browser.PageDownload
 import com.ardia.browser.PageMadeDownloads
+import com.ardia.mobile.DownloadRecord
 
 internal class DownloadRetries(private val asks: (PageDownload) -> Boolean, private val closeEmptyTab: (String) -> Unit) {
     private val failed = HashMap<String, String>()
@@ -24,5 +26,10 @@ internal class DownloadRetries(private val asks: (PageDownload) -> Boolean, priv
 
     companion object {
         fun canOpen(sourceUrl: String): Boolean = sourceUrl.isNotEmpty() && !PageMadeDownloads.isBlob(sourceUrl)
+
+        fun withoutATab(failed: DownloadRecord): PageDownload? {
+            if (!DataUrls.isData(failed.sourceUrl)) return null
+            return PageDownload(failed.sourceUrl, failed.fileName, failed.mimeType, failed.expectedBytes ?: -1, null, null, null, isPrivate = false, retryOf = failed.id)
+        }
     }
 }

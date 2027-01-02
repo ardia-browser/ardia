@@ -1,8 +1,11 @@
 package com.ardia.android.browse
 
 import com.ardia.browser.PageDownload
+import com.ardia.mobile.DownloadRecord
+import com.ardia.mobile.DownloadState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -72,5 +75,15 @@ class DownloadRetriesTest {
         assertFalse(DownloadRetries.canOpen("BLOB:https://files.example/1b2c"))
         assertTrue(DownloadRetries.canOpen("https://files.example/a.zip"))
         assertTrue(DownloadRetries.canOpen("https://files.example/?from=blob:1b2c"))
+    }
+
+    @Test
+    fun aFileHeldInItsAddressIsAskedForAgainUnderItsOwnNameWithoutATab() {
+        val failed = DownloadRecord("row", "data:image/png;base64,iVBORw0=", "drawing.png", "image/png", 5, 0, DownloadState.FAILED, null, 1, 2)
+        val asked = DownloadRetries.withoutATab(failed)!!
+        assertEquals(failed.sourceUrl, asked.url)
+        assertEquals("drawing.png", asked.fileName)
+        assertEquals("row", asked.retryOf)
+        assertNull(DownloadRetries.withoutATab(failed.copy(sourceUrl = "https://files.example/a.png")))
     }
 }

@@ -172,10 +172,15 @@ class ProfileLook internal constructor(
         return listOf(tint, tint.lightened(WindowTint.LIGHTNESS)).map { under.mixed(it, alpha).snapped }
     }
 
+    private fun surfaceStops(dark: Boolean): List<LookRgb> {
+        val window = windowTintStops(dark)
+        return if (isNeutral && !isAlwaysDark) window.map { it.greyed.snapped } else window
+    }
+
     fun showsTheme(dark: Boolean, themed: Boolean): Boolean = themed && themeStops(dark).size >= 2
 
     internal fun backdropStops(dark: Boolean, themed: Boolean): List<LookRgb> =
-        if (showsTheme(dark, themed)) themeStops(dark) else windowTintStops(dark || isAlwaysDark)
+        if (showsTheme(dark, themed)) themeStops(dark) else surfaceStops(dark || isAlwaysDark)
 
     fun inkIsLight(dark: Boolean, themed: Boolean): Boolean {
         val stops = backdropStops(dark, themed)
@@ -185,7 +190,7 @@ class ProfileLook internal constructor(
     }
 
     internal fun deckBaseStops(dark: Boolean): List<LookRgb> {
-        val window = windowTintStops(dark)
+        val window = surfaceStops(dark)
         val base = listOf(0.0, 0.5, 1.0, 0.9, 0.35, 0.65).map { window[0].mixed(window[1], it) }
         val stops = themeStops(dark)
         if (stops.size < 2) return base
@@ -204,8 +209,6 @@ class ProfileLook internal constructor(
         if (stops.isEmpty()) return blobs
         return blobs.mapIndexed { index, blob -> blob.mixed(stops[index % stops.size], 0.2) }
     }
-
-    fun windowTint(dark: Boolean): List<Color> = windowTintStops(dark).map { it.color }
 
     fun backdropColors(dark: Boolean, themed: Boolean): List<Color> = backdropStops(dark, themed).map { it.color }
 

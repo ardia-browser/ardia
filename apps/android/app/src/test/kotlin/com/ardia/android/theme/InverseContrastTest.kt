@@ -56,6 +56,16 @@ class InverseContrastTest {
     }
 
     @Test
+    fun classicDrawsTheSameSurfaceAsTheShareSheetAndWidgets() {
+        listOf("neutral", "plum", "blue").forEach { color ->
+            val look = ProfileLook.forApp(color, syncEnabled = false)
+            listOf(false, true).forEach { dark ->
+                assertEquals("$color dark=$dark", look.surface.resolve(dark), classicScheme("#8E8E93", look, dark).surface)
+            }
+        }
+    }
+
+    @Test
     fun alreadyLegibleActionsAreLeftAlone() {
         val fine = lightColorScheme(inversePrimary = Color(0xFF9CD49F), inverseSurface = Color(0xFF2D322C))
         assertEquals(fine.inversePrimary, fine.withLegibleInverse().inversePrimary)

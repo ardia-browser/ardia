@@ -110,6 +110,23 @@ class ProfileLookTest {
     }
 
     @Test
+    fun `a grey look is grey on every surface, as light as the Mac's tint`() {
+        val greys = listOf(ProfileLook.of(ProfileLook.Preset.Neutral), ProfileLook.of("#808080"), ProfileLook.of("#8A8580"), ProfileLook.of("neutral", listOf("#707070", "#909090")))
+        for (look in greys) for (dark in listOf(false, true)) {
+            val stops = look.backdropStops(dark, themed = false)
+            for (stop in stops + look.backdropStops(dark, themed = true) + look.deckBaseStops(dark)) {
+                assertEquals("$look dark=$dark ${stop.hexString}", 0.0, stop.snapped.hsl.saturation, 0.0)
+            }
+            assertTrue("$look dark=$dark", isClose(stops, look.windowTintStops(dark).map { it.greyed.hex }))
+            assertEquals(stops.map { it.color }, listOf(look.surface.resolve(dark), look.surfaceLow.resolve(dark)))
+        }
+        for (preset in ProfileLook.Preset.entries - ProfileLook.Preset.Neutral) for (dark in listOf(false, true)) {
+            val look = ProfileLook.of(preset)
+            assertEquals("$preset dark=$dark", look.windowTintStops(dark), look.backdropStops(dark, themed = false))
+        }
+    }
+
+    @Test
     fun `the app's look is the chosen color, else the synced profile, else plum`() {
         assertEquals(ProfileLook.of(ProfileLook.Preset.Green), ProfileLook.forApp("green", syncEnabled = true, profileColor = "blue"))
         assertEquals(ProfileLook.of(ProfileLook.Preset.Blue), ProfileLook.forApp(null, syncEnabled = true, profileColor = "blue"))

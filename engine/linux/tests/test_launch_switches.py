@@ -17,7 +17,7 @@ MACOS_ONLY_LAUNCH_FEATURES = {
     'MacAppCodeSignClone': 'macOS code signature clone only',
     'MacOcclusionForceShutoff': 'macOS occlusion only',
     'TimerSlackMac': 'macOS timers only',
-    'PersistFailedLaunchState': 'macOS sandboxes the network service by default (#15979)',
+    'PersistFailedLaunchState': 'macOS tries the network sandbox again at every start (#15979); elsewhere a failed launch keeps it off until the next major version',
     'PwaNavigationCapturing': 'macOS opens links in installed apps itself (#10038)',
     'HoldCompositorWhileOccluded': 'patched only in the mac series',
     'SuppressFullscreenFromUnfocusedView': 'macOS key window full screen only',
@@ -434,7 +434,8 @@ int main(int argc, char** argv) {
            "V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,"
            "Canvas2dDeferredFlush,VizBufferQueueDiscardOnVisibilityChange,"
            "UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust,"
-           "OriginKeyedProcessesByDefault");
+           "OriginKeyedProcessesByDefault,"
+           "NetworkServiceSandbox");
     assert(command->SwitchCount("enable-features") == 1);
   } else if (scenario == "qualified-features") {
     assert(command->GetSwitchValueASCII("enable-features") ==
@@ -443,7 +444,8 @@ int main(int argc, char** argv) {
            "V8ConcurrentSparkplugHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,"
            "Canvas2dDeferredFlush,VizBufferQueueDiscardOnVisibilityChange,"
            "UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust,"
-           "OriginKeyedProcessesByDefault");
+           "OriginKeyedProcessesByDefault,"
+           "NetworkServiceSandbox");
     assert(command->SwitchCount("enable-features") == 1);
   } else if (scenario == "user-features") {
     assert(command->GetSwitchValueASCII("disable-features") ==
@@ -459,6 +461,7 @@ int main(int argc, char** argv) {
            "Canvas2dDeferredFlush,VizBufferQueueDiscardOnVisibilityChange,"
            "UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust,"
            "OriginKeyedProcessesByDefault,"
+           "NetworkServiceSandbox,"
            "BrowserInitiatedAutomaticPictureInPicture,WebContentsDiscard,"
            "WebUICodeCache");
     assert(command->SwitchCount("enable-features") == 1);
@@ -939,7 +942,7 @@ fn main() {
                     'Canvas2dDeferredFlush,DevToolsAcceptDebuggingConnections,'
                     'MemoryMeasurementInFreezingPolicy'
                 ),
-                'FIXTURE_ENABLED_FEATURES': f'{v8},{VIZ_DISCARD},{RUST_PARSERS},{ORIGIN_PROCESSES}',
+                'FIXTURE_ENABLED_FEATURES': f'{v8},{VIZ_DISCARD},{RUST_PARSERS},{ORIGIN_PROCESSES},NetworkServiceSandbox',
             },
         )
         self.run_case(
@@ -947,7 +950,7 @@ fn main() {
             'enable-features=Example',
             environment={
                 'FIXTURE_DISABLED_FEATURES': 'DevToolsAcceptDebuggingConnections,MemoryMeasurementInFreezingPolicy',
-                'FIXTURE_ENABLED_FEATURES': f'Example,{v8},Canvas2dDeferredFlush,{VIZ_DISCARD},{RUST_PARSERS},{ORIGIN_PROCESSES}',
+                'FIXTURE_ENABLED_FEATURES': f'Example,{v8},Canvas2dDeferredFlush,{VIZ_DISCARD},{RUST_PARSERS},{ORIGIN_PROCESSES},NetworkServiceSandbox',
             },
         )
 
@@ -963,7 +966,7 @@ fn main() {
                     f'disable-features={off}',
                     environment={
                         'FIXTURE_DISABLED_FEATURES': f'{off},DevToolsAcceptDebuggingConnections,MemoryMeasurementInFreezingPolicy',
-                        'FIXTURE_ENABLED_FEATURES': ','.join([*others, *(p for p in parsers if p != off), ORIGIN_PROCESSES]),
+                        'FIXTURE_ENABLED_FEATURES': ','.join([*others, *(p for p in parsers if p != off), ORIGIN_PROCESSES, 'NetworkServiceSandbox']),
                     },
                 )
 
@@ -976,7 +979,38 @@ fn main() {
                 'FIXTURE_ENABLED_FEATURES': (
                     'V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,'
                     'V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,'
-                    f'Canvas2dDeferredFlush,{VIZ_DISCARD},{RUST_PARSERS}'
+                    f'Canvas2dDeferredFlush,{VIZ_DISCARD},{RUST_PARSERS},NetworkServiceSandbox'
+                ),
+            },
+        )
+
+    def test_network_service_sandbox_is_on_unless_explicitly_disabled(self):
+        self.run_case(
+            'frozen-memory-poll',
+            'disable-features=Example',
+            environment={
+                'FIXTURE_DISABLED_FEATURES': (
+                    'Example,DevToolsAcceptDebuggingConnections,MemoryMeasurementInFreezingPolicy'
+                ),
+                'FIXTURE_ENABLED_FEATURES': (
+                    'V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,'
+                    'V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,'
+                    f'Canvas2dDeferredFlush,{VIZ_DISCARD},{RUST_PARSERS},{ORIGIN_PROCESSES},NetworkServiceSandbox'
+                ),
+            },
+        )
+        self.run_case(
+            'frozen-memory-poll',
+            'disable-features=NetworkServiceSandbox',
+            environment={
+                'FIXTURE_DISABLED_FEATURES': (
+                    'NetworkServiceSandbox,DevToolsAcceptDebuggingConnections,'
+                    'MemoryMeasurementInFreezingPolicy'
+                ),
+                'FIXTURE_ENABLED_FEATURES': (
+                    'V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,'
+                    'V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,'
+                    f'Canvas2dDeferredFlush,{VIZ_DISCARD},{RUST_PARSERS},{ORIGIN_PROCESSES}'
                 ),
             },
         )
@@ -988,7 +1022,7 @@ fn main() {
         v8 = (
             'V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,'
             'V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,'
-            f'Canvas2dDeferredFlush,{VIZ_DISCARD},{RUST_PARSERS},{ORIGIN_PROCESSES}'
+            f'Canvas2dDeferredFlush,{VIZ_DISCARD},{RUST_PARSERS},{ORIGIN_PROCESSES},NetworkServiceSandbox'
         )
         for enable_entry in (
             'MemoryMeasurementInFreezingPolicy',

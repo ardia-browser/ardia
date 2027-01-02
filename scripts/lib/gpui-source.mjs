@@ -170,6 +170,7 @@ export function functionBody(code, name) {
   const start = new RegExp(`\\bfn ${name}\\b`).exec(code);
   if (!start) return null;
   const open = code.indexOf("{", start.index);
+  if (open === -1) return null;
   for (let at = open, depth = 0; at < code.length; at++) {
     if (code[at] === "{") depth++;
     else if (code[at] === "}" && --depth === 0) return code.slice(open, at + 1);

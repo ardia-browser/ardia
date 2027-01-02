@@ -5238,3 +5238,27 @@ extern "C" void ardia_bridge_show_in_front_with_keyboard(void *window) {
 extern "C" void ardia_bridge_give_keyboard(void *window) {
   if (window) ardia_keyboard::Give((__bridge NSWindow *)window);
 }
+
+extern "C" void ardia_bridge_skip_next_window_selection(void *window) {
+  NSWindow *candidate = (__bridge NSWindow *)window;
+  if (!candidate.visible || candidate.miniaturized || !NSThread.isMainThread) return;
+  static const char skipping = 0;
+  Class cls = candidate.class;
+  if (!objc_getAssociatedObject(cls, &skipping)) {
+    for (SEL selector : {@selector(canBecomeMainWindow), @selector(canBecomeKeyWindow)}) {
+      __block IMP original = nullptr;
+      original = guard::Replace(cls, selector, ^BOOL(NSWindow *self_) {
+        if (objc_getAssociatedObject(self_, &skipping)) return NO;
+        return ((BOOL (*)(id, SEL))original)(self_, selector);
+      });
+    }
+    objc_setAssociatedObject(cls, &skipping, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+  if (objc_getAssociatedObject(candidate, &skipping)) return;
+  objc_setAssociatedObject(candidate, &skipping, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  __weak NSWindow *weak = candidate;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    NSWindow *live = weak;
+    if (live) objc_setAssociatedObject(live, &skipping, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  });
+}

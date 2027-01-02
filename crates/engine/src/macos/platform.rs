@@ -40,6 +40,10 @@ pub fn give_keyboard(window: crate::types::NativeWindowHandle) {
     unsafe { ffi::ardia_bridge_give_keyboard(window.0) };
 }
 
+pub fn skip_next_window_selection(window: crate::types::NativeWindowHandle) {
+    unsafe { ffi::ardia_bridge_skip_next_window_selection(window.0) };
+}
+
 pub fn close_foreign_window(window: crate::types::NativeWindowHandle) -> bool {
     unsafe { ffi::ardia_bridge_close_foreign_window(window.0) }
 }

@@ -114,9 +114,41 @@ pub fn install(coordinator: &Arc<AppCoordinator>) {
         ardia_activated();
     }
     observe_workspace_activations();
+    observe_closing_window_resign_key();
     observe_app("NSApplicationDidBecomeActiveNotification", ardia_activated);
     observe_app("NSApplicationDidResignActiveNotification", user_left_ardia);
     watch_app_links();
+}
+
+fn observe_closing_window_resign_key() {
+    let block = RcBlock::new(|note: NonNull<AnyObject>| {
+        if !on_main_thread() {
+            return;
+        }
+        let native: *mut AnyObject = unsafe { msg_send![note.as_ref(), object] };
+        let closing = with(|h| {
+            if h.close_consent.is_empty() {
+                return None;
+            }
+            let coordinator = h.coordinator.as_ref()?.upgrade()?;
+            let window = coordinator.window_of_native(native as usize)?;
+            if !h.close_consent.contains_key(&window) {
+                return None;
+            }
+            let visible: bool = unsafe { msg_send![native, isVisible] };
+            let minimized: bool = unsafe { msg_send![native, isMiniaturized] };
+            (!visible && !minimized).then_some(window)
+        });
+        if let Some(Some(window)) = closing {
+            closed(&window);
+        }
+    });
+    crate::note_center::observe_forever(
+        crate::note_center::Center::App,
+        "NSWindowDidResignKeyNotification",
+        crate::note_center::Queue::Posting,
+        &block,
+    );
 }
 
 fn observe_workspace_activations() {
@@ -270,6 +302,8 @@ pub fn closed(window: &WindowId) {
         );
     } else if !activate(&app) {
         return;
+    } else {
+        crate::platform::link_activation::keep_browsers_behind();
     }
     log::info!("closing Little Ardia went back to the app it came from");
     telemetry::counts::add_for(consent.as_ref(), "little_ardia_returns_to_app", 1);

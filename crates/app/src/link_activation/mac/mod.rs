@@ -357,6 +357,18 @@ fn give_opened_the_key() {
     }
 }
 
+pub(crate) fn keep_browsers_behind() {
+    for (weak, _) in snapshot() {
+        if let Some(window) = weak.load()
+            && steady_browser(&window)
+        {
+            engine::macos::platform::skip_next_window_selection(engine::NativeWindowHandle(
+                std::ptr::from_ref(&*window).cast_mut().cast(),
+            ));
+        }
+    }
+}
+
 fn did_resign_active() {
     raise::allow();
     release(false, true);

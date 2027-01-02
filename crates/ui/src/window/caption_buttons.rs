@@ -2014,7 +2014,8 @@ mod tests {
                     assert_eq!(windows.spot, menu_captions, "{style:?} {spot:?}");
                     assert!(windows.corner.is_empty());
                 }
-                assert!(!windows.header_menu && !windows.caption_row);
+                assert!(!windows.header_menu);
+                assert_eq!(windows.caption_row, spot == Spot::FieldSidebar);
                 assert_eq!(
                     wants_corner(Platform::Windows, spot, WindowFrame::OWN),
                     spot.bare()

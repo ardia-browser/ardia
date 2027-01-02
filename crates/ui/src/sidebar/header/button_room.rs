@@ -50,17 +50,14 @@ pub(super) fn header_actions_crowded(c: &Chrome) -> bool {
 }
 
 fn indicator_beside_windows_buttons(c: &Chrome) -> bool {
-    if platform() != Platform::Windows
-        || c.layout.layout == EffectiveLayout::TopStrip
-        || theme::theme_look::hides("profile")
-    {
+    if platform() != Platform::Windows || c.layout.layout == EffectiveLayout::TopStrip {
         return false;
     }
     if c.layout.sidebar_shows_address() {
         incognito_cue_placement(c) == IncognitoCuePlacement::SidebarHeader
             && !menu_in_caption_row(c)
     } else {
-        indicator_wanted(c)
+        !theme::theme_look::hides("profile") && indicator_wanted(c)
     }
 }
 

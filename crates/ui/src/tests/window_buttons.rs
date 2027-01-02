@@ -5,6 +5,7 @@ use state::settings::SettingsPatch;
 use state::shortcuts::Platform;
 use state::{Action, DownloadId, ProfilePatch};
 use theme::ProfileColor;
+use theme::theme_look::{ThemeLook, ThreadLook};
 
 use super::support::{AnyWindow, Browser, OpenWindow};
 use crate::UiHost;
@@ -1241,12 +1242,32 @@ fn windows_buttons_clear_everything_in_the_sidebar_header(cx: &mut TestAppContex
     }
 }
 
+struct ThemedLook;
+
+impl Drop for ThemedLook {
+    fn drop(&mut self) {
+        theme::theme_look::set_thread_look(ThreadLook::Inherit);
+    }
+}
+
 #[gpui::test]
 fn windows_buttons_leave_the_incognito_cue_its_room(cx: &mut TestAppContext) {
     let _windows = super::support::DrawnPlatform::on(cx, Platform::Windows);
     let browser = Browser::open_kind(cx, state::windows::WindowKind::Incognito, |_| {});
     browser.new_tab(cx, "https://example.com/");
-    for (address, minimal) in [("toolbar", false), ("sidebar", true)] {
+    let _themed = ThemedLook;
+    for (address, minimal, hides_profile) in [
+        ("toolbar", false, false),
+        ("sidebar", true, false),
+        ("sidebar", true, true),
+    ] {
+        theme::theme_look::set_thread_look(ThreadLook::from_override(Some(ThemeLook {
+            hidden: hides_profile
+                .then(|| "profile".to_owned())
+                .into_iter()
+                .collect(),
+            ..ThemeLook::default()
+        })));
         set(&browser, cx, "addressBar", address);
         for width in [160.0, 190.0, 240.0] {
             browser.patch(
@@ -1256,7 +1277,9 @@ fn windows_buttons_leave_the_incognito_cue_its_room(cx: &mut TestAppContext) {
                     .set("sidebarWidth", width),
             );
             browser.redraw(cx);
-            let case = format!("incognito, {address}, minimal {minimal}, {width} pt");
+            let case = format!(
+                "incognito, {address}, minimal {minimal}, profile hidden {hides_profile}, {width} pt"
+            );
             assert_windows_row(&browser, cx, &case);
             assert!(
                 browser.bounds(cx, "profile-indicator").is_some()

@@ -84,7 +84,11 @@ runs:
       if: inputs.setup-only != 'true' && inputs.suite == 'live'
       shell: bash
       working-directory: plugins/cli/ts
-      run: bun scripts/test-runner.ts --root=./tests/m3 --root=./tests/shipping --exclude=tests/m3/replay-corpus.test.ts
+      run: |
+        if chrome="$(command -v google-chrome)" && [ -x "$chrome" ]; then
+          export ARDIA_M3_CHROME="$chrome"
+        fi
+        bun scripts/test-runner.ts --root=./tests/m3 --root=./tests/shipping --exclude=tests/m3/replay-corpus.test.ts
     - name: Isolated macOS replay
       if: inputs.setup-only != 'true' && runner.os == 'macOS' && (inputs.suite == 'all' || inputs.suite == 'live')
       working-directory: plugins/cli/ts

@@ -59,6 +59,8 @@ namespace {
 
 constexpr base::TimeDelta kVolumeReportDelay = base::Milliseconds(100);
 
+DesktopTabObserver::MediaVolumeObserver g_media_volume_observer = nullptr;
+
 bool HasMediaSessionVideo(const media_session::mojom::MediaSessionInfo& info) {
   if (!info.audio_video_states) {
     return false;
@@ -534,11 +536,22 @@ void DesktopTabObserver::MediaSessionPositionChanged(
   UpdateNowPlaying();
 }
 
+void DesktopTabObserver::SetMediaVolumeObserver(MediaVolumeObserver observer) {
+  g_media_volume_observer = observer;
+}
+
+void DesktopTabObserver::NotifyMediaVolumeObserver() {
+  if (g_media_volume_observer) {
+    g_media_volume_observer(web_contents(), player_volumes_.Heard());
+  }
+}
+
 void DesktopTabObserver::NoteMediaVolume(content::WebContents* contents,
                                          const content::MediaPlayerId& id,
                                          double volume) {
   if (DesktopTabObserver* observer = FromWebContents(contents)) {
     observer->player_volumes_.Note(id, volume);
+    observer->NotifyMediaVolumeObserver();
     observer->ReportVolumeSoon();
   }
 }
@@ -546,6 +559,7 @@ void DesktopTabObserver::NoteMediaVolume(content::WebContents* contents,
 void DesktopTabObserver::MediaStartedPlaying(const MediaPlayerInfo& info,
                                              const content::MediaPlayerId& id) {
   player_volumes_.Start(id, info.has_audio);
+  NotifyMediaVolumeObserver();
   ReportVolumeSoon();
 }
 
@@ -553,6 +567,7 @@ void DesktopTabObserver::MediaStoppedPlaying(const MediaPlayerInfo&,
                                              const content::MediaPlayerId& id,
                                              MediaStoppedReason) {
   player_volumes_.Stop(id);
+  NotifyMediaVolumeObserver();
   ReportVolumeSoon();
 }
 
@@ -560,11 +575,13 @@ void DesktopTabObserver::MediaMetadataChanged(
     const MediaPlayerInfo& info,
     const content::MediaPlayerId& id) {
   player_volumes_.SetHasAudio(id, info.has_audio);
+  NotifyMediaVolumeObserver();
   ReportVolumeSoon();
 }
 
 void DesktopTabObserver::MediaDestroyed(const content::MediaPlayerId& id) {
   player_volumes_.Forget(id);
+  NotifyMediaVolumeObserver();
   ReportVolumeSoon();
 }
 

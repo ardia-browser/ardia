@@ -122,11 +122,20 @@ class DesktopTabObserver : public content::WebContentsObserver,
   void set_closed_by_host() { closed_by_host_ = true; }
   bool frozen() const { return frozen_; }
   void set_frozen(bool frozen) { frozen_ = frozen; }
+  using MediaVolumeObserver = void (*)(content::WebContents*,
+                                       std::optional<double>);
+  static void SetMediaVolumeObserver(MediaVolumeObserver observer);
+
   bool media_session_active() const { return media_session_sample_.active; }
   std::optional<content::MediaPlayerId> heard_player() const {
     return media_session_sample_.active ? shown_player_
                                         : player_volumes_.HeardPlayer();
   }
+  std::optional<content::MediaPlayerId> current_heard_player() const {
+    return shown_player_.has_value() ? shown_player_
+                                     : player_volumes_.HeardPlayer();
+  }
+  std::optional<double> heard_volume() const { return player_volumes_.Heard(); }
   bool media_session_playing() const {
     return media_session_sample_.active && media_session_sample_.playing;
   }
@@ -241,6 +250,7 @@ class DesktopTabObserver : public content::WebContentsObserver,
   static void NoteMediaVolume(content::WebContents* contents,
                               const content::MediaPlayerId& id,
                               double volume);
+  void NotifyMediaVolumeObserver();
   void ReportVolumeSoon();
   void UpdateNowPlaying();
   void EmitNowPlaying(

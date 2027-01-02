@@ -127,6 +127,7 @@
 #include "chrome/browser/ardia/ac_page_commands.h"
 #include "chrome/browser/ardia/ac_profile_deletion.h"
 #include "chrome/browser/ardia/ac_tab_info_shared.h"
+#include "chrome/browser/ardia/pip/ac_pip_linux_controls.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -761,6 +762,16 @@ class LinuxAppHost : public BrowserCollectionObserver,
         emit_bridge, ask, [](const BrowserWindowInterface* browser) {
           return TheHost().ParentOfBrowser(browser);
         });
+    g_ardia_pip_get_volume =
+        [](content::WebContents* contents) -> std::optional<double> {
+      const auto* tab =
+          contents ? ardia::desktop::DesktopTabObserver::FromWebContents(contents)
+                   : nullptr;
+      return tab ? tab->heard_volume() : std::nullopt;
+    };
+    g_ardia_pip_set_volume = &ardia::desktop::SetDesktopMediaVolume;
+    ardia::desktop::DesktopTabObserver::SetMediaVolumeObserver(
+        &NotifyArdiaPictureInPictureVolumeChanged);
     if (IsRunningOnWayland()) {
       WaylandHooks hooks;
       hooks.after_dispatch = &LinuxAppHost::OnWaylandDispatched;
@@ -783,6 +794,9 @@ class LinuxAppHost : public BrowserCollectionObserver,
       ardia::desktop::UninstallDesktopExternalApps();
       ardia::desktop::UninstallDesktopExtensionSidePanel();
       ardia::desktop::UninstallDesktopExtensionRequests();
+      ardia::desktop::DesktopTabObserver::SetMediaVolumeObserver(nullptr);
+      g_ardia_pip_get_volume = nullptr;
+      g_ardia_pip_set_volume = nullptr;
       ac_engine_set_event_sink(nullptr, nullptr);
       event_sink_ = nullptr;
       event_sink_context_ = nullptr;
@@ -837,6 +851,9 @@ class LinuxAppHost : public BrowserCollectionObserver,
     ardia::desktop::UninstallDesktopExternalApps();
     ardia::desktop::UninstallDesktopExtensionSidePanel();
     ardia::desktop::UninstallDesktopExtensionRequests();
+    ardia::desktop::DesktopTabObserver::SetMediaVolumeObserver(nullptr);
+    g_ardia_pip_get_volume = nullptr;
+    g_ardia_pip_set_volume = nullptr;
     ac_engine_set_event_sink(nullptr, nullptr);
     event_sink_ = nullptr;
     event_sink_context_ = nullptr;

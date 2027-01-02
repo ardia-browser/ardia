@@ -2306,6 +2306,7 @@ class DesktopTabObserver {
   void SendZoom(bool) {}
   void NoteNavigation() { ++note_navigation_calls_; }
   std::optional<content::MediaPlayerId> heard_player() const { return heard_player_; }
+  std::optional<content::MediaPlayerId> current_heard_player() const { return heard_player_; }
   bool media_session_active() const { return media_active_; }
   bool media_session_playing() const { return media_active_ && media_playing_; }
   bool media_session_has_video() const { return media_active_ && media_has_video_; }

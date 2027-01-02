@@ -201,6 +201,10 @@ void ArdiaProgressBar::SetChangedCallback(base::RepeatingClosure changed) {
   changed_ = std::move(changed);
 }
 
+void ArdiaProgressBar::SetTickCallback(base::RepeatingClosure tick) {
+  tick_ = std::move(tick);
+}
+
 void ArdiaProgressBar::SetTrack(float left, float right) {
   track_ = std::make_pair(left, right);
 }
@@ -217,6 +221,9 @@ void ArdiaProgressBar::Place(const gfx::Size& window_size) {
 void ArdiaProgressBar::RepaintIfDrawn() {
   if (IsDrawn()) {
     SchedulePaint();
+    if (tick_) {
+      tick_.Run();
+    }
   }
 }
 

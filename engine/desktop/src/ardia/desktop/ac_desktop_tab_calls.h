@@ -73,6 +73,7 @@ bool WakeDesktopTabIfSleeping(content::WebContents* contents);
 bool TryHandleDesktopMediaCommand(content::WebContents* contents,
                                   std::string_view action,
                                   std::optional<double> seconds);
+bool SetDesktopMediaVolume(content::WebContents* contents, double volume);
 bool HasLiveDesktopFrame(content::WebContents* contents,
                          const base::DictValue& args);
 void RunDesktopMediaCommand(content::WebContents* contents,

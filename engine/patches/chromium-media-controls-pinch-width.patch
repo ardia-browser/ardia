@@ -1,0 +1,33 @@
+A video's native controls stay as wide as the video after a pinch zoom on a page whose body or root has overflow-x
+hidden or clip (#1086).
+
+LayoutMedia::ComputePanelWidth() shortens the controls when a video runs past the right edge of a page that can't scroll
+sideways. It compared the video's corners, which are in layout space, with the visual viewport's width, which shrinks
+as the page is pinched, so a 559 px video got 183 px controls at a scale of 1.7. It now compares them with the layout
+viewport's width. The two widths are equal at a scale of 1, so a video cut off by the page still gets shortened controls
+(crbug.com/771379).
+
+Removable when ComputePanelWidth() stops reading the visual viewport.
+
+--- a/third_party/blink/renderer/core/layout/layout_media.cc
++++ b/third_party/blink/renderer/core/layout/layout_media.cc
+@@ -33,6 +33,7 @@
+ #include "third_party/blink/renderer/core/html/media/media_controls.h"
+ #include "third_party/blink/renderer/core/layout/layout_view.h"
+ #include "third_party/blink/renderer/core/page/page.h"
++#include "third_party/blink/renderer/core/paint/paint_layer_scrollable_area.h"
+ 
+ namespace blink {
+ 
+@@ -138,7 +139,10 @@
+ 
+   // TODO(crbug.com/771379): This code assumes the video is in the main frame.
+   // On desktop, this will include scrollbars when they stay visible.
+-  const LayoutUnit visible_width(page->GetVisualViewport().VisibleWidth());
++  const PaintLayerScrollableArea* layout_viewport = page_view->LayoutViewport();
++  if (!layout_viewport)
++    return media_rect.Width();
++  const LayoutUnit visible_width(layout_viewport->VisibleWidth());
+   // The bottom left corner of the video.
+   const gfx::PointF bottom_left_point(
+       LocalToAbsolutePoint(gfx::PointF(media_rect.X(), media_rect.Bottom()),

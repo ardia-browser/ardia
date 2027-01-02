@@ -31,6 +31,7 @@ pub const SHARE: &str = "share:";
 pub const DEVICE: &str = "dev:";
 pub const DEVICE_TABS: &str = "tabs:";
 pub const PROFILE: &str = "prof:";
+pub const PROFILE_ICON: &str = "pico:";
 pub const PROFILE_THEME: &str = "pth:";
 pub const PROFILE_TOP_APPS: &str = "pta:";
 pub const PROFILE_OPEN_TABS: &str = "ptab:";
@@ -605,6 +606,7 @@ fn app_adapter_list(cx: &CycleContext) -> Vec<Box<dyn Adapter>> {
         list.push(from_session(settings::adapter(cx)));
     }
     list.push(Box::new(app::SharedDataAdapter::new(cx)));
+    list.push(from_session(Box::new(app::ProfileIcons(cx.clone()))));
     list.push(from_session(Box::new(app::ProfilesAdapter::new(cx))));
     list.push(from_session(Box::new(app::ProfileThemesAdapter::new(cx))));
     list.push(from_session(Box::new(app::ProfileFlagAdapter::top_apps(

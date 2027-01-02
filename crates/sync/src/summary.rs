@@ -418,9 +418,9 @@ fn summarize(
     view.remote_profiles = app
         .visible(PROFILE)
         .iter()
-        .filter_map(|(key, value)| {
+        .filter_map(|(key, _)| {
             let sync_id = record_id(PROFILE, key).to_owned();
-            let record = links::profile_record(Some(value))?;
+            let record = links::remote_profile_record(scopes, &sync_id)?;
             if doc.joining
                 || linked.contains(&sync_id)
                 || links::being_removed(doc, scopes, state, &sync_id)

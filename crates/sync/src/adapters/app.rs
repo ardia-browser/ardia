@@ -1,3 +1,8 @@
+mod icons;
+
+pub use icons::ProfileIcons;
+pub(crate) use icons::icon_value;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -302,7 +307,7 @@ impl Adapter for ProfilesAdapter {
             record.insert("c".into(), Value::String(profile.color.key().to_owned()));
             record.insert(
                 "i".into(),
-                profile.icon.clone().map_or(Value::Null, Value::String),
+                icons::legacy_value(cx, &link.sync_id, profile.icon.as_deref()),
             );
             if id.as_str() == DEFAULT_PROFILE_ID {
                 record.insert("d".into(), Value::Bool(true));
@@ -352,7 +357,11 @@ impl Adapter for ProfilesAdapter {
             let synced_color = ProfileColor::from_key(&record.c);
             let mut patch = ProfilePatch {
                 name: Some(record.n.clone()),
-                icon: Some(record.i),
+                icon: records
+                    .record(&format!("{}{}", super::PROFILE_ICON, link.sync_id))
+                    .and_then(|r| icon_value(&r.v))
+                    .is_none()
+                    .then_some(record.i),
                 ..ProfilePatch::default()
             };
             if legacy.is_some() || !themed.contains(&id) {

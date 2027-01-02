@@ -392,6 +392,14 @@ public nonisolated final class LiveLibrarySource: LibrarySource {
     actions.spaces()
   }
 
+  public func iconChoices(query: String) -> [(icon: String, title: String)] {
+    spaceIconChoices(query: query).map { ($0.icon, $0.title) }
+  }
+
+  public func setSpaceIcon(id: String, icon: String?) async -> Bool {
+    await actions.setSpaceIcon(id, icon)
+  }
+
   public func syncNow() async {
     await runtime.runSyncCycle()
   }
@@ -403,6 +411,7 @@ public struct LibraryActions: Sendable {
   public var retryPrivateDownload: @MainActor @Sendable (String) -> Bool
   public var bookmarks: @MainActor @Sendable () -> [ViewBookmark]?
   public var spaces: @MainActor @Sendable () -> SpacesState
+  public var setSpaceIcon: @MainActor @Sendable (String, String?) async -> Bool
   public var privateDownloads: @MainActor @Sendable () -> [DownloadItem]
   public var removePrivateDownloads: @MainActor @Sendable ([String]) -> Set<String>
 
@@ -412,6 +421,7 @@ public struct LibraryActions: Sendable {
     retryPrivateDownload: @escaping @MainActor @Sendable (String) -> Bool = { _ in false },
     bookmarks: @escaping @MainActor @Sendable () -> [ViewBookmark]? = { nil },
     spaces: @escaping @MainActor @Sendable () -> SpacesState,
+    setSpaceIcon: @escaping @MainActor @Sendable (String, String?) async -> Bool = { _, _ in false },
     privateDownloads: @escaping @MainActor @Sendable () -> [DownloadItem] = { [] },
     removePrivateDownloads: @escaping @MainActor @Sendable ([String]) -> Set<String> = { _ in [] }
   ) {
@@ -420,6 +430,7 @@ public struct LibraryActions: Sendable {
     self.retryPrivateDownload = retryPrivateDownload
     self.bookmarks = bookmarks
     self.spaces = spaces
+    self.setSpaceIcon = setSpaceIcon
     self.privateDownloads = privateDownloads
     self.removePrivateDownloads = removePrivateDownloads
   }

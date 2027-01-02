@@ -2719,6 +2719,14 @@
       ]
     },
     {
+      "id": "rust-sync-adapter:sync/src/adapters/app/icons.rs#ProfileIcons",
+      "source": "sync",
+      "guard": "Only a string or explicit null updates the icon on an enabled linked profile or its shared owner. Other profile fields are untouched.",
+      "checks": [
+        "crates/sync/src/adapters/app/icons.rs#impl Adapter for ProfileIcons"
+      ]
+    },
+    {
       "id": "rust-sync-adapter:sync/src/adapters/app.rs#ProfilesAdapter",
       "source": "sync",
       "guard": "Port of sync-adapter:profileAdapters.ts#profilesAdapter: profile records decoded before use",

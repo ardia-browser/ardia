@@ -27,6 +27,7 @@ public final class SyncCoordinator {
   public private(set) var pairing: SyncPairing?
   public private(set) var health = SyncHealth.off
   public private(set) var view: SyncView?
+  private var shownViewRevision: UInt64 = 0
   public private(set) var pending: UInt64 = 0
   public private(set) var isCycling = false
   public private(set) var isStopping = false
@@ -380,6 +381,7 @@ public final class SyncCoordinator {
         return
       }
       self.session = started.client
+      shownViewRevision = 0
       use(folder)
       if case .read(let snapshot) = started.cached {
         apply(view: snapshot.view, syncedAtMs: snapshot.syncedAtMs)
@@ -517,7 +519,7 @@ public final class SyncCoordinator {
       if cycle.chainSeen, pairing?.chainSeen == false {
         updatePairing(of: session.deviceId) { $0.chainSeen = true }
       }
-      if let snapshot = cycle.snapshot { apply(view: snapshot.view, syncedAtMs: snapshot.syncedAtMs) }
+      if let snapshot = cycle.snapshot { apply(view: snapshot.view, syncedAtMs: snapshot.syncedAtMs, revision: cycle.viewRevision) }
       switch cycle.status {
       case .ok:
         lastSyncedAtMs = Date().unixMilliseconds
@@ -752,6 +754,12 @@ public final class SyncCoordinator {
     if !notices.isEmpty { onReceivedTabs?(notices) }
     guard removalsDone else { return .removalsPending }
     return complete && saved ? .finished : .removalsDone
+  }
+
+  private func apply(view: SyncView, syncedAtMs: Int64?, revision: UInt64) {
+    guard revision > shownViewRevision else { return }
+    shownViewRevision = revision
+    apply(view: view, syncedAtMs: syncedAtMs)
   }
 
   private func apply(view: SyncView, syncedAtMs: Int64?) {
@@ -1032,6 +1040,14 @@ public final class SyncCoordinator {
     health = .off
     runtime.setSyncView(nil)
     onViewChanged?(nil)
+    return true
+  }
+
+  public func setSpaceIcon(id: String, icon: String?) async -> Bool {
+    guard let session, let saved = try? await session.setSpaceIcon(profile: id, icon: icon) else { return false }
+    guard self.session === session else { return true }
+    apply(view: saved.view, syncedAtMs: nil, revision: saved.viewRevision)
+    Task { await cycleNow() }
     return true
   }
 

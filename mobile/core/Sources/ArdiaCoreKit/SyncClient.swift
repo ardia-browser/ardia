@@ -49,6 +49,10 @@ public final class SyncClient: Sendable {
         try await coreCall { try await session.acknowledgeRemovals(removals: removals) }
     }
 
+    public func setSpaceIcon(profile: String, icon: String?) async throws(CoreError) -> SavedSpaceIcon {
+        try await coreCall { try await session.setSpaceIcon(profileSyncId: profile, icon: icon) }
+    }
+
     public func addBookmark(url: String, title: String, profile: String) async throws(CoreError) -> Bool {
         try await coreCall { try await session.addBookmark(url: url, title: title, profileSyncId: profile) }
     }

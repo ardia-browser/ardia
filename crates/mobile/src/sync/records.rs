@@ -81,10 +81,17 @@ pub struct SyncCycle {
     pub published: u64,
     pub changed: u64,
     pub chain_seen: bool,
+    pub view_revision: u64,
 }
 
-impl From<CycleOutcome> for SyncCycle {
-    fn from(outcome: CycleOutcome) -> Self {
+#[derive(Clone, uniffi::Record)]
+pub struct SavedSpaceIcon {
+    pub view: SyncView,
+    pub view_revision: u64,
+}
+
+impl SyncCycle {
+    pub(super) fn new(outcome: CycleOutcome, view_revision: u64) -> Self {
         Self {
             status: outcome.status,
             snapshot: outcome.snapshot.map(SyncSnapshot::from),
@@ -95,6 +102,7 @@ impl From<CycleOutcome> for SyncCycle {
             published: outcome.published,
             changed: outcome.changed,
             chain_seen: outcome.chain_seen,
+            view_revision,
         }
     }
 }

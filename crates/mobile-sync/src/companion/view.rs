@@ -539,7 +539,12 @@ pub fn build_view(scopes: &IndexMap<String, ScopeState>, me: &str) -> View {
                 sync_id: sync_id.clone(),
                 name: js::non_empty(js::field(p, "n")).unwrap_or_else(|| "Profile".into()),
                 color: js::non_empty(js::field(p, "c")),
-                icon: js::non_empty(js::field(p, "i")),
+                icon: js::non_empty(
+                    app.records
+                        .get(&format!("pico:{sync_id}"))
+                        .and_then(|r| r.v.get("i"))
+                        .or_else(|| js::field(p, "i")),
+                ),
                 is_default: default_id.as_deref() == Some(sync_id.as_str()),
                 theme: theme_of(app, sync_id, js::field(p, "th")),
                 send_targets: send_targets(own, me, &all_devices),

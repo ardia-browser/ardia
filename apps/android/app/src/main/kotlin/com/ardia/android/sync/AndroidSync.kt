@@ -375,6 +375,20 @@ class AndroidSync(
 
     val canSend: Boolean get() = session != null
 
+    fun setSpaceIcon(id: String, icon: String?, finished: (Boolean) -> Unit) {
+        scope.launch { finished(saveSpaceIcon(id, icon)) }
+    }
+
+    private suspend fun saveSpaceIcon(id: String, icon: String?): Boolean {
+        val current = session ?: return false
+        val saved = try { current.setSpaceIcon(id, icon) } catch (_: CoreException) { return false }
+        if (session === current) {
+            showView(saved.view, null, saved.viewRevision)
+            scope.launch { cycleNow() }
+        }
+        return true
+    }
+
     suspend fun send(url: String, title: String, toDeviceId: String, profileSyncId: String, key: String = UUID.randomUUID().toString().lowercase()): Boolean {
         val current = session ?: return false
         return try {
@@ -584,6 +598,7 @@ class AndroidSync(
             closeSession()
             began = started.session
             session = started.session
+            shownViewRevision = 0uL
             folder = opened
             val cached = started.cached
             cachedView = (cached as? CachedSyncView.Read)?.snapshot?.view
@@ -685,6 +700,7 @@ class AndroidSync(
             val local = io { LocalBrowsingBuilder.build(store, deviceName, fetchedDue) }
             val cycle = current.cycle(local, false, deadlineMs)
             if (session !== current) return
+            cycle.snapshot?.let { showView(it.view, it.syncedAtMs, cycle.viewRevision) }
             fetchedDue = cycle.visitsDue
             stateFlow.update { it.copy(pending = cycle.pending) }
             val pairing = stateFlow.value.pairing
@@ -693,7 +709,6 @@ class AndroidSync(
                     stateFlow.update { it.withChainSeen(pairing) }
                 }
             }
-            cycle.snapshot?.let { showView(it.view, it.syncedAtMs) }
             when (cycle.status) {
                 ChainStatus.OK -> {
                     val now = System.currentTimeMillis()
@@ -828,6 +843,14 @@ class AndroidSync(
             Log.w(TAG, "sync.removals.delete ${describe(error)}")
             false
         }
+    }
+
+    private var shownViewRevision = 0uL
+
+    private fun showView(view: SyncView, syncedAtMs: Long?, revision: ULong) {
+        if (revision <= shownViewRevision) return
+        shownViewRevision = revision
+        showView(view, syncedAtMs)
     }
 
     private fun showView(view: SyncView, syncedAtMs: Long?) {

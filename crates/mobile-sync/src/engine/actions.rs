@@ -1,4 +1,7 @@
-use super::{HistoryRemoval, ReceivedTab, SyncEngine, float};
+use super::{
+    CachedSnapshot, HistoryRemoval, LocalFile, ReceivedTab, Snapshot, SyncEngine, float,
+    write_sealed,
+};
 use crate::companion::{
     BookmarkInput, CompanionError, LoginInput, Mutation, ProfileKey, RemovalsDone, Saved,
     SendInput, SendState,
@@ -28,6 +31,41 @@ pub(super) fn saved(result: Result<Saved, CompanionError>) -> Result<(), SyncErr
 }
 
 impl SyncEngine {
+    pub(super) fn save_snapshot(&mut self, snapshot: &Snapshot) -> Result<(), SyncError> {
+        let written = serde_json::to_vec(snapshot)
+            .map_err(|e| SyncError::Sync(e.to_string()))
+            .and_then(|json| {
+                write_sealed(self.store.as_ref(), &self.keys, LocalFile::Snapshot, &json)
+            });
+        if written.is_err() {
+            self.companion.forget_view();
+            return Err(SyncError::CouldNotSave);
+        }
+        Ok(())
+    }
+
+    pub fn set_space_icon(
+        &mut self,
+        id: &str,
+        icon: Option<&str>,
+    ) -> Result<crate::companion::View, SyncError> {
+        self.check_live()?;
+        self.load()?;
+        let (result, _) =
+            self.with_host(|companion, host, now| companion.set_space_icon(id, icon, host, now));
+        mutated(result)?;
+        let state = self.companion.state().ok_or(SyncError::Refused)?;
+        let view = crate::companion::view::build_view(&state.scopes, &state.device);
+        let synced_at_ms = match self.cached_snapshot() {
+            CachedSnapshot::Read(previous) => previous.synced_at_ms,
+            _ => None,
+        };
+        let snapshot = Snapshot { view, synced_at_ms };
+        self.companion.forget_view();
+        let _ = self.save_snapshot(&snapshot);
+        Ok(snapshot.view)
+    }
+
     pub fn send(
         &mut self,
         url: &str,

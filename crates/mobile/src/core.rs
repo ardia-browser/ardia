@@ -132,6 +132,7 @@ pub struct OutboxReport {
 pub(crate) struct Inner {
     flight: Timeline,
     pub(crate) spaces: SpaceBook,
+    pub(crate) sync_views: std::sync::atomic::AtomicU64,
     pub(crate) worker: Worker,
     pub(crate) store: Arc<Store>,
     pub(crate) hub: Arc<EventHub>,
@@ -247,6 +248,7 @@ impl Core {
         let inner = Arc::new(Inner {
             flight: Timeline::new(),
             spaces: SpaceBook::default(),
+            sync_views: std::sync::atomic::AtomicU64::new(0),
             worker,
             store,
             hub,

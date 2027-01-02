@@ -1,4 +1,4 @@
-pub mod emoji;
+pub use browsing::{emoji, profile_symbols::PickerSymbol};
 pub mod symbols;
 
 use crate::primitives::{a11y::Accessible, tokens::typography::TextRole};
@@ -53,18 +53,6 @@ pub mod tokens {
             0.0
         };
         PAD * 2.0 + HAIRLINE * 2.0 + TOP_ROW + GAP + GRID_HEIGHT + GAP + JUMP_BOX + actions
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PickerSymbol {
-    pub name: &'static str,
-    pub title: &'static str,
-}
-
-impl PickerSymbol {
-    pub const fn new(name: &'static str, title: &'static str) -> Self {
-        PickerSymbol { name, title }
     }
 }
 

@@ -330,6 +330,180 @@ fn the_macs_rust_sync_applies_what_the_phone_wrote() {
     );
 }
 
+#[test]
+fn phone_space_icon_edits_preserve_concurrent_desktop_profile_changes() {
+    use state::actions::ProfilePatch;
+    const ICON_PHONE: &str = "iphonecccccccccccccccccccc";
+    for desktop_first in [true, false] {
+        let (folder, mac) = paired_mac();
+        let mut phone = Phone::pair(&mac, folder.path(), ICON_PHONE);
+        phone.cycle();
+        let id = sync_id_of(&mac);
+        let profile = ProfileId::default_profile();
+        let edit = |patch| {
+            mac.store
+                .dispatch(Action::UpdateProfile {
+                    profile: profile.clone(),
+                    patch,
+                })
+                .unwrap();
+        };
+        assert!(phone.engine.set_space_icon("missing", None).is_err());
+        let profile_record = || {
+            mac.engine.inner.lock().scopes[super::APP_SCOPE].records[&format!("prof:{id}")].clone()
+        };
+        let original = profile_record();
+        phone.engine.set_space_icon(&id, Some("🎨")).unwrap();
+        phone.cycle();
+        mac_cycles(&mac, 3);
+        assert_eq!(profile_record(), original);
+        for icon in [Some("🚀"), Some("symbol:house.fill"), None] {
+            let local = phone.engine.set_space_icon(&id, icon).unwrap();
+            assert_eq!(
+                local
+                    .profiles
+                    .iter()
+                    .find(|p| p.sync_id == id)
+                    .unwrap()
+                    .icon
+                    .as_deref(),
+                icon
+            );
+            let mobile_sync::CachedSnapshot::Read(snapshot) = phone.engine.cached_snapshot() else {
+                panic!("missing saved view")
+            };
+            assert_eq!(snapshot.view, local);
+            let name = format!("Work {}", icon.unwrap_or("plain"));
+            edit(ProfilePatch {
+                name: Some(name.clone()),
+                color: Some(theme::ProfileColor::Green),
+                ..Default::default()
+            });
+            if desktop_first {
+                mac_cycles(&mac, 1);
+            }
+            phone.cycle();
+            mac_cycles(&mac, 2);
+            let state = mac.store.snapshot();
+            let current = &state.profiles[&profile];
+            assert_eq!(current.name, name);
+            assert_eq!(current.color.preset(), theme::ProfileColor::Green);
+            assert_eq!(current.icon.as_deref(), icon);
+            let remote = phone
+                .view()
+                .profiles
+                .into_iter()
+                .find(|p| p.sync_id == id)
+                .unwrap();
+            assert_eq!(remote.name, name);
+            assert_eq!(remote.icon.as_deref(), icon);
+        }
+        edit(ProfilePatch {
+            icon: Some(Some("🌙".into())),
+            ..Default::default()
+        });
+        mac_cycles(&mac, 2);
+        assert_eq!(
+            phone
+                .view()
+                .profiles
+                .iter()
+                .find(|p| p.sync_id == id)
+                .unwrap()
+                .icon
+                .as_deref(),
+            Some("🌙")
+        );
+    }
+}
+
+#[test]
+fn the_first_phone_icon_does_not_displace_a_pending_desktop_edit() {
+    let (folder, mac) = paired_mac();
+    let mut phone = Phone::pair(&mac, folder.path(), "iconfirstaaaaaaaaaaaaaaaaa");
+    phone.cycle();
+    let id = sync_id_of(&mac);
+    let profile = ProfileId::default_profile();
+    let before = mac.store.snapshot();
+    phone.engine.set_space_icon(&id, Some("🎨")).unwrap();
+    phone.cycle();
+    let later = state::store::now_ms() + 1_000;
+    let device = mac.engine.published().device_id.unwrap();
+    mac.engine.inner.lock().clock = Some(state::sync_engine::Clock::with_clock(
+        &device,
+        None,
+        Arc::new(move || later),
+    ));
+    mac.store
+        .dispatch(Action::UpdateProfile {
+            profile: profile.clone(),
+            patch: state::actions::ProfilePatch {
+                icon: Some(Some("🌙".into())),
+                ..Default::default()
+            },
+        })
+        .unwrap();
+    mac_cycles(&mac, 2);
+    let after = mac.store.snapshot();
+    assert_eq!(
+        after.profiles[&profile].name,
+        before.profiles[&profile].name
+    );
+    assert_eq!(
+        after.profiles[&profile].color,
+        before.profiles[&profile].color
+    );
+    assert_eq!(after.profiles[&profile].icon.as_deref(), Some("🌙"));
+    assert_eq!(phone.view().profiles[0].icon.as_deref(), Some("🌙"));
+}
+
+#[test]
+fn a_desktop_icon_edit_made_while_the_first_phone_icon_arrives_is_kept() {
+    for (chosen, synced) in [(Some("🌙"), "🌙"), (None, "🎨")] {
+        let (folder, mac) = paired_mac();
+        let mut phone = Phone::pair(&mac, folder.path(), "iconduringaaaaaaaaaaaaaaaa");
+        phone.cycle();
+        mac_cycles(&mac, 2);
+        let key = format!("pico:{}", sync_id_of(&mac));
+        let profile = ProfileId::default_profile();
+        {
+            let mut inner = mac.engine.inner.lock();
+            let app = inner.scopes.get_mut(super::APP_SCOPE).unwrap();
+            let stamp = state::sync_engine::Clock::with_clock(
+                "iconduringaaaaaaaaaaaaaaaa",
+                None,
+                Arc::new(|| state::store::now_ms() - 1_000),
+            )
+            .tick();
+            app.put_record(
+                &key,
+                state::sync_engine::SyncRecord {
+                    h: stamp,
+                    v: serde_json::json!({"i":"🎨"}),
+                    o: ("iconduringaaaaaaaaaaaaaaaa".to_owned(), 99),
+                },
+            );
+            app.unapplied.push(key.clone());
+        }
+        if let Some(icon) = chosen {
+            mac.store
+                .dispatch(Action::UpdateProfile {
+                    profile: profile.clone(),
+                    patch: state::actions::ProfilePatch {
+                        icon: Some(Some(icon.into())),
+                        ..Default::default()
+                    },
+                })
+                .unwrap();
+        }
+        mac_cycles(&mac, 2);
+        let state = mac.store.snapshot();
+        assert_eq!(state.profiles[&profile].icon.as_deref(), Some(synced));
+        let app = &mac.engine.inner.lock().scopes[super::APP_SCOPE];
+        assert_eq!(app.records[&key].v, serde_json::json!({ "i": synced }));
+    }
+}
+
 fn named(mac: &Node, name: &str) -> ProfileId {
     let state = mac.store.snapshot();
     let found = state.profiles.iter().find(|(_, p)| p.name == name);

@@ -20,5 +20,12 @@ public protocol LibrarySource: AnyObject, Sendable {
   func cancelDownload(id: String) async throws
   func retryDownload(id: String) async throws
   func spaces() async -> SpacesState
+  func iconChoices(query: String) -> [(icon: String, title: String)]
+  func setSpaceIcon(id: String, icon: String?) async -> Bool
   func syncNow() async
+}
+
+extension LibrarySource {
+  public func iconChoices(query: String) -> [(icon: String, title: String)] { [] }
+  public func setSpaceIcon(id: String, icon: String?) async -> Bool { false }
 }

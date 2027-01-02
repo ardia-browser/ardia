@@ -15,7 +15,8 @@ use state::{BrowserState, ProfileId};
 use theme::{ProfileColor, ProfileTheme};
 
 use super::adapters::{
-    DEVICE, PROFILE, PROFILE_OPEN_TABS, PROFILE_THEME, PROFILE_TOP_APPS, SHARE, record_id,
+    DEVICE, PROFILE, PROFILE_ICON, PROFILE_OPEN_TABS, PROFILE_THEME, PROFILE_TOP_APPS, SHARE,
+    record_id,
 };
 use super::host::SyncHost;
 use super::store::Scopes;
@@ -44,8 +45,7 @@ pub fn profile_record(value: Option<&Value>) -> Option<ProfileRecord> {
     let c = v.get("c")?.as_str()?.to_owned();
     let i = match v.get("i") {
         None | Some(Value::Null) => None,
-        Some(Value::String(s)) => Some(s.clone()),
-        Some(_) => return None,
+        Some(value) => Some(value.as_str()?.to_owned()),
     };
     let d = match v.get("d") {
         None => false,
@@ -72,7 +72,12 @@ fn app_value<'a>(scopes: &'a Scopes, key: &str) -> Option<&'a Value> {
 }
 
 pub fn remote_profile_record(scopes: &Scopes, sync_id: &str) -> Option<ProfileRecord> {
-    profile_record(app_value(scopes, &format!("{PROFILE}{sync_id}")))
+    let mut record = profile_record(app_value(scopes, &format!("{PROFILE}{sync_id}")))?;
+    let icon = app_value(scopes, &format!("{PROFILE_ICON}{sync_id}"));
+    if let Some(i) = icon.and_then(super::adapters::app::icon_value) {
+        record.i = i.as_str().map(str::to_owned);
+    }
+    Some(record)
 }
 
 fn shared_data_owner(scopes: &Scopes, sync_id: &str) -> Option<String> {
@@ -786,18 +791,15 @@ pub fn settle_theme_adoption(doc: &mut SyncDoc, app: Option<&ScopeState>, after_
 }
 
 fn removal_keys(sync_id: &str) -> Vec<String> {
-    let mut keys: Vec<String> = [
-        PROFILE,
-        SHARE,
-        PROFILE_THEME,
-        PROFILE_TOP_APPS,
-        PROFILE_OPEN_TABS,
+    vec![
+        format!("{PROFILE}{sync_id}"),
+        format!("{PROFILE_ICON}{sync_id}"),
+        format!("{SHARE}{sync_id}"),
+        format!("{PROFILE_THEME}{sync_id}"),
+        format!("{PROFILE_TOP_APPS}{sync_id}"),
+        format!("{PROFILE_OPEN_TABS}{sync_id}"),
+        theme_angle_key(sync_id),
     ]
-    .iter()
-    .map(|p| format!("{p}{sync_id}"))
-    .collect();
-    keys.push(theme_angle_key(sync_id));
-    keys
 }
 
 fn live_keys(app: Option<&ScopeState>, sync_id: &str) -> Map<String, Value> {

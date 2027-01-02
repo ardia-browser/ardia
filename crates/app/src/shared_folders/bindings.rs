@@ -57,7 +57,7 @@ pub struct SharedFolders {
     signatures: Mutex<HashMap<Ref, String>>,
     pub(crate) watcher: crate::folder_watch::FolderWatcher,
     pub(crate) plan: Mutex<Plan>,
-    file_unusable: bool,
+    unusable: Mutex<Option<Unusable>>,
     save_failed: std::sync::atomic::AtomicBool,
     mutations: Mutex<Mutations>,
     mutations_settled: Condvar,
@@ -108,7 +108,7 @@ impl SharedFolders {
         let loaded = load_folders(data_dir).inspect_err(|problem| {
             log::warn!("[shared-folders] {DOC} can't be used, so it stays as it is: {problem}");
         });
-        let file_unusable = loaded.is_err();
+        let unusable = loaded.as_ref().err().map(Unusable::new);
         Arc::new_cyclic(|me: &Weak<SharedFolders>| SharedFolders {
             data_dir: data_dir.to_path_buf(),
             location,
@@ -120,7 +120,7 @@ impl SharedFolders {
             signatures: Mutex::new(HashMap::new()),
             watcher: watcher_for(me.clone()),
             plan: Mutex::new(Plan::default()),
-            file_unusable,
+            unusable: Mutex::new(unusable),
             save_failed: std::sync::atomic::AtomicBool::new(false),
             mutations: Mutex::new(Mutations::default()),
             mutations_settled: Condvar::new(),
@@ -268,6 +268,52 @@ impl SharedFolders {
         state::settled::Settled::of(settled && stopped, !self.save_failed())
     }
 
+    pub(crate) fn unusable(&self) -> Option<String> {
+        let unusable = self.unusable.lock();
+        unusable.as_ref().map(|u| u.explain(&self.data_dir))
+    }
+
+    fn refuses_changes(&self) -> bool {
+        let unusable = self.unusable.lock();
+        if unusable.is_some() {
+            self.save_failed
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
+        unusable.is_some()
+    }
+
+    pub(crate) fn load_again_if_unusable(&self) {
+        let Some(_pass) = self.admit() else {
+            return;
+        };
+        let saving = self.saving.lock();
+        if self.unusable.lock().is_none() {
+            return;
+        }
+        let read = self.store.write_fenced(|| {
+            read_folders(&self.data_dir)?
+                .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "it is gone"))
+        });
+        match read {
+            Ok(folders) => {
+                *self.folders.lock() = folders;
+                let mut unusable = self.unusable.lock();
+                self.save_failed
+                    .store(false, std::sync::atomic::Ordering::Release);
+                *unusable = None;
+            }
+            Err(problem) => {
+                *self.unusable.lock() = Some(Unusable::new(&problem));
+                return;
+            }
+        }
+        drop(saving);
+        log::info!("[shared-folders] {DOC} can be used again");
+        self.rewatch();
+        self.sync_all(Duration::ZERO);
+        self.notify();
+    }
+
     pub(super) fn save_failed(&self) -> bool {
         self.save_failed.load(std::sync::atomic::Ordering::Acquire)
     }
@@ -317,7 +363,7 @@ impl SharedFolders {
                 between();
             }
         }
-        let saved = if self.file_unusable {
+        let saved = if self.unusable.lock().is_some() {
             Err(std::io::Error::other("the file on disk can't be used"))
         } else {
             save_folders(&self.data_dir, &folders, Some(&self.store))
@@ -390,9 +436,7 @@ impl SharedFolders {
         let Some(_pass) = self.admit() else {
             return false;
         };
-        if self.file_unusable {
-            self.save_failed
-                .store(true, std::sync::atomic::Ordering::Release);
+        if self.refuses_changes() {
             return false;
         }
         self.folders.lock().insert(
@@ -426,9 +470,7 @@ impl SharedFolders {
         let Some(_pass) = self.admit() else {
             return false;
         };
-        if self.file_unusable {
-            self.save_failed
-                .store(true, std::sync::atomic::Ordering::Release);
+        if self.refuses_changes() {
             return false;
         }
         let r = (profile.as_str().to_owned(), key.to_owned());

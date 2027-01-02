@@ -407,6 +407,12 @@ Each area is its own file in `control_ops`: `pins.rs`, `favicons.rs`, `shared_fo
   and Air Traffic also check the pinned groups saved for a profile with no open window. If a profile gains a shared
   folder while its deletion question is open, confirming answers `refused` and cancelling answers `{"deleted": false}`.
 
+  If `shared-folders.json` is there but can't be used (damaged with no good backup, unreadable, over the size limit, or
+  from a newer Ardia), the same writes answer `refused` and `sharedFolders.list` answers `failed`. The message names
+  the file, the problem and the fix. Ardia reads the file again every minute and goes back to normal once it loads. A
+  file that goes missing meanwhile counts as unusable until a restart; only a launch without the file means no folder
+  is shared.
+
   A command the window runs later is tried before it is handed over (`run_by_window`), so the answer is right, and is
   checked again when the window runs it (`checked_again_by_window`), in case another request changed the front tab. A
   task a method spawned is outside the check, so it needs its own `check_tab`. Deleting the group itself, from

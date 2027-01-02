@@ -11,7 +11,7 @@ use state::shared_folders::{BaseEntry, LocalEntry, group_name, local_folder};
 use state::{BrowserState, GroupId, IdGen, ProfileId, TabId, WindowId};
 use ui::host_data::SharedFolderState;
 
-use super::kit::{now, refused};
+use super::kit::{failed, now, refused};
 use super::schema;
 use super::table::{SocketMethod, method};
 use crate::control_methods::eligible_kind;
@@ -141,6 +141,7 @@ impl AppCoordinator {
 
 pub(crate) enum FolderGuard {
     Loading,
+    Unreadable(String),
     Ready(Arc<SharedFolders>),
     Unavailable,
 }
@@ -149,9 +150,16 @@ impl FolderGuard {
     pub(crate) fn new(c: &AppCoordinator) -> Self {
         let bridge = c.bridge.lock();
         match &bridge.shared_folders {
-            Some(folders) => Self::Ready(folders.clone()),
+            Some(folders) => Self::of(folders),
             None if bridge.sync_engine.is_none() && c.config.data_dir.is_some() => Self::Loading,
             None => Self::Unavailable,
+        }
+    }
+
+    pub(crate) fn of(folders: &Arc<SharedFolders>) -> Self {
+        match folders.unusable() {
+            Some(problem) => Self::Unreadable(problem),
+            None => Self::Ready(folders.clone()),
         }
     }
 
@@ -160,6 +168,7 @@ impl FolderGuard {
             Self::Loading => {
                 "Ardia is still checking shared folders. Please try again shortly.".into()
             }
+            Self::Unreadable(problem) => problem.clone(),
             _ => reason,
         }
     }
@@ -218,7 +227,7 @@ impl FolderGuard {
 
     pub(crate) fn protects(&self, s: &BrowserState, group: &GroupId) -> bool {
         match self {
-            Self::Loading => s
+            Self::Loading | Self::Unreadable(_) => s
                 .groups
                 .get(group)
                 .is_some_and(|g| g.pinned && g.parent_id.is_none()),
@@ -231,7 +240,7 @@ impl FolderGuard {
 
     fn protects_key(&self, profile: &ProfileId, key: &str) -> bool {
         match self {
-            Self::Loading => true,
+            Self::Loading | Self::Unreadable(_) => true,
             Self::Ready(folders) => folders.bound(profile, key).is_some(),
             Self::Unavailable => false,
         }
@@ -346,6 +355,9 @@ fn list(c: &AppCoordinator, _: u64, _: &Value) -> Result<Value, ControlError> {
     let Some(folders) = crate::sync_engine::ui_bridge::shared_folders(c) else {
         return Ok(json!([]));
     };
+    if let Some(problem) = folders.unusable() {
+        return Err(failed(problem));
+    }
     let s = now(c);
     let rows = folders
         .statuses()

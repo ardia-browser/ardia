@@ -319,3 +319,4 @@ fn the_ardia_command_refuses_to_replace_the_link_of_a_shared_tab() {
 
 mod command_tests;
 mod startup_tests;
+mod unusable_tests;

@@ -25,6 +25,31 @@ test("sync and its shared folders appear under one lock, so no reader sees sync 
   assert.deepEqual(writes, [], "set sync_engine and shared_folders together in install");
 });
 
+const SWALLOWED = /\b(?:load_folders|read_folders)\([^;]*?\)\s*\.(?:ok|unwrap_or\w*)\(/;
+const sharedFolders = (name) => production(read(`${app}/shared_folders/${name}.rs`));
+
+test("a shared folder list that can't be read never reads as a list without folders (#21293)", () => {
+  assert.match("load_folders(dir).unwrap_or_default()", SWALLOWED);
+  assert.match("read_folders(dir).ok()", SWALLOWED);
+  assert.doesNotMatch("read_folders(dir)?.unwrap_or_default()", SWALLOWED);
+  assert.deepEqual(rust(app).filter((path) => SWALLOWED.test(production(read(path)))), []);
+  const guard = production(read(GUARD));
+  assert.match(functionBody(guard, "new"), /Some\(folders\) => Self::of\(folders\)/);
+  assert.match(functionBody(guard, "of"), /match folders\.unusable\(\) \{\s*Some\(problem\) => Self::Unreadable\(problem\),\s*None => Self::Ready\(/);
+  assert.equal(guard.match(/Self::Ready\([^)]*\.clone\(\)\)/g)?.length, 1, "only FolderGuard::of says the list is ready");
+  for (const name of ["protects", "protects_key"]) assert.match(functionBody(guard, name), /Self::Loading \| Self::Unreadable\(_\) =>/, `${name} treats an unreadable list like one that hasn't loaded`);
+  assert.match(functionBody(guard, "list"), /folders\.unusable\(\)[\s\S]*\.statuses\(\)/);
+  const bindings = sharedFolders("bindings");
+  assert.match(functionBody(bindings, "new"), /let unusable = loaded\.as_ref\(\)\.err\(\)/);
+  assert.match(functionBody(bindings, "load_again_if_unusable"), /self\.saving\.lock\(\)[\s\S]*write_fenced\([\s\S]*\*self\.folders\.lock\(\) = folders;[\s\S]*\*unusable = None;/, "the folders are in place before the list counts as usable");
+  assert.match(functionBody(production(read(`${app}/shared_folders/bindings/rounds.rs`)), "run_rounds"), /let polls = unusable \|\|[\s\S]*load_again_if_unusable\(\)/);
+  const storage = sharedFolders("storage");
+  assert.match(functionBody(storage, "read_folders"), /ErrorKind::NotFound => return Ok\(None\),\s*Err\(error\) => return Err\(error\),/, "only a missing file is a fresh profile");
+  for (const name of ["folders_in", "folder_in"]) assert.doesNotMatch(functionBody(storage, name), /\bcontinue\b|\.flatten\(\)/, `${name} drops a damaged folder`);
+  const display = rust(app).filter((path) => /\bload_shared_folders\(/.test(production(read(path))));
+  assert.deepEqual(display, [`${app}/sync_status.rs`], "documents::load_shared_folders is empty for a damaged list, so it is only for display");
+});
+
 const DISPATCH = `${app}/coordinator/dispatch.rs`;
 const LATE_WRITERS = ["downloads", "focus", "handoff", "history", "offscreen", "profiles", "windows"];
 const gated = (body, write) => {

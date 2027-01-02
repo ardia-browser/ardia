@@ -1335,3 +1335,27 @@ fn a_confluence_account_saved_with_http_fetches_nothing_and_asks_to_connect_agai
     hub.refresh_folder("lf", true);
     assert_eq!(hub.status_text("lf"), "Updated just now");
 }
+
+#[test]
+fn a_no_op_update_leaves_the_snapshot_and_observers_alone() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let dir = tempfile::tempdir().expect("dir");
+    let hub = hub_with(dir.path(), github_stub(), None);
+    let changes = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&changes);
+    hub.subscribe(Arc::new(move || {
+        observed.fetch_add(1, Ordering::Relaxed);
+    }));
+    let before = hub.snapshot();
+    hub.update(false, |_| {});
+    let after = hub.snapshot();
+    assert!(
+        Arc::ptr_eq(&before, &after),
+        "a no-op LiveHub::update must keep the previous Arc<LiveState>"
+    );
+    assert_eq!(
+        changes.load(Ordering::Relaxed),
+        0,
+        "a no-op LiveHub::update must not notify observers"
+    );
+}

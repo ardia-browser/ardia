@@ -274,7 +274,9 @@ pub fn command(
 }
 
 #[derive(Default)]
-struct Feeds(Vec<Weak<LiveFeed>>);
+struct Feeds {
+    entries: Vec<(Weak<state::live::LiveState>, Weak<LiveFeed>)>,
+}
 
 impl gpui::Global for Feeds {}
 
@@ -288,23 +290,32 @@ pub fn for_host(host: &dyn UiHost, cx: &mut gpui::App) -> Option<Arc<LiveFeed>> 
     let source = Arc::downgrade(&live);
     if let Some(feeds) = cx.try_global::<Feeds>()
         && let Some(feed) = feeds
-            .0
+            .entries
             .iter()
-            .filter_map(Weak::upgrade)
-            .find(|feed| feed.source.ptr_eq(&source))
+            .find(|(src, _)| src.ptr_eq(&source))
+            .and_then(|(_, feed)| feed.upgrade())
     {
         return Some(feed);
     }
-    let folders = live
+    let folders: Vec<(Folder, FolderData)> = live
         .folder_order
         .iter()
         .filter_map(|id| live.folders.get(id))
         .map(|f| (folder(f), folder_data(&live, f, None)))
         .collect();
-    let feed = Arc::new(LiveFeed { source, folders });
+    let reused = cx.try_global::<Feeds>().and_then(|feeds| {
+        feeds
+            .entries
+            .iter()
+            .filter_map(|(_, feed)| feed.upgrade())
+            .find(|feed| feed.folders == folders)
+    });
+    let feed = reused.unwrap_or_else(|| Arc::new(LiveFeed { folders }));
     let feeds = cx.default_global::<Feeds>();
-    feeds.0.retain(|entry| entry.strong_count() != 0);
-    feeds.0.push(Arc::downgrade(&feed));
+    feeds
+        .entries
+        .retain(|(src, feed)| src.strong_count() != 0 && feed.strong_count() != 0);
+    feeds.entries.push((source, Arc::downgrade(&feed)));
     Some(feed)
 }
 
@@ -382,6 +393,45 @@ mod tests {
                 }
             )
             .is_some_and(|m| matches!(m, Msg::Menu(Some(_))))
+        );
+    }
+
+    #[gpui::test]
+    fn for_host_reuses_the_feed_when_unrelated_live_state_changes(cx: &mut gpui::TestAppContext) {
+        let host = crate::mock::MockUiHost::fresh();
+        let mut live = LiveState::default();
+        let id = live.create_folder(
+            "lf".into(),
+            "default",
+            LiveFolderKind::PullRequests,
+            None,
+            0,
+        );
+        host.set_live(live.clone());
+        let first = cx
+            .update(|cx| for_host(host.as_ref(), cx))
+            .expect("feed exists for staged live state");
+
+        let mut unrelated = live.clone();
+        unrelated.dismissed_alerts.push("meeting-1".into());
+        host.set_live(unrelated);
+        let second = cx
+            .update(|cx| for_host(host.as_ref(), cx))
+            .expect("feed exists after unrelated update");
+        assert!(
+            Arc::ptr_eq(&first, &second),
+            "an unrelated LiveState change must reuse the same Arc<LiveFeed> so the sidebar stays cached"
+        );
+
+        let mut changed = live;
+        changed.folders.get_mut(&id).unwrap().name = "Renamed".into();
+        host.set_live(changed);
+        let third = cx
+            .update(|cx| for_host(host.as_ref(), cx))
+            .expect("feed exists after folder change");
+        assert!(
+            !Arc::ptr_eq(&first, &third),
+            "a real folder change must produce a fresh LiveFeed"
         );
     }
 }

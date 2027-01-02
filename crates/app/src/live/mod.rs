@@ -259,43 +259,49 @@ impl LiveHub {
     }
 
     pub fn update<R>(&self, persist: bool, change: impl FnOnce(&mut LiveState) -> R) -> R {
-        let out = {
+        let (out, changed) = {
             let mut guard = self.state.lock();
-            let before_accounts = guard.accounts.clone();
-            let before_folders = guard.folders.clone();
+            let before = Arc::clone(&guard);
             let state = Arc::make_mut(&mut guard);
             let out = change(state);
-            if state.accounts != before_accounts {
-                for src in [
-                    LiveSourceId::Github,
-                    LiveSourceId::Bitbucket,
-                    LiveSourceId::Notion,
-                    LiveSourceId::Confluence,
-                    LiveSourceId::Gdrive,
-                ] {
-                    if state.accounts.get(&src) != before_accounts.get(&src) {
-                        self.bump_source_gen(src);
+            if *state == *before {
+                *guard = before;
+                (out, false)
+            } else {
+                if state.accounts != before.accounts {
+                    for src in [
+                        LiveSourceId::Github,
+                        LiveSourceId::Bitbucket,
+                        LiveSourceId::Notion,
+                        LiveSourceId::Confluence,
+                        LiveSourceId::Gdrive,
+                    ] {
+                        if state.accounts.get(&src) != before.accounts.get(&src) {
+                            self.bump_source_gen(src);
+                        }
                     }
+                    self.next_auto_at.lock().retain(|id, _| {
+                        state.folders.get(id).is_some_and(|f| {
+                            f.sources
+                                .iter()
+                                .all(|src| state.accounts.get(src) == before.accounts.get(src))
+                        })
+                    });
+                } else if state.folders != before.folders {
+                    let mut next_auto = self.next_auto_at.lock();
+                    next_auto.retain(|id, _| {
+                        state
+                            .folders
+                            .get(id)
+                            .is_some_and(|f| before.folders.get(id) == Some(f))
+                    });
                 }
-                self.next_auto_at.lock().retain(|id, _| {
-                    state.folders.get(id).is_some_and(|f| {
-                        f.sources
-                            .iter()
-                            .all(|src| state.accounts.get(src) == before_accounts.get(src))
-                    })
-                });
-            } else if state.folders != before_folders {
-                let mut next_auto = self.next_auto_at.lock();
-                next_auto.retain(|id, _| {
-                    state
-                        .folders
-                        .get(id)
-                        .is_some_and(|f| before_folders.get(id) == Some(f))
-                });
+                (out, true)
             }
-            out
         };
-        self.changed(persist);
+        if changed {
+            self.changed(persist);
+        }
         out
     }
 

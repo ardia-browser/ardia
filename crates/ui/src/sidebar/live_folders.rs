@@ -233,7 +233,9 @@ impl RenderOnce for CompletingRow {
             let t = (elapsed - delay).as_secs_f64() / LIVE_FOLD.as_secs_f64();
             1.0 - ease_out_cubic(t) as f32
         };
-        if fold > 0.0 {
+        if elapsed < delay {
+            crate::primitives::ambient::recheck(window.current_view(), delay - elapsed, window, cx);
+        } else if fold > 0.0 {
             window.request_animation_frame();
         }
         div()
@@ -1223,7 +1225,6 @@ pub fn live_folder_block(
 
 #[derive(Debug, Default)]
 pub struct LiveFeed {
-    pub(crate) source: std::sync::Weak<state::live::LiveState>,
     pub folders: Vec<(Folder, FolderData)>,
 }
 
@@ -1790,6 +1791,7 @@ mod ui_tests {
         visual.run_until_parked();
         for _ in 0..30 {
             motion_clock::advance(Duration::from_millis(25));
+            visual.executor().advance_clock(Duration::from_millis(25));
             visual.update(|window, cx| window.simulate_next_frame(cx));
             visual.run_until_parked();
         }

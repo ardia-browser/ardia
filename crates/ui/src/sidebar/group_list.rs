@@ -1063,7 +1063,8 @@ fn group_block(
                 return inherited;
             }
             let item = format!("group:{}", group.id);
-            let page = format!("{window}:{}", c.window.profile_id);
+            let profile = c.sections.profile.as_ref().unwrap_or(&c.window.profile_id);
+            let page = format!("{window}:{profile}");
             crate::primitives::virtual_list::band(&format!("sidebar-rows:{page}"), &item).or_else(
                 || crate::primitives::virtual_list::band(&format!("sidebar-pinned:{page}"), &item),
             )

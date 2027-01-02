@@ -259,3 +259,160 @@ fn a_layer_withdrawn_during_a_settle_gives_the_slide_back_to_the_sidebar(cx: &mu
     assert!(!pager::active(id));
     assert!(slides(&browser, cx).is_empty());
 }
+
+struct DummySlotView;
+
+impl gpui::Render for DummySlotView {
+    fn render(
+        &mut self,
+        _window: &mut gpui::Window,
+        _cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::Styled as _;
+        gpui::div().w_full().h(gpui::px(30.0))
+    }
+}
+
+#[gpui::test]
+fn a_keyed_tab_row_slot_inside_a_collapsed_group_keeps_swipe_layers(cx: &mut TestAppContext) {
+    use gpui::AppContext as _;
+    let _clock = SteppedClock::start();
+    let browser = two_pages_of_tiles(cx, true);
+    let home = browser.profile();
+    let work = browser.state().profile_order[1].clone();
+    browser.switch_profile(cx, &work);
+    let more_tab = browser.new_tab(cx, "http://127.0.0.1:9999/__ardia/more");
+    let other_tab = browser.new_tab(cx, "http://127.0.0.1:9999/other");
+    browser.act(
+        cx,
+        Action::SetPin {
+            tab: more_tab.clone(),
+            pin: Some(state::model::TabPin::Row),
+        },
+    );
+    browser.act(
+        cx,
+        Action::SetPin {
+            tab: other_tab.clone(),
+            pin: Some(state::model::TabPin::Row),
+        },
+    );
+    browser.act(
+        cx,
+        Action::CreateGroup {
+            tabs: vec![other_tab, more_tab.clone()],
+            name: "Settled".into(),
+        },
+    );
+    let group_id = browser
+        .state()
+        .sidebar_group_of(more_tab.as_str())
+        .expect("group created")
+        .id
+        .clone();
+    browser.act(
+        cx,
+        Action::UpdateGroup {
+            group: group_id,
+            patch: state::GroupPatch {
+                collapsed: Some(true),
+                ..Default::default()
+            },
+        },
+    );
+    let active_on_work = browser.new_tab(cx, "https://active.example/");
+    browser.activate_tab(cx, &active_on_work);
+
+    let slot_view = cx.update(|cx| cx.new(|_| DummySlotView));
+    let handle = cx.update(|cx| {
+        crate::chrome_slots::register(
+            crate::chrome_slots::view_contribution(
+                "t3-code",
+                crate::chrome_slots::SlotId::SidebarTabRow,
+                crate::chrome_slots::Composition::Replace,
+                slot_view.into(),
+            )
+            .for_key(more_tab.as_str().to_owned()),
+            cx,
+        )
+    });
+
+    browser.switch_profile(cx, &home);
+    browser.settle_rows(cx);
+    browser.redraw(cx);
+
+    swipe(&browser, cx, 0.0, ScrollPhase::Began);
+    for _ in 0..4 {
+        swipe(&browser, cx, -40.0, ScrollPhase::Changed);
+    }
+    assert_eq!(
+        slides(&browser, cx).len(),
+        2,
+        "a keyed SidebarTabRow hidden inside a collapsed group must keep both pages composited in swipe layers"
+    );
+    cx.update(|cx| handle.dispose(cx));
+    browser.remove_window(cx);
+
+    let expanded = two_pages_of_tiles(cx, true);
+    let home = expanded.profile();
+    expanded.create_profile(cx, "Other", None);
+    let order = expanded.state().profile_order.clone();
+    let other = order[2].clone();
+    expanded.switch_profile(cx, &other);
+    let more_tab = expanded.new_tab(cx, "http://127.0.0.1:9999/__ardia/more");
+    let other_tab = expanded.new_tab(cx, "http://127.0.0.1:9999/other");
+    expanded.act(
+        cx,
+        Action::SetPin {
+            tab: more_tab.clone(),
+            pin: Some(state::model::TabPin::Row),
+        },
+    );
+    expanded.act(
+        cx,
+        Action::SetPin {
+            tab: other_tab.clone(),
+            pin: Some(state::model::TabPin::Row),
+        },
+    );
+    expanded.act(
+        cx,
+        Action::CreateGroup {
+            tabs: vec![other_tab, more_tab.clone()],
+            name: "Settled".into(),
+        },
+    );
+    let active_on_other = expanded.new_tab(cx, "https://active.example/");
+    expanded.activate_tab(cx, &active_on_other);
+
+    let slot_view = cx.update(|cx| cx.new(|_| DummySlotView));
+    let handle = cx.update(|cx| {
+        crate::chrome_slots::register(
+            crate::chrome_slots::view_contribution(
+                "t3-code",
+                crate::chrome_slots::SlotId::SidebarTabRow,
+                crate::chrome_slots::Composition::Replace,
+                slot_view.into(),
+            )
+            .for_key(more_tab.as_str().to_owned()),
+            cx,
+        )
+    });
+
+    expanded.switch_profile(cx, &home);
+    expanded.settle_rows(cx);
+    expanded.redraw(cx);
+
+    swipe(&expanded, cx, 0.0, ScrollPhase::Began);
+    for _ in 0..4 {
+        swipe(&expanded, cx, -40.0, ScrollPhase::Changed);
+    }
+    assert_eq!(
+        slides(&expanded, cx).len(),
+        2,
+        "an expanded group with a keyed SidebarTabRow on another profile still keeps unaffected profiles composited in swipe layers"
+    );
+
+    cx.update(|cx| handle.dispose(cx));
+    expanded.remove_window(cx);
+}

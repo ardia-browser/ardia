@@ -1764,7 +1764,7 @@ fn pages(
         });
         let chrome = other_chrome.as_ref().unwrap_or(c);
         let can_snapshot = sliding
-            && !slots::page_requires_live_render(c.window.id.as_str())
+            && !slots::page_requires_live_render(chrome, &profile)
             && !c.ui.a11y_active
             && c.ui.rename.is_none()
             && !handle.has_pending_scroll()

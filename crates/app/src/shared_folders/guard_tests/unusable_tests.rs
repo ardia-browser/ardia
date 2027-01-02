@@ -266,12 +266,13 @@ fn no_order_of_failures_and_loads_passes_a_shared_folder_for_a_local_one() {
         if !seen.insert(model) {
             continue;
         }
-        let mut next: Vec<Step> = disks().map(Step::Put).collect();
-        next.extend([Step::LoadAgain, Step::Quit]);
-        if model.shares.is_none() || model.quit {
-            next.extend([Step::Share, Step::Unshare]);
-        }
-        left.extend(next.into_iter().map(|step| {
+        let refused = model.shares.is_none() || model.quit;
+        let changes = [Step::Share, Step::Unshare];
+        let next = disks()
+            .map(Step::Put)
+            .chain([Step::LoadAgain, Step::Quit])
+            .chain(changes.into_iter().filter(|_| refused));
+        left.extend(next.map(|step| {
             let steps = [steps.as_slice(), &[step]].concat();
             (first, steps)
         }));

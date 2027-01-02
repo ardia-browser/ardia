@@ -125,7 +125,7 @@
       "windows": "implemented",
       "linux": "implemented",
       "iphone": "implemented",
-      "android": "tracked:#20510"
+      "android": "implemented"
     },
     "history": {
       "title": "Browsing history",

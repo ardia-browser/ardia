@@ -1576,8 +1576,9 @@ plain rule, and what a rule can't fix is kept as structured data for whoever fix
   fingerprint is no longer in the flow proposes nothing); `--apply` writes them
   and drops those episodes. `--step n --selector <sel>`, `--step n --role <role> --name <name>` or `--patch
   file.json` (`{"steps": [{"seq": n, "candidates": [...], "fingerprint": {...}, "intent": "..."}]}`) set new
-  locators; `--clear` forgets the episodes. `--json` returns every episode whole, so a plugin can work out a fix for a
-  step no rule could and hand it back as a patch. A malformed patch (unknown fields, a repeated or missing `seq`,
+  locators. `--selector`, `--role` or `--name` without `--step`, `--role` without `--name` (or the reverse), and `--patch`
+  next to any of them or `--step` are usage errors that change nothing. `--clear` forgets the episodes. `--json`
+  returns every episode whole, so a plugin can work out a fix for a step no rule could and hand it back as a patch. A malformed patch (unknown fields, a repeated or missing `seq`,
   a candidate of an unknown kind) is a usage error before anything is read. A patch is refused whole (`heal_rejected`) when a candidate keys on
   a generated id (`ember123`, `:r4:`, a UUID, a long hex run, a mixed letter and digit run), a hashed class (`css-…`,
   `sc-…`, `jsx-…`, CSS-module and atomic class names), a far `nth-child`, or holds a value from one run: a param's

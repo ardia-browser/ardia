@@ -982,12 +982,17 @@ function episodeLine(episode: Json): string {
 function heal(root: string, args: string[], pageUrl: string | null): Result {
   const [options, positional] = parse(args, HEAL_FLAGS);
   if (positional.length !== 1) throw new Usage("Usage: ardia browse flow heal <name> [--apply] [--step n --selector s | --step n --role r --name n | --patch file.json] [--clear]");
+  const locator = ["selector", "role", "name"].find((key) => options[key] !== undefined);
+  const placed = options["step"] !== undefined ? "step" : locator;
+  if (options["patch"] !== undefined && placed !== undefined) throw new Usage(`flow heal takes --patch or --${placed}, not both`);
+  if (options["step"] === undefined && locator !== undefined) throw new Usage(`flow heal --${locator} needs --step <n>, the step to fix`);
+  if ((options["role"] !== undefined || options["name"] !== undefined) && !(options["role"] && options["name"])) throw new Usage("flow heal --role <role> and --name <name> go together");
   const name = positional[0] as string;
   const site = locate(root, name, options["site"] as string | undefined, pageUrl);
   const flow = load(root, site, name);
   const episodes = loadEpisodes(root, site, name);
   let patch = null;
-  if (options["patch"]) patch = parsePatch(readPatch(options["patch"] as string));
+  if (options["patch"] !== undefined) patch = parsePatch(readPatch(options["patch"] as string));
   else if (options["step"] !== undefined) {
     const seq = seqOf(options["step"] as string, "--step") as number;
     const role = options["role"] as string | undefined;

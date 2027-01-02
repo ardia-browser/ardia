@@ -217,7 +217,32 @@
     const handler = handlers[kind];
     if (handler) guard(handler)(fromJSON(json));
   };
+  const framePopup = window.crossOriginIsolated && (() => {
+    const root = self.origin + "/";
+    const startsWith = String.prototype.startsWith;
+    return (args) => args[1] === "_blank" && typeof args[0] === "string" &&
+      (args[0] === "about:blank" || apply(startsWith, args[0], [root]));
+  })();
+  const isBlankChild = guard((child, parent) =>
+    child.parent === parent && child.origin === parent.origin && child.location.href === "about:blank",
+  );
   if (!web) {
+    if (framePopup && isBlankChild(window, window.top)) {
+      guard(() => {
+        const parent = window.parent;
+        const parentOpen = Object.getOwnPropertyDescriptor(parent, "open")?.value;
+        const descriptor = Object.getOwnPropertyDescriptor(window, "open");
+        if (typeof parentOpen !== "function" || typeof descriptor?.value !== "function") return;
+        const activation = navigator.userActivation;
+        const isActive = activation && Object.getOwnPropertyDescriptor(Object.getPrototypeOf(activation), "isActive")?.get;
+        if (!isActive) return;
+        const open = asNative(descriptor.value, (native, receiver, args) => {
+          const fromFrame = receiver === window && framePopup(args) && apply(isActive, activation, []);
+          return apply(fromFrame ? parentOpen : native, receiver, args);
+        });
+        Object.defineProperty(window, "open", { ...descriptor, value: open });
+      })();
+    }
     const configureDisplayMedia = (config) => (config.displayMediaPicker ? installDisplayMedia() : restoreDisplayMedia());
     handlers.config = configureDisplayMedia;
     send("displayMediaHello", {});
@@ -2196,6 +2221,9 @@
         if (freshBlankWindow(opened)) click.openedWindow = opened;
       };
       const open = asNative(openDescriptor.value, (target, self, args) => {
+        if (isTop && framePopup && self != null && self !== window && framePopup(args) && isBlankChild(self, window)) {
+          return apply(target, self, args);
+        }
         guard(openedByUser)(args);
         const opened = apply(target, self, args);
         guard(openedBlankDuringClick)(args, opened, guard(seenBefore)(opened) !== false);

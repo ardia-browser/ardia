@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
 use std::time::Instant;
 
@@ -57,7 +57,7 @@ impl Drop for ActiveHistoryQuery {
             }
             bridge.history_query.release(&token)
                 && !app.is_shutting_down()
-                && has_waiting_history_profile(&bridge, &state, now)
+                && has_waiting_history_profile(&mut bridge, &state, now)
         };
         if wake {
             app.wake();
@@ -109,11 +109,45 @@ pub(super) fn mark_shared_engine_ready(
     }
 }
 
+pub(super) fn share_history_retries(bridge: &mut crate::coordinator::Bridge, state: &BrowserState) {
+    let bound = |owner: &ProfileId| {
+        !owner.is_incognito()
+            && state.profiles.contains_key(owner)
+            && bridge.profiles.engine_of(owner).is_some()
+    };
+    let mut retries = HashMap::new();
+    for (owner, load) in &bridge.history_loaded {
+        if let HistoryLoadState::RetryAt(at) = load
+            && bound(owner)
+        {
+            let deadline = retries.entry(state.engine_profile(owner)).or_insert(*at);
+            *deadline = (*deadline).max(*at);
+        }
+    }
+    if retries.is_empty() {
+        return;
+    }
+    for owner in state.profile_order.iter().filter(|owner| bound(owner)) {
+        if let Some(&at) = retries.get(&state.engine_profile(owner)) {
+            match bridge.history_loaded.get_mut(owner) {
+                None => {
+                    bridge
+                        .history_loaded
+                        .insert(owner.clone(), HistoryLoadState::RetryAt(at));
+                }
+                Some(HistoryLoadState::RetryAt(current)) => *current = at,
+                _ => {}
+            }
+        }
+    }
+}
+
 pub(super) fn has_waiting_history_profile(
-    bridge: &crate::coordinator::Bridge,
+    bridge: &mut crate::coordinator::Bridge,
     state: &BrowserState,
     now: Instant,
 ) -> bool {
+    share_history_retries(bridge, state);
     state.profile_order.iter().any(|profile| {
         !profile.is_incognito()
             && state.profiles.contains_key(profile)

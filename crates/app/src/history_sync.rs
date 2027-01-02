@@ -109,7 +109,7 @@ fn remove_range(history: &mut History, (since, until): ClearedRange) -> usize {
 use load::{is_history_load_due, next_due_load};
 use schedule::{
     ActiveHistoryQuery, has_waiting_history_profile, mark_shared_engine_ready,
-    ordered_history_profiles,
+    ordered_history_profiles, share_history_retries,
 };
 
 struct HistoryLoad {
@@ -231,7 +231,8 @@ impl HistoryLoad {
                 return;
             }
             (owns && matches!(result, Ok(ReplaceLibraryOutcome::Stale)))
-                || (!app.is_shutting_down() && has_waiting_history_profile(&bridge, &state, now))
+                || (!app.is_shutting_down()
+                    && has_waiting_history_profile(&mut bridge, &state, now))
         };
         if wake {
             app.wake();
@@ -447,6 +448,7 @@ impl AppCoordinator {
             {
                 return;
             }
+            share_history_retries(&mut bridge, &state);
             let loads = ordered
                 .iter()
                 .filter(|profile| bridge.profiles.engine_of(profile).is_some())

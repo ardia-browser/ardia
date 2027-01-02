@@ -2247,6 +2247,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
       if (Browser* shown = ardia::desktop::ShownBrowserIn(
               hosted_, extension_view_browsers_, parent, profile)) {
         linux_app::InheritWaylandViewport(browser, shown, parent);
+        SizeHiddenPage(browser);
       }
     }
     return browser;

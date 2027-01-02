@@ -1,9 +1,11 @@
 use gpui::TestAppContext;
 use state::model::Orientation;
+use state::platform::Platform;
 use state::settings::SettingsPatch;
 use state::{Action, PageUpdate};
 
 use super::support::{Browser, SteppedClock};
+use crate::window::caption_buttons::CAPTION_ROW_HEIGHT;
 
 fn told(browser: &Browser) -> [f64; 2] {
     let (_, dips) = browser
@@ -76,6 +78,38 @@ fn a_split_that_hides_the_bookmarks_bar_leaves_its_room_out_of_the_other_tabs(
     let slot = browser.host.measured_page_slots()[0].1;
     assert!(slot.height > whole[1], "a split draws without the bar");
     assert_eq!(told(&browser), whole);
+}
+
+#[gpui::test]
+fn a_split_in_a_narrow_window_leaves_the_row_of_window_buttons_to_the_other_tabs(
+    cx: &mut TestAppContext,
+) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open_on_with(cx, Platform::Windows, |host| host.enable_page_slots());
+    let left = browser.new_tab(cx, "https://left.test/");
+    let right = browser.new_tab(cx, "https://right.test/");
+    let top_at = |cx: &mut TestAppContext, width: f32| {
+        gpui::VisualTestContext::from_window(browser.handle.into(), cx)
+            .simulate_resize(gpui::size(gpui::px(width), gpui::px(700.0)));
+        browser.redraw(cx);
+        f32::from(browser.drawn(cx, "page").top())
+    };
+    let wide = top_at(cx, 1280.0);
+    let narrow = (16..45)
+        .rev()
+        .map(|step| step as f32 * 20.0)
+        .find(|width| top_at(cx, *width) > wide + CAPTION_ROW_HEIGHT - 1.0);
+    assert!(
+        narrow.is_some(),
+        "the window buttons get a row of their own"
+    );
+    let whole = told(&browser);
+    assert_eq!(page(&browser, cx), whole);
+    browser.split_tabs(cx, vec![left, right], Orientation::Horizontal);
+    browser.settle_split_motion(cx);
+    browser.redraw(cx);
+    assert_eq!(browser.host.measured_page_slots().len(), 2);
+    assert_eq!(told(&browser), whole, "a page alone still has that row");
 }
 
 #[gpui::test]

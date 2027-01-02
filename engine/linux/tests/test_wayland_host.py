@@ -129,6 +129,7 @@ class WaylandHostTests(unittest.TestCase):
         self.assertIn('IsRunningOnWayland()', create)
         self.assertRegex(create, r'ShownBrowserIn\(\s*hosted_, extension_view_browsers_, parent, profile\)')
         self.assertIn('InheritWaylandViewport(browser, shown, parent)', create)
+        self.assertRegex(create, r'InheritWaylandViewport\(browser, shown, parent\);\s*SizeHiddenPage\(browser\);')
         wayland = (LINUX / 'ac_linux_wayland_host.cc').read_text()
         self.assertRegex(wayland, r'if \(WaylandPageAttachedTo\(shown, parent\)\) \{\s*'
                                   r'ui::ArdiaWaylandHostedInheritViewport\(WidgetOf\(browser\), WidgetOf\(shown\)\)')

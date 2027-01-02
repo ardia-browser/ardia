@@ -474,6 +474,9 @@ impl Tx<'_> {
                         vec![id.clone()],
                         self.now,
                     );
+                    if gid != info.id {
+                        self.redirect_closed_members(entry, &info.id, &gid, &id);
+                    }
                     group.name = info.name.clone();
                     group.icon = info.icon.clone();
                     group.color = info.color;
@@ -492,6 +495,33 @@ impl Tx<'_> {
         self.activate(&id);
         self.reopened_into_emptied(&id);
         Ok(id)
+    }
+
+    fn redirect_closed_members(
+        &mut self,
+        entry: &ClosedTab,
+        old: &GroupId,
+        new: &GroupId,
+        first: &TabId,
+    ) {
+        let start = self
+            .s
+            .profile_index(&entry.window_id, &entry.tab.profile_id, first);
+        let closed = self.closed_mut();
+        let mut offset = 0;
+        for tab in closed.tabs.iter_mut().chain(&mut closed.cleaned_tabs) {
+            if tab.window_id != entry.window_id || tab.tab.profile_id != entry.tab.profile_id {
+                continue;
+            }
+            let same_batch = entry.close_batch.is_some() && tab.close_batch == entry.close_batch;
+            if let Some(home) = tab.group.as_mut().filter(|g| g.id == *old) {
+                home.was_joined_with(new);
+                if same_batch && let Some(start) = start {
+                    tab.profile_index = Some(start + offset + usize::from(tab.index > entry.index));
+                }
+            }
+            offset += usize::from(same_batch);
+        }
     }
 
     pub(super) fn reopened_into_emptied(&mut self, tab: &TabId) {

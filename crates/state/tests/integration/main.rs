@@ -113,6 +113,7 @@ mod sync_recovery;
 mod sync_refused_values;
 mod sync_snapshot_order;
 mod sync_stamps;
+mod tab_batches;
 mod tab_history_keys;
 mod tab_membership;
 mod tab_use;

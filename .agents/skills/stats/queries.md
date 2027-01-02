@@ -192,13 +192,6 @@ plays one locally. Find the session of an event with `session_id` on `telemetry.
 
 ## AEO & Organic Search
 
-Run `node scripts/dev/aeo-stats.mjs [days]` (default 30 days) for visitors, downloads and conversion by channel
-and landing page. The landing page report also breaks out search and AI traffic.
-
-For a custom query, start with the channel or landing page SQL in [aeo-stats.mjs](../../../scripts/dev/aeo-stats.mjs)
-so directory referrals and historical landing pages count the same way as in the summary. Replace `${SITE}` with the script's
-`SITE` filter and `${days}` with the number of days.
-
 ```sql
 -- AI and search crawler hits (from nginx /_bot_crawl mirror, zero PII)
 SELECT properties['bot'] AS bot, pathname, count() AS hits

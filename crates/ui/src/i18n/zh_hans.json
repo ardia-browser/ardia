@@ -1483,6 +1483,7 @@
  "⌘O moves the page to Ardia. Closing the window discards it.": "按 ⌘O 将页面移至 Ardia。关闭窗口将丢弃页面。",
  "Open pop-ups as tabs": "在标签页中打开弹出窗口",
  "Open tabs": "打开的标签页",
+ "Open {count} Tabs in Split View": "在分屏视图中打开 {count} 个标签页",
  "Open to a clean window": "打开一个空白窗口",
  "Opens at login": "登录时打开",
  "Opens in": "打开方式",

@@ -159,6 +159,7 @@ fn a_selection_gets_the_multi_tab_menu(cx: &mut TestAppContext) {
         [
             "Copy 2 Links",
             "Duplicate 2 Tabs",
+            "Open 2 Tabs in Split View",
             "-",
             "Pin 2 Tabs",
             "New Group with 2 Tabs",
@@ -184,6 +185,194 @@ fn a_selection_gets_the_multi_tab_menu(cx: &mut TestAppContext) {
         }
         other => panic!("{other:?}"),
     }
+}
+
+#[gpui::test]
+fn split_selection_preserves_sidebar_order_for_every_pick_order(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let tabs = [
+        browser.active(),
+        browser.new_tab(cx, "https://example.org/b"),
+        browser.new_tab(cx, "https://example.net/c"),
+    ];
+    let state = browser.state();
+    let window = window_of(&browser, &state);
+    for order in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        let selection = order.map(|i| tabs[i].clone());
+        for n in 2..=3 {
+            let entries = multi_tab_menu(&state, &window, &selection[..n]);
+            let title = format!("Open {n} Tabs in Split View");
+            let Some(MenuEntry::Item(item)) = find(&entries, &[&title]) else {
+                panic!("missing {title}");
+            };
+            let expected: Vec<_> = tabs
+                .iter()
+                .filter(|id| selection[..n].contains(id))
+                .cloned()
+                .collect();
+            let icon = if n == 2 {
+                Icon::Split
+            } else {
+                Icon::SplitThree
+            };
+            assert!(item.enabled);
+            assert!(item.verbatim);
+            assert_eq!(item.symbol_name().as_deref(), Some(icon.symbol_name()));
+            assert_eq!(fallback_icon(icon.symbol_name()), Some(icon));
+            let mut expected_msgs = vec![Msg::Store(Action::SplitTabs {
+                tabs: expected.clone(),
+                orientation: Orientation::Horizontal,
+            })];
+            for tab in expected.iter().skip(1) {
+                expected_msgs.push(Msg::Store(Action::ActivateTab { tab: tab.clone() }));
+            }
+            expected_msgs.extend([
+                Msg::Store(Action::ActivateTab {
+                    tab: expected[0].clone(),
+                }),
+                Msg::Count("selection_splits"),
+                Msg::CountBy("selection_split_tabs", n as u64),
+                Msg::Store(Action::SelectTabs {
+                    window: window.id.clone(),
+                    tabs: Vec::new(),
+                }),
+            ]);
+            assert_eq!(item.msgs, expected_msgs);
+        }
+    }
+    crate::i18n::with_locale(crate::i18n::Locale::SimplifiedChinese, || {
+        let entries = multi_tab_menu(&state, &window, &tabs[..2]);
+        assert!(find(&entries, &["在分屏视图中打开 2 个标签页"]).is_some());
+        let entries = multi_tab_menu(&state, &window, &tabs);
+        assert!(find(&entries, &["在分屏视图中打开 3 个标签页"]).is_some());
+    });
+}
+
+#[gpui::test]
+fn split_selection_opens_the_panes_wakes_sleeping_ones_and_focuses_the_first(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    let first = browser.active();
+    let second = browser.new_tab(cx, "https://example.org/b");
+    let third = browser.new_tab(cx, "https://example.net/c");
+    browser.activate_tab(cx, &first);
+    browser.sleep_tabs(cx, vec![second.clone(), third.clone()]);
+    let before = browser.state();
+    assert_eq!(
+        before.tabs[&second].page.kind,
+        state::model::PageKind::Asleep
+    );
+    assert_eq!(
+        before.tabs[&third].page.kind,
+        state::model::PageKind::Asleep
+    );
+    browser.select_tabs(cx, vec![third.clone(), first.clone(), second.clone()]);
+    browser
+        .host
+        .set_menu_pick(Some(Some("splitSelection".into())));
+    super::support::send_and_park(
+        &browser,
+        cx,
+        Msg::Menu(Some((
+            MenuTarget::Tab(second.clone()),
+            point(px(60.), px(80.)),
+        ))),
+    );
+    let state = browser.state();
+    let split = state
+        .split_of(first.as_str())
+        .expect("selected tabs joined");
+    assert_eq!(browser.active(), first);
+    assert_eq!(
+        split.tab_ids(),
+        [first.clone(), second.clone(), third.clone()]
+    );
+    for tab in [&first, &second, &third] {
+        assert_ne!(state.tabs[tab].page.kind, state::model::PageKind::Asleep);
+        assert!(!state.tabs[tab].live.discarded);
+    }
+    assert!(window_of(&browser, &state).chrome.selection.is_empty());
+}
+
+#[gpui::test]
+fn split_selection_respects_the_pane_limit_tiles_splits_duplicates_and_profiles(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    let first = browser.active();
+    let second = browser.new_tab(cx, "https://example.org/b");
+    let third = browser.new_tab(cx, "https://example.net/c");
+    let fourth = browser.new_tab(cx, "https://example.net/d");
+    let menu = |ids: &[TabId]| {
+        let state = browser.state();
+        multi_tab_menu(&state, &window_of(&browser, &state), ids)
+    };
+    let four = menu(&[first.clone(), second.clone(), third.clone(), fourth.clone()]);
+    let Some(MenuEntry::Item(item)) = find(&four, &["Open 4 Tabs in Split View"]) else {
+        panic!("missing disabled split choice");
+    };
+    assert!(!item.enabled);
+    assert_eq!(
+        item.symbol_name().as_deref(),
+        Some(Icon::SplitThree.symbol_name())
+    );
+    assert!(
+        find(
+            &menu(&[first.clone(), first.clone(), second.clone(), third.clone()]),
+            &["Open 4 Tabs in Split View"],
+        )
+        .is_none()
+    );
+    let mut little = window_of(&browser, &browser.state());
+    little.kind = state::windows::WindowKind::LittleArdia;
+    assert!(
+        find(
+            &multi_tab_menu(&browser.state(), &little, &[first.clone(), second.clone()]),
+            &["Open 2 Tabs in Split View"],
+        )
+        .is_none()
+    );
+    let hidden = |a: TabId, b: TabId| {
+        assert!(find(&menu(&[a, b]), &["Open 2 Tabs in Split View"]).is_none())
+    };
+    let mut with_live = (*browser.state()).clone();
+    let live_tab = second.clone();
+    std::sync::Arc::make_mut(
+        std::sync::Arc::make_mut(&mut with_live.tabs)
+            .get_mut(&live_tab)
+            .expect("second tab"),
+    )
+    .live_item = Some(state::model::LiveItem {
+        folder_id: "live-1".into(),
+        item_id: "pr-1".into(),
+        completed: false,
+    });
+    assert!(
+        find(
+            &multi_tab_menu(
+                &with_live,
+                &window_of(&browser, &with_live),
+                &[live_tab, first.clone()],
+            ),
+            &["Open 2 Tabs in Split View"],
+        )
+        .is_none()
+    );
+    browser.set_pin(cx, &first, Some(TabPin::TILE));
+    hidden(second.clone(), first);
+    browser.split_tabs(cx, vec![second, third.clone()], Orientation::Horizontal);
+    hidden(third, fourth.clone());
+    browser.create_profile(cx, "Work", None);
+    browser.switch_profile(cx, &browser.state().profile_order[1]);
+    hidden(fourth, browser.new_tab(cx, "https://example.net/work"));
 }
 
 #[gpui::test]

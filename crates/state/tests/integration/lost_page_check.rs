@@ -1,4 +1,4 @@
-use crate::common::{World, lost_for_good, lost_pages, reloaded};
+use crate::common::{World, check_invariants, lost_for_good, lost_pages, reloaded};
 use state::actions::{Action, PageUpdate};
 use state::ids::{TabId, WindowId};
 use state::model::{Orientation, PageKind, TabPin};
@@ -855,8 +855,71 @@ fn a_sleeping_pin_closed_with_its_window_lists_its_page() {
 }
 
 #[test]
-fn a_shared_tab_in_a_split_still_loses_its_page_with_its_window() {
-    for in_folder in [false, true] {
+fn closing_a_window_keeps_a_split_page_missing_from_the_shared_list() {
+    for other in [
+        PAGE,
+        OTHER,
+        "https://page.example/#notes",
+        "https://page.example/?view=2",
+    ] {
+        for asleep in [false, true] {
+            let mut w = World::new();
+            w.set_setting("shareTabsAcrossWindows", true);
+            let one = w.open();
+            let half = w.open_tab(&one, PAGE);
+            w.set_pin(&half, Some(TabPin::TILE));
+            let two = w.open();
+            let copy = w
+                .order(&two)
+                .into_iter()
+                .find(|t| w.state.tabs[t].pin_key() == half.as_str())
+                .unwrap();
+            let beside = w.open_tab(&one, FRONT);
+            w.act(Action::SplitTabs {
+                tabs: vec![half.clone(), beside],
+                orientation: Orientation::Horizontal,
+            });
+            w.set_pin(&copy, None);
+            if asleep {
+                w.open_tab(&one, HOME);
+                w.act(Action::SleepTabs {
+                    tabs: vec![half.clone()],
+                });
+            }
+            go_to(&mut w, &copy, other);
+            let pane = &w.state.tabs[&half];
+            assert_eq!(pane.pin_key(), w.state.tabs[&copy].pin_key());
+            assert_eq!(pane.url, PAGE);
+            assert_eq!(pane.page.is_asleep(), asleep);
+            assert!(w.state.split_of(half.as_str()).is_some());
+            let history = pane.history_key();
+            let mut step = Step::take(w, Action::CloseWindow { window: one });
+            assert_eq!(step.explained(), [], "{other}, asleep {asleep}");
+            let w = &mut step.w;
+            assert_eq!(w.state.tabs[&copy].url, other);
+            assert!(!listed(&w.state).contains(&other));
+            if other == PAGE {
+                continue;
+            }
+            w.state = reloaded(&w.state, w.now + 1);
+            let saved = w.state.closed.windows.last().unwrap();
+            let mut panes = saved.tabs.iter().filter(|t| t.snapshot.url == PAGE);
+            assert_eq!(panes.next().unwrap().tab_id.as_ref(), Some(&history));
+            assert!(panes.next().is_none());
+            let restored = w.act(Action::ReopenClosed { window: None }).window.unwrap();
+            check_invariants(&w.state);
+            let mut tabs = w.order(&restored).into_iter();
+            let id = tabs.find(|t| w.state.tabs[t].url == PAGE).unwrap();
+            let split = w.state.split_of(id.as_str()).unwrap();
+            assert!(split.tab_ids().iter().any(|t| w.state.tabs[t].url == FRONT));
+            assert_eq!(w.state.tabs[&copy].url, other);
+        }
+    }
+}
+
+#[test]
+fn a_closed_split_checks_the_page_of_regular_and_pinned_folder_copies() {
+    for (in_folder, other) in [(false, OTHER), (true, OTHER), (true, PAGE)] {
         let mut w = World::new();
         let one = w.open();
         let half = w.open_tab(&one, PAGE);
@@ -867,7 +930,7 @@ fn a_shared_tab_in_a_split_still_loses_its_page_with_its_window() {
             side: SplitSide::Right,
         });
         let two = w.open();
-        let copy = w.open_tab(&two, OTHER);
+        let copy = w.open_tab(&two, other);
         if in_folder {
             w.act(Action::GroupTabs {
                 tabs: vec![copy.clone()],
@@ -881,7 +944,8 @@ fn a_shared_tab_in_a_split_still_loses_its_page_with_its_window() {
         Arc::make_mut(tabs.get_mut(&half).unwrap()).pin_key = Some(key);
         assert!(w.state.split_of(half.as_str()).is_some());
         let step = Step::take(w, Action::CloseWindow { window: one });
-        is_known(&step, PAGE, "#16043", &format!("in a folder: {in_folder}"));
+        assert!(step.explained().is_empty());
+        assert_eq!(listed(&step.w.state).contains(&PAGE), other != PAGE);
     }
 }
 

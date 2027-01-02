@@ -34,7 +34,8 @@ struct UnderWay {
 
 impl Manager {
     pub fn set_grant(&self, id: &str, toggle: AccessToggle, on: bool) -> Result<bool, String> {
-        self.grant(id, toggle, on, None).0
+        let (saved, landed) = self.grant(id, toggle, on, None);
+        saved.inspect_err(|problem| self.report(id, problem, landed))
     }
 
     pub(super) fn grant(

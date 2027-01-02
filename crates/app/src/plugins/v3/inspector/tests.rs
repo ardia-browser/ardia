@@ -194,6 +194,43 @@ fn script_rows_say_whether_they_run_on_the_active_tab() {
 }
 
 #[test]
+fn failed_plugin_disable_stops_the_runtime_and_reports_the_unsaved_change() {
+    use super::super::grants::{GRANTS_FILE, GRANTS_FOLDER, GrantBook};
+    let data = tempfile::tempdir().unwrap();
+    let config = tempfile::tempdir().unwrap();
+    plugin(data.path(), json!({}));
+    let engine = FakeEngine::with_profiles(&["Default"]);
+    let manager = manager(data.path(), config.path(), &engine, true);
+    manager.discover();
+    manager
+        .set_grant(PLUGIN, AccessToggle::Enabled, true)
+        .unwrap();
+    manager.enable(PLUGIN).unwrap();
+    assert!(manager.settle_extensions(WAIT));
+    assert_eq!(engine.total(), 1);
+    let file = data.path().join(GRANTS_FOLDER).join(GRANTS_FILE);
+    let kept = data.path().join("kept");
+    std::fs::rename(&file, &kept).unwrap();
+    crate::test_folders::create_dir_all(file.join("blocked")).unwrap();
+    let ctx = manager.running(PLUGIN).unwrap();
+    let disable = || run(&manager, InspectorAction::Disable(PLUGIN.into()));
+    let problem = disable().unwrap_err();
+    assert!(!ctx.alive());
+    assert!(!manager.is_running(PLUGIN));
+    assert!(manager.settle_extensions(WAIT));
+    assert_eq!(engine.total(), 0);
+    let problems = || manager.user_detail(PLUGIN).unwrap().problems;
+    assert!(problems().contains(&problem));
+    std::fs::remove_dir_all(&file).unwrap();
+    std::fs::rename(kept, file).unwrap();
+    disable().unwrap();
+    assert!(!problems().contains(&problem));
+    manager.shutdown();
+    let restored = GrantBook::load(data.path());
+    assert!(!restored.get(PLUGIN).unwrap().is_enabled());
+}
+
+#[test]
 fn disable_from_the_inspector_stops_the_plugin_and_turns_it_off() {
     let data = tempfile::tempdir().unwrap();
     let config = tempfile::tempdir().unwrap();

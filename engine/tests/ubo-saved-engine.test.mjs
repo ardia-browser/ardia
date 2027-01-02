@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
 
@@ -23,6 +23,7 @@ async function sources(t) {
         storage: read("storage.js"),
         start: read("start.js"),
         vapi: read("vapi-background.js"),
+        scripts: Object.fromEntries(readdirSync(new URL("js/", ext)).filter((name) => name.endsWith(".js")).map((name) => [name, read(name)])),
       };
     } finally {
       remove();
@@ -168,7 +169,7 @@ function start(source, { disk = {}, chosen = CHOSEN, arrives = {}, catalogueMs =
       defer,
       Net: { canSuspend: () => false },
       net: { unsuspend() {} },
-      storage: { set() {} },
+      storage: { ardiaUnread: new Set(), set() {} },
     },
     io: {
       hasPendingUpdates: () => false,
@@ -544,4 +545,250 @@ test("a queued save alarm at startup leaves a valid engine untouched", async (t)
   vm.runInContext(`const selfieIsValid = true;\n${queue[0]}`, context);
   await time.runTo(120_000);
   assert.deepEqual(writes, []);
+});
+
+const settle = async () => {
+  for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done));
+};
+
+function profile(source, disk, { refused = [], unanswered = false, deletes = false, cached = {}, sourceRegistry = {} } = {}) {
+  const refuse = new Set(refused);
+  const local = {
+    async get(wanted) {
+      const keys = typeof wanted === "string" ? [wanted] : Array.isArray(wanted) ? wanted : Object.keys(wanted);
+      if (keys.some((key) => refuse.has(key))) {
+        if (unanswered) return undefined;
+        if (deletes) for (const key of keys) if (refuse.delete(key)) delete disk[key];
+        throw new Error("IO error");
+      }
+      const defaults = typeof wanted === "object" && !Array.isArray(wanted) ? wanted : {};
+      return vm.runInContext(`(${JSON.stringify({ ...defaults, ...Object.fromEntries(keys.filter((key) => key in disk).map((key) => [key, disk[key]])) })})`, context);
+    },
+    set: async (bin) => void Object.assign(disk, plain(bin)),
+    remove: async (keys) => [keys].flat().forEach((key) => delete disk[key]),
+    clear: async () => Object.keys(disk).forEach((key) => delete disk[key]),
+  };
+  const µb = {
+    userFiltersPath: "user-filters",
+    selectedFilterLists: [],
+    availableFilterLists: {},
+    badLists: new Map([["none", false]]),
+    hiddenSettings: {},
+    userSettingsDefault: { advancedUserEnabled: false, importedLists: [], externalLists: "" },
+    userSettings: { advancedUserEnabled: false, importedLists: [], externalLists: "" },
+    getModifiedSettings: (now, defaults) => Object.fromEntries(Object.entries(now).filter(([key, value]) => String(value) !== String(defaults[key]))),
+    listMatchesEnvironment: () => false,
+    supportStats: {},
+    autoSelectRegionalFilterLists: () => ["user-filters", "default-list"],
+  };
+  const browser = { storage: { local } };
+  const context = vm.createContext({
+    µb,
+    vAPI: { adminStorage: { get: async () => undefined }, defer: { create: () => ({ on() {}, off() {}, offon() {} }) } },
+    browser,
+    webext: browser,
+    cacheStorage: {
+      get: async (key) => vm.runInContext(`(${JSON.stringify({ [key]: cached[key] })})`, context),
+      set: async (bin) => void Object.assign(cached, plain(bin)),
+      remove: async (keys) => keys.forEach((key) => delete cached[key]),
+    },
+    ardiaCleanupGate: Promise.resolve(),
+    i18n$: String,
+    Blob,
+    structuredClone,
+    console: { log() {}, error() {} },
+    ubolog() {},
+  });
+  cached["assetSourceRegistry:assets.json"] ??= { "default-list": { content: "filters" }, easylist: { content: "filters", off: true }, ...sourceRegistry };
+  cached.assetCacheRegistry ??= {};
+  µb.assetsJsonPath = "assets.json";
+  const guard = source.vapi.slice(source.vapi.indexOf("const ardiaKeysOf = "), source.vapi.indexOf("vAPI.storage = {"));
+  vm.runInContext([
+    guard,
+    shippedFunction(source.vapi, "vAPI.storage = {"),
+    source.assets.replace(/^import .*$/gm, "").replace("export default assets;", "io = assets;"),
+    ...[
+      "µb.loadUserSettings = ", "µb.saveUserSettings = ", "µb.loadSelectedFilterLists = ", "µb.saveSelectedFilterLists = ", "µb.reconcileDefaultListset = ",
+      "µb.applyDefaultListsetUpdates = ", "µb.loadUserFilters = ", "µb.saveUserFilters = ", "µb.appendUserFilters = ", "µb.createUserFilters = ", "µb.listKeysFromCustomFilterLists = ",
+      "µb.getAvailableLists = ", "µb.removeCompiledFilterList = ", "µb.removeFilterList = ",
+    ].map((from) => shippedFunction(source.storage, `\n${from}`)),
+  ].join("\n"), context);
+  return { µb, context, cached, disk, storage: context.vAPI.storage, recover: () => refuse.clear() };
+}
+
+const OWN_LIST = CHOSEN[2];
+const SAVED = { selectedFilterLists: CHOSEN, "user-filters": "example.com##.ad", advancedUserEnabled: true, importedLists: [OWN_LIST], externalLists: OWN_LIST, lastDefaultListset: ["earlier-list"] };
+
+test("a refused read never lets a default replace the chosen lists, the settings or the user's own filters", async (t) => {
+  const source = await sources(t);
+  if (!source) return;
+  for (const refused of [[], ["selectedFilterLists"], ["importedLists"], ["lastDefaultListset"], ["user-filters"], Object.keys(SAVED)]) {
+    const disk = structuredClone(SAVED);
+    const registry = { [OWN_LIST]: { content: "filters", submitter: "user", group: "custom" } };
+    const { µb, context } = profile(source, disk, { refused, sourceRegistry: registry });
+    Object.assign(µb.userSettings, await µb.loadUserSettings());
+    await µb.loadSelectedFilterLists();
+    await µb.reconcileDefaultListset();
+    await µb.getAvailableLists();
+    µb.saveUserSettings();
+    await µb.saveUserFilters(`${(await context.io.get("user-filters")).content}\nexample.org##.new`);
+    await settle();
+    const about = refused.join();
+    const held = (key) => refused.includes(key);
+    assert.deepEqual(disk.importedLists, SAVED.importedLists, about);
+    assert.equal(disk.advancedUserEnabled, true, about);
+    assert.deepEqual(disk.selectedFilterLists.filter((key) => key !== "default-list"), CHOSEN, about);
+    assert.equal(disk["user-filters"], held("user-filters") ? SAVED["user-filters"] : `${SAVED["user-filters"]}\nexample.org##.new`, about);
+    assert.deepEqual(disk.lastDefaultListset, held("selectedFilterLists") || held("lastDefaultListset") ? SAVED.lastDefaultListset : ["default-list"], about);
+  }
+});
+
+test("a key is written again once it could be read, and a full restore always writes", async (t) => {
+  const source = await sources(t);
+  if (!source) return;
+  for (const unanswered of [true, false]) {
+    const { storage, disk } = profile(source, { kept: 1, other: 1 }, { refused: ["kept"], unanswered });
+    assert.equal(await storage.get("kept"), undefined);
+    await storage.set({ kept: 2, other: 2 });
+    assert.deepEqual(disk, { kept: 1, other: 2 });
+    await storage.remove(["kept", "other"]);
+    assert.deepEqual(disk, { kept: 1 });
+  }
+  const { storage, disk, recover } = profile(source, { kept: 1 }, { refused: ["kept"] });
+  assert.equal(await storage.get("kept"), undefined);
+  await storage.clear();
+  await storage.set({ kept: 3 });
+  assert.deepEqual(disk, { kept: 3 });
+  assert.equal(await storage.get({ kept: 0 }), undefined);
+  recover();
+  assert.deepEqual(plain(await storage.get(["kept"])), { kept: 3 });
+  await storage.set({ kept: 4 });
+  await storage.remove("other");
+  assert.deepEqual(disk, { kept: 4 });
+});
+
+test("in every order of reads, writes and clears, only a failed read newer than the last clear and the last good read holds a key", async (t) => {
+  const source = await sources(t);
+  if (!source) return;
+  const steps = ["start", "good", "failed", "write", "clear"];
+  const { storage, context } = profile(source, {});
+  const pending = [];
+  let written = 0;
+  context.browser.storage.local.get = () => {
+    const reply = Promise.withResolvers();
+    pending.push({ reply });
+    return reply.promise;
+  };
+  context.browser.storage.local.set = async () => void written++;
+  const walk = async (orders) => {
+    for (const order of orders) {
+      pending.length = 0;
+      await storage.clear();
+      let clears = 0;
+      let held = false;
+      for (const step of order) {
+        if (step === "start") {
+          const done = storage.get("key");
+          Object.assign(pending.at(-1), { done, clears });
+        } else if (step === "write") {
+          written = 0;
+          await storage.set({ key: 1 });
+          assert.equal(written, held ? 0 : 1, order.join());
+        } else if (step === "clear") {
+          const done = storage.clear();
+          const during = storage.get("key");
+          const read = pending.pop();
+          await done;
+          read.reply.reject("IO error");
+          await during;
+          clears++;
+          held = false;
+        } else {
+          const read = pending.shift();
+          if (!read) break;
+          if (step === "good") read.reply.resolve({ key: 1 });
+          else read.reply.reject("IO error");
+          await read.done;
+          if (read.clears === clears) held = step === "failed";
+        }
+      }
+    }
+  };
+  const orders = Array.from({ length: 6 }).reduce((all) => all.flatMap((order) => steps.map((step) => [...order, step])), [[]]);
+  await walk(orders);
+});
+
+test("own filters that can't be read report an error, so adding one filter fails and changes nothing", async (t) => {
+  const source = await sources(t);
+  if (!source) return;
+  const { µb, context, disk } = profile(source, structuredClone(SAVED), { refused: ["user-filters"] });
+  assert.ok((await context.io.get("user-filters")).error);
+  await assert.rejects(µb.appendUserFilters("example.org##.new"), /EUNREADABLE/);
+  µb.createUserFilters({ filters: "example.org##.new" });
+  await settle();
+  assert.deepEqual(disk, SAVED);
+  const empty = profile(source, {});
+  assert.deepEqual(plain(await empty.context.io.get("user-filters")), { assetKey: "user-filters", content: "" });
+});
+
+test("nothing compiled while a setting is unread is saved for later starts", async (t) => {
+  const source = await sources(t);
+  if (!source) return;
+  for (const refused of [[], ["user-filters"]]) {
+    const { µb, context, cached } = profile(source, structuredClone(SAVED), { refused });
+    await µb.loadUserFilters();
+    for (const key of [KEYS[0], "compiled/user-filters"]) await context.io.toCache(key, "built");
+    assert.deepEqual(Object.keys(cached).filter((key) => key.startsWith("cache/")).length, refused.length ? 0 : 2);
+  }
+});
+
+test("chosen lists that can't be read, or that the failed read deleted, come from the saved engine", async (t) => {
+  const source = await sources(t);
+  if (!source) return;
+  for (const deletes of [false, true]) {
+    for (const engine of [{ builtFrom: { chosen: CHOSEN } }, {}, undefined, null]) {
+      const disk = structuredClone(SAVED);
+      const cached = { assetCacheRegistry: { [KEYS[0]]: { writeTime: 1 } } };
+      const { µb, storage, context } = profile(source, disk, { refused: ["selectedFilterLists"], deletes, cached });
+      const { get } = context.cacheStorage;
+      context.cacheStorage.get = async (key) => (key === `cache/${KEYS[0]}` ? vm.runInContext("(key, value) => ({ [key]: value })", context)(key, engine) : get(key));
+      assert.equal(await storage.get(["version", "selectedFilterLists"]), undefined);
+      await µb.loadSelectedFilterLists();
+      await settle();
+      const chosen = engine?.builtFrom ? CHOSEN : ["user-filters", "default-list"];
+      assert.deepEqual(plain(µb.selectedFilterLists), chosen);
+      assert.deepEqual(disk.selectedFilterLists, deletes ? chosen : CHOSEN);
+    }
+  }
+});
+
+test("a start that can't read its first settings goes on with the defaults and is not taken for a new install", async (t) => {
+  const source = await sources(t);
+  if (!source) return;
+  const from = source.start.indexOf("        await vAPI.storage.get(createDefaultProps())");
+  const steps = source.start.slice(from, source.start.indexOf("\n        await Promise.all([", from));
+  for (const fetched of [undefined, { version: "1.77.4b53" }]) {
+    const seen = [];
+    await vm.runInNewContext(`(async () => {${steps}})()`, {
+      Object,
+      Date,
+      adminExtra: undefined,
+      createDefaultProps: () => ({ version: "0.0.0.0" }),
+      onFirstFetchReady: (bin) => seen.push(["settings", bin]),
+      onVersionReady: async (version) => seen.push(["version", version]),
+      ubolog() {},
+      vAPI: { T0: 0, storage: { get: async () => fetched } },
+    });
+    assert.deepEqual(seen, [...(fetched ? [["version", fetched.version]] : []), ["settings", fetched]]);
+  }
+  assert.match(source.start, /if \( bin instanceof Object \) \{ onCacheSettingsReady\(bin\); \}/);
+});
+
+test("only the guarded wrapper and the filter cache touch the extension's local storage", async (t) => {
+  const source = await sources(t);
+  if (!source) return;
+  const direct = Object.entries(source.scripts).filter(([, text]) => /\bstorage\s*\.\s*local\b/.test(text)).map(([name]) => name);
+  assert.deepEqual(direct.sort(), ["cachestorage.js", "vapi-background.js", "webext.js"]);
+  const outside = source.vapi.replace(shippedFunction(source.vapi, "vAPI.storage = {"), "").replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.deepEqual(outside.match(/storage\.local\.(?:get|set|remove|clear)\b/g), null);
 });

@@ -32,7 +32,7 @@ function cachePatch(script) {
   return script.match(/"""( +async seedFilteringEngines\(storage\) \{[\s\S]*?\n        \},)\n/)[1];
 }
 
-async function runLoader({ failure, stored = {}, seed = { env: ENV, storage: storage() }, languages = ["en"], appVersion = VERSION, env = ENV, seedMissing = false } = {}) {
+async function runLoader({ failure, read = async () => stored, stored = {}, seed = { env: ENV, storage: storage() }, languages = ["en"], appVersion = VERSION, env = ENV, seedMissing = false } = {}) {
   const loader = patchStart(START, UBO).split("µb.isReadyPromise")[0];
   const writes = [];
   const fetched = [];
@@ -52,7 +52,7 @@ async function runLoader({ failure, stored = {}, seed = { env: ENV, storage: sto
       cached.push(bin);
     },
   });
-  const vAPI = { T0: 0, app: { version: appVersion }, webextFlavor: { get env() { return [...env]; } }, storage: { get: async () => stored } };
+  const vAPI = { T0: 0, app: { version: appVersion }, webextFlavor: { get env() { return [...env]; } }, storage: { get: read } };
   const µb = { listMatchesEnvironment: (list) => typeof list.lang === "string" && list.lang.split(/\s+/).some((lang) => languages.includes(lang)) };
   const fetch = async (path) => {
     fetched.push(path);
@@ -111,6 +111,15 @@ test("a profile uBlock Origin already started in keeps its own storage", async (
   const { writes, fetched } = await runLoader({ stored: { version: "1.75.0b22" } });
   assert.deepEqual(writes, []);
   assert.deepEqual(fetched, []);
+});
+
+test("a profile whose settings can't be read, or that lost only its version, takes nothing from the package", async () => {
+  for (const stored of [undefined, { selectedFilterLists: ["easylist"] }]) {
+    const asked = [];
+    const { fetched, writes, cached } = await runLoader({ read: async (keys) => (asked.push(...keys), stored) });
+    assert.deepEqual(asked, ["version", "selectedFilterLists"]);
+    assert.deepEqual([fetched, writes, cached], [[], [], []]);
+  }
 });
 
 test("a locale that selects a regional list the seed lacks compiles its own lists", async () => {

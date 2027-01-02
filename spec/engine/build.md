@@ -406,6 +406,10 @@ deletion used to let it succeed. uBlock
 Origin keeps ~30 MB in `chrome.storage.local`, and its first write of a session (its request counts, ~4 minutes after
 launch) cost ~180 ms on a performance core.
 
+`ubo.sh` makes uBlock Origin's `vAPI.storage` remember each key whose last read failed, and leave that key as stored
+until a read works (#14064). A failed read is never tried again at once: LevelDB has already retried its locks for a
+second, and a value it can't parse is deleted by the read that fails, so a second read would report a new profile.
+
 Two hooks take uBlock Origin's content scripts off a restored page's request (set by `ACMainDelegate`):
 - `extension_user_script_loader.cc`: with `g_ardia_script_loader_ready_at_once`, a loader made once the extension system
   is ready starts loading at once instead of posting a task first (Chromium's own TODO, crbug.com/415850597). At launch

@@ -8,7 +8,7 @@ UBO_VERSION="1.77.4-5"
 UBO_ASSET_ID="850907705"
 UBO_SHA256="68c7014112b227071e2c754e3fe840d6f6c224b487584227abd6e2a4aba749da"
 UBO_KEY="MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyqQYDhKkM6NlQjOgb11DpHQHsqvK4IMPDIDhvmR47JDGOrf/UyI6+wmx9MfMuqzUBFigip+57UUr+mWoWtI4eNga1zKb8wEphTDmm0Oo0NHInSlN5t8FmUEPjJ0WVf+CiwA3ucf32OAe+1akOLtMAgHqe4jax7k/b69miKDz3gvi7lEPmP+H4XDoQ3dOSgEHyjyP4Nf7QgPPrvK2zkB+8q17T0w2bTApETDDkr45K563pxBqb7i9JmYPP+sXQEB8qDevA5BlPAYBAINFZPOO+SOPpMUguOSA/eb1mjNcfLMGwJs1Zn5ejxqT3RgceqjrN86AgpQvCVeqFtcal/LZFwIDAQAB"
-UBO_PATCH="59"
+UBO_PATCH="60"
 ubo="$vendor/ubo"
 stamp="$UBO_VERSION-$UBO_PATCH"
 py="$(command -v python3 || command -v python)"
@@ -314,6 +314,122 @@ patch("js/contextmenu.js",
 patch("js/vapi-background.js",
       "        let version = manifest.version_name || manifest.version;\n",
       "        let version = manifest.version;\n")
+patch("js/vapi-background.js",
+      "vAPI.storage = {\n"
+      "    get(key, ...args) {\n"
+      "        return webext.storage.local.get(key, ...args).catch(reason => {\n"
+      "            console.log(reason);\n"
+      "        });\n"
+      "    },\n"
+      "    set(...args) {\n"
+      "        return webext.storage.local.set(...args).catch(reason => {\n"
+      "            console.log(reason);\n"
+      "        });\n"
+      "    },\n"
+      "    remove(...args) {\n"
+      "        return webext.storage.local.remove(...args).catch(reason => {\n"
+      "            console.log(reason);\n"
+      "        });\n"
+      "    },\n"
+      "    clear(...args) {\n"
+      "        return webext.storage.local.clear(...args).catch(reason => {\n"
+      "            console.log(reason);\n"
+      "        });\n"
+      "    },\n",
+      r"""const ardiaKeysOf = arg => {
+    if ( typeof arg === 'string' ) { return [ arg ]; }
+    return Array.isArray(arg) ? arg : Object.keys(arg || {});
+};
+
+const ardiaIsHeld = key =>
+    vAPI.storage.ardiaUnread.has(key) ||
+    key === 'lastDefaultListset' && vAPI.storage.ardiaUnread.has('selectedFilterLists');
+
+const ardiaWritable = arg => {
+    const keys = ardiaKeysOf(arg);
+    const held = keys.filter(ardiaIsHeld);
+    if ( held.length === 0 ) { return keys; }
+    console.log(`Left as stored after a failed read: ${held.join(', ')}`);
+    return keys.filter(key => held.includes(key) === false);
+};
+
+vAPI.storage = {
+    ardiaUnread: new Set(),
+    get(key, ...args) {
+        const { ardiaUnread } = vAPI.storage;
+        const keys = ardiaKeysOf(key);
+        const failed = reason => {
+            keys.forEach(key => ardiaUnread.add(key));
+            console.log(reason);
+        };
+        return webext.storage.local.get(key, ...args).then(bin => {
+            if ( bin === undefined ) { return failed('storage.local.get() gave no answer'); }
+            keys.forEach(key => ardiaUnread.delete(key));
+            return bin;
+        }, failed);
+    },
+    async set(bin) {
+        const entries = ardiaWritable(bin).map(key => [ key, bin[key] ]);
+        if ( entries.length === 0 ) { return; }
+        return webext.storage.local.set(Object.fromEntries(entries)).catch(reason => {
+            console.log(reason);
+        });
+    },
+    async remove(arg) {
+        const keys = ardiaWritable(arg);
+        if ( keys.length === 0 ) { return; }
+        return webext.storage.local.remove(keys).catch(reason => {
+            console.log(reason);
+        });
+    },
+    async clear(...args) {
+        await webext.storage.local.clear(...args).catch(reason => {
+            console.log(reason);
+        });
+        vAPI.storage.ardiaUnread = new Set();
+    },
+""")
+patch("js/storage.js",
+      "    if ( details.error ) { return; }\n",
+      "    if ( details.error ) { throw new Error(`user filters: ${details.error}`); }\n")
+patch("js/storage.js",
+      "    this.appendUserFilters(details.filters, details);\n",
+      "    this.appendUserFilters(details.filters, details).catch(reason => ubolog(reason));\n")
+patch("js/assets.js",
+      "            : '';\n"
+      "    return { assetKey, content };\n",
+      "            : '';\n"
+      "    if ( bin === undefined ) { return { assetKey, content, error: 'EUNREADABLE' }; }\n"
+      "    return { assetKey, content };\n")
+patch("js/assets.js",
+      "assets.toCache = async function(assetKey, content) {\n",
+      "assets.toCache = async function(assetKey, content) {\n"
+      "    if ( vAPI.storage.ardiaUnread.size !== 0 ) { return assetCacheRemove(assetKey); }\n")
+patch("js/storage.js",
+      "        this.listKeysFromCustomFilterLists(this.userSettings.importedLists)\n"
+      "    );\n",
+      "        this.listKeysFromCustomFilterLists(this.userSettings.importedLists)\n"
+      "    );\n"
+      "    if ( vAPI.storage.ardiaUnread.has('importedLists') ) {\n"
+      "        for ( const [ key, asset ] of Object.entries(await io.metadata()) ) {\n"
+      "            if ( asset.submitter === 'user' ) { importedListKeys.add(key); }\n"
+      "        }\n"
+      "    }\n")
+patch("js/storage.js",
+      "    // https://github.com/gorhill/uBlock/issues/747\n",
+      "    const saved = await io.fromCache('selfie/staticArdia2Main');\n"
+      "    if ( Array.isArray(saved?.builtFrom?.chosen) ) {\n"
+      "        this.saveSelectedFilterLists(saved.builtFrom.chosen);\n"
+      "        return;\n"
+      "    }\n"
+      "\n"
+      "    // https://github.com/gorhill/uBlock/issues/747\n")
+patch("js/start.js",
+      "            await onVersionReady(fetched.version);\n",
+      "            if ( fetched instanceof Object ) { await onVersionReady(fetched.version); }\n")
+patch("js/start.js",
+      "                onCacheSettingsReady(bin);\n",
+      "                if ( bin instanceof Object ) { onCacheSettingsReady(bin); }\n")
 patch("js/start.js",
       "    redirectEngine.invalidateResourcesSelfie(io);\n};\n",
       "    redirectEngine.invalidateResourcesSelfie(io);\n"
@@ -626,7 +742,7 @@ patch("js/storage.js",
       "const ardiaCleanUserFilters = async function(cutoff) {\n"
       "    try {\n"
       "        const details = await io.get(µb.userFiltersPath);\n"
-      "        if ( details instanceof Object === false || typeof details.content !== 'string' ) { return; }\n"
+      "        if ( details instanceof Object === false || details.error || typeof details.content !== 'string' ) { return; }\n"
       "        const { text, spans, disabled, neighbours } = µb.ardiaCleanHidingRules(details.content, { countNeighbours: true });\n"
       "        if ( text === details.content ) {\n"
       "            ardiaNoteCleanup(neighbours, 0, 0);\n"
@@ -856,8 +972,8 @@ patch("js/start.js",
       "    try {\n",
       "const ardiaSeedFromPackage = async ( ) => {\n"
       "    try {\n"
-      "        const stored = await vAPI.storage.get('version');\n"
-      "        if ( stored instanceof Object && stored.version !== undefined ) { return; }\n"
+      "        const stored = await vAPI.storage.get([ 'version', 'selectedFilterLists' ]);\n"
+      "        if ( stored instanceof Object === false || Object.keys(stored).length !== 0 ) { return; }\n"
       "        const response = await fetch('/ardia-seed/storage.json').catch(( ) => undefined);\n"
       "        if ( response === undefined || response.ok !== true ) { return; }\n"
       "        const seed = await response.json();\n"

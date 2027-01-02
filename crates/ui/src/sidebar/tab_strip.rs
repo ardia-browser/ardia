@@ -4687,7 +4687,7 @@ mod tests {
     #[test]
     fn the_first_tab_follows_the_window_controls_each_strip_state_draws() {
         use crate::window::caption_buttons::{
-            Control, Spot, WindowFrame, caption_metrics_of, control_center, draw_as, lay_out_as,
+            CAPTION_METRICS, Control, Spot, WindowFrame, control_center, draw_as, lay_out_as,
             placement, set_style, spot_metrics, strip_peek_controls,
         };
         use crate::window::layout::{LayoutInput, chrome_layout};
@@ -4778,7 +4778,7 @@ mod tests {
                             }
                             let drawn_right = shown.last().map_or(0.0, |last| {
                                 let width = if *last == Control::Menu {
-                                    caption_metrics_of(platform).button
+                                    CAPTION_METRICS.button
                                 } else {
                                     spot_metrics(frame).button
                                 };

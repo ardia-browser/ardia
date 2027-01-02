@@ -19,17 +19,20 @@ use crate::msg::{MenuTarget, Msg};
 use crate::primitives::a11y::Accessible;
 use crate::primitives::controls::{IconButton, tooltip};
 use crate::primitives::icons::{Icon, icon};
-use crate::window::caption_buttons::strip_slot_empty;
+use crate::window::caption_buttons::LIGHT;
 use crate::window::chrome::Chrome;
 use crate::window::page_overlays::HistoryDirection;
 
+mod button_room;
 mod downloads_button;
 mod press_to_drag;
 pub mod window_menu;
 
 pub use crate::sidebar::header_room::indicator_room;
-use crate::sidebar::header_room::{
-    centred_indicator_room, centred_leading, corner_claim, corner_over_peek,
+use crate::sidebar::header_room::{centred_indicator_room, centred_leading, corner_over_peek};
+pub(crate) use button_room::window_button_metrics;
+use button_room::{
+    centred_name_room, header_actions_crowded, incognito_overhang, leading_overhang,
 };
 pub use downloads_button::downloads_button;
 pub use press_to_drag::PressToDrag;
@@ -108,27 +111,6 @@ fn header_menu_room(c: &Chrome) -> f32 {
     }
 }
 
-fn header_actions_crowded(c: &Chrome) -> bool {
-    let overhang = leading_overhang(c);
-    let corner = corner_claim(c);
-    if overhang.max(corner) <= 0.0 || c.layout.strip.is_some() {
-        return false;
-    }
-    let update = crate::sidebar::update_button::width(c, crate::sidebar::update_button::Fit::Icon);
-    let downloads = if reserve_downloads_space(c) {
-        DOWNLOADS_SIZE
-    } else {
-        0.0
-    };
-    let gap = if update > 0.0 && downloads > 0.0 {
-        crate::sidebar::update_button::GAP
-    } else {
-        0.0
-    };
-    INDICATOR_X + overhang + update + gap + downloads + header_menu_room(c) + HEADER_RIGHT + corner
-        > c.layout.sidebar_width + 0.01
-}
-
 pub fn minimal_parts_hidden(c: &Chrome) -> bool {
     crate::sidebar::row_look::quiet(c)
 }
@@ -153,7 +135,11 @@ fn caption_row(c: &Chrome) -> f32 {
     if c.layout.layout == state::model::EffectiveLayout::FieldSidebar {
         (c.layout.header - sidebar::HEADER).max(0.0)
     } else {
-        crate::window::layout::caption_row_height(true, c.layout.window_frame)
+        crate::window::layout::caption_row_height(
+            true,
+            crate::window::layout::AddressChrome::Field,
+            c.layout.window_frame,
+        )
     }
 }
 
@@ -174,31 +160,11 @@ pub(crate) fn mac_lights_end() -> f32 {
 }
 
 pub(crate) fn mac_lights_lead() -> f32 {
-    use crate::window::caption_buttons::LIGHT;
     (LIGHT / 2.0 + 6.0) / crate::scale::current()
 }
 
 fn mac_indicator_overhang() -> f32 {
     (mac_lights_end() - INDICATOR_X).max(0.0)
-}
-
-fn leading_overhang(c: &Chrome) -> f32 {
-    if crate::window::caption_buttons::platform() == Platform::Mac {
-        if c.layout.trailing {
-            return 0.0;
-        }
-        return mac_indicator_overhang();
-    }
-    if corner_over_peek(c.layout).is_some()
-        && strip_slot_empty(Platform::Linux, c.layout.window_frame)
-    {
-        return sidebar::INSET - INDICATOR_X;
-    }
-    crate::window::caption_buttons::leading_overhang(
-        crate::window::caption_buttons::platform(),
-        crate::window::caption_buttons::Spot::ToolbarSidebar,
-        c.layout.window_frame,
-    )
 }
 
 fn menu_in_caption_row(c: &Chrome) -> bool {
@@ -610,7 +576,7 @@ fn nav_lights_hidden(c: &Chrome) -> bool {
         let placed = placement(platform, Spot::of(c.layout), false, c.layout.window_frame);
         return placed.caption_row || placed.spot.is_empty();
     }
-    c.layout.window_frame.full_screen && !crate::sidebar::app_menu::shown_on(platform)
+    menu_in_caption_row(c)
 }
 
 pub fn nav_plate(step: f32, first_from_toggle: Option<f32>) -> f32 {
@@ -672,7 +638,7 @@ fn nav_layout(c: &Chrome, show_incognito: bool) -> SidebarNav {
     let clear = nav_lights_hidden(c);
     let native = !clear && crate::window::caption_buttons::platform() == Platform::Mac;
     let at = toggle_x(clear);
-    let indicator_left = nav_incognito_left(toggle, at, native);
+    let indicator_left = nav_incognito_left(toggle, at, native) + incognito_overhang(c, toggle);
     let (buttons, step, plate) = if show_incognito {
         nav_buttons_fitting_from(width, indicator_left + INDICATOR_ICON_WIDTH + 6.0)
     } else if native {
@@ -907,7 +873,11 @@ pub fn header(c: &Chrome) -> AnyElement {
     let update = actions_here
         .then(|| crate::sidebar::update_button::update_button(c, fit))
         .flatten();
-    let room = buttons_room - sides * update_slot(fit);
+    let room = (buttons_room - sides * update_slot(fit)).min(if centred {
+        centred_name_room(c)
+    } else {
+        f32::INFINITY
+    });
     let leading = if centred {
         centred_leading(
             if actions_here {

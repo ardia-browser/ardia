@@ -2,8 +2,8 @@ use gpui::AnyElement;
 use state::shortcuts::Platform;
 
 use super::{
-    CloseWith, Control, LIGHT_METRICS, Metrics, Sides, WindowFrame, caption_button,
-    caption_metrics_of, lights, platform, sides,
+    CAPTION_METRICS, CloseWith, Control, LIGHT_METRICS, Metrics, Sides, WindowFrame,
+    caption_button, lights, platform, sides,
 };
 use crate::look::Palette;
 
@@ -27,7 +27,7 @@ pub fn caption_buttons(
     let metrics = if traffic_lights {
         LIGHT_METRICS
     } else {
-        caption_metrics_of(platform)
+        CAPTION_METRICS
     };
     UtilityButtons {
         sides,
@@ -63,7 +63,7 @@ impl UtilityButtons {
             for (index, control) in row.into_iter().enumerate() {
                 let center = [start + index as f32 * m.pitch, self.first[1]];
                 let close = std::rc::Rc::clone(&close);
-                buttons.push(caption_button(control, center, p, close));
+                buttons.push(caption_button(control, center, m, p, close));
             }
         }
         buttons

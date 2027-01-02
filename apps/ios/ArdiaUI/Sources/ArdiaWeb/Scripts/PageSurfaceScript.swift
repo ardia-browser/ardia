@@ -2,24 +2,22 @@ import ArdiaDesign
 import Foundation
 
 nonisolated enum PageSurfaceScript {
-  static let source = PageScripts.paintedFrames + "\n" + #"""
-    const canvas = Object.assign(document.createElement("canvas"), { width: 1, height: 1 });
-    const context = canvas.getContext("2d");
+  static func source(isLoading: Bool) -> String { (isLoading ? PageScripts.paintedFrames : PageScripts.nextFrames) + "\n" + measure }
+
+  private static let measure = #"""
     const root = document.documentElement;
     const screenHeight = document.compatMode === "CSS1Compat" ? root.clientHeight : innerHeight;
-    const fillsScreen = (element) => {
-      const { left, right, top, bottom, height } = element.getBoundingClientRect();
-      return left <= 0 && right >= root.clientWidth && height >= screenHeight && top < screenHeight && bottom > 0
-        && element.checkVisibility({ visibilityProperty: true, opacityProperty: true });
-    };
-    let element = root;
-    for (let depth = 0; element && depth < 12; depth++) {
+    const layers = document.elementsFromPoint(root.clientWidth / 2, screenHeight / 2).filter((element) => {
+      const { left, right, height } = element.getBoundingClientRect();
+      return left <= 0 && right >= root.clientWidth && height >= screenHeight && element.checkVisibility({ opacityProperty: true });
+    });
+    const context = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d");
+    for (const element of new Set([root, document.body ?? root, ...layers.reverse()])) {
       const { backgroundColor, backgroundImage } = getComputedStyle(element);
       if (backgroundImage !== "none") context.clearRect(0, 0, 1, 1);
       context.fillStyle = "transparent";
       context.fillStyle = backgroundColor;
       context.fillRect(0, 0, 1, 1);
-      element = element === root ? document.body : Array.prototype.find.call(element.children, fillsScreen);
     }
     const [red, green, blue, alpha] = context.getImageData(0, 0, 1, 1).data;
     return alpha > 127 ? [red, green, blue] : null;

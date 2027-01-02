@@ -1033,7 +1033,7 @@ public final class WebTab: NSObject {
     guard committedGeneration > 0, let webView = loadedView, let theme = state.themeColor, let background = state.backgroundColor,
       PageTone.of(theme) != PageTone.of(background) else { return showSurface(nil) }
     let reading = surfaceReading
-    webView.callAsyncJavaScript(PageSurfaceScript.source, arguments: [:], in: nil, in: .defaultClient) { [weak self, weak webView] result in
+    webView.callAsyncJavaScript(PageSurfaceScript.source(isLoading: webView.isLoading), arguments: [:], in: nil, in: .defaultClient) { [weak self, weak webView] result in
       guard let self, let webView, self.webView === webView, self.surfaceReading == reading, let answer = try? result.get() else { return }
       self.showSurface(PageSurfaceScript.color(answer))
     }

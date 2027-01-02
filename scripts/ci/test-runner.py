@@ -430,6 +430,8 @@ GPUI_WINDOWS_CHECKS = (
     ("real clipboard", "clipboard::native_tests::", ("--ignored", "--test-threads=1"), 5),
     ("nested message loops", "fast::app_borrow::tests::", ("--ignored", "--test-threads=1"), 3),
     ("shadow knockout", "fast::layers::tests::a_knocked_out_shadow", (), 1),
+    ("input method text", "ime_composition", ("--test-threads=1",), 3),
+    ("input method commit", "a_committed_ime_result", ("--test-threads=1",), 1),
 )
 
 

@@ -514,7 +514,7 @@ A process left running with a file open under `target` keeps that overlay busy, 
 script starts, an emulator for example (#17614).
 With `--in-place`, each harness and the `gpui_windows` checks start as soon as Cargo links them, one at a time because they
 share the desktop. Every other chunk waits until the last of them ends. With `--archive`, those chunks run first, then the
-harnesses, then the `gpui_windows` checks (window icon, foreign window shade, window frame, taskbar icon, file dialogs, shadow knockout,
+harnesses, then the `gpui_windows` checks (window icon, foreign window shade, window frame, taskbar icon, file dialogs, shadow knockout, input method text and commit,
 `GPUI_WINDOWS_CHECKS` in `test-runner.py`, each with its exact passing count) from the built lib test binary
 whenever `gpui_windows` is tested. `verify-windows` then checks that every listed test passed exactly once. A chunk that takes five
 seconds or more prints its test names.

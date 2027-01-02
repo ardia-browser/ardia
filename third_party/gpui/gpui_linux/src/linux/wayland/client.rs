@@ -2548,7 +2548,7 @@ impl WaylandConnection {
             enter_token: None,
             cursor_style: None,
             cursor_hidden_window: None,
-            clipboard: Clipboard::new(conn.clone(), handle.clone()),
+            clipboard: Clipboard::new(conn.clone(), handle.clone(), background_executor.clone()),
             data_offers: Vec::new(),
             primary_data_offer: None,
             cursor,
@@ -6033,7 +6033,9 @@ mod tests {
     }
 
     impl crate::linux::wayland::clipboard::ReceiveData for FakeDataOffer {
-        fn receive_data(&self, _: String, _: BorrowedFd<'_>) {}
+        fn receive_data(&self, _: String, _: BorrowedFd<'_>) -> bool {
+            true
+        }
     }
 
     fn drag_state() -> DragState<FakeDataOffer, &'static str> {

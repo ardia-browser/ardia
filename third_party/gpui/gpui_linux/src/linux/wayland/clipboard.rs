@@ -2,17 +2,20 @@ use std::{
     io::{ErrorKind, Write},
     os::fd::{AsRawFd, BorrowedFd, OwnedFd},
     sync::Arc,
+    time::Instant,
 };
 
-use calloop::{LoopHandle, PostAction};
+use calloop::{InsertError, LoopHandle, PostAction};
 use filedescriptor::{FileDescriptor, Pipe};
 use strum::IntoEnumIterator;
-use wayland_client::{Connection, protocol::wl_data_offer::WlDataOffer};
+use wayland_client::{Connection, Proxy as _, protocol::wl_data_offer::WlDataOffer};
 use wayland_protocols::wp::primary_selection::zv1::client::zwp_primary_selection_offer_v1::ZwpPrimarySelectionOfferV1;
 
 use crate::linux::external_drop::{DropReader, TEXT_MIME_TYPES};
-use crate::linux::platform::{PIPE_READ_TIMEOUT, clipboard_image, read_fd_with_timeout};
-use gpui::{ClipboardEntry, ClipboardItem, Image, ImageFormat, hash};
+use crate::linux::platform::{
+    MAX_PIPE_READ_BYTES, PIPE_READ_TIMEOUT, clipboard_image, read_fd_up_to,
+};
+use gpui::{BackgroundExecutor, ClipboardEntry, ClipboardItem, Image, ImageFormat, hash};
 
 /// Text mime types that we'll accept from other programs.
 pub(crate) const ALLOWED_TEXT_MIME_TYPES: [&str; 2] = ["text/plain;charset=utf-8", "UTF8_STRING"];
@@ -20,6 +23,7 @@ pub(crate) const ALLOWED_TEXT_MIME_TYPES: [&str; 2] = ["text/plain;charset=utf-8
 pub(crate) struct Clipboard {
     connection: Connection,
     loop_handle: LoopHandle<'static, ()>,
+    background_executor: BackgroundExecutor,
     self_mime: String,
 
     // Internal clipboard
@@ -34,18 +38,20 @@ pub(crate) struct Clipboard {
 }
 
 pub(crate) trait ReceiveData {
-    fn receive_data(&self, mime_type: String, fd: BorrowedFd<'_>);
+    fn receive_data(&self, mime_type: String, fd: BorrowedFd<'_>) -> bool;
 }
 
 impl ReceiveData for WlDataOffer {
-    fn receive_data(&self, mime_type: String, fd: BorrowedFd<'_>) {
+    fn receive_data(&self, mime_type: String, fd: BorrowedFd<'_>) -> bool {
         self.receive(mime_type, fd);
+        self.is_alive()
     }
 }
 
 impl ReceiveData for ZwpPrimarySelectionOfferV1 {
-    fn receive_data(&self, mime_type: String, fd: BorrowedFd<'_>) {
+    fn receive_data(&self, mime_type: String, fd: BorrowedFd<'_>) -> bool {
         self.receive(mime_type, fd);
+        self.is_alive()
     }
 }
 
@@ -77,17 +83,28 @@ impl<T: ReceiveData> DataOffer<T> {
         self.mime_types.iter().any(|t| t == mime_type)
     }
 
-    fn read_bytes(&self, connection: &Connection, mime_type: &str) -> Option<Vec<u8>> {
-        let pipe = Pipe::new().unwrap();
-        self.inner.receive_data(mime_type.to_string(), unsafe {
+    fn read_bytes(
+        &self,
+        connection: &Connection,
+        mime_type: &str,
+        deadline: Instant,
+    ) -> Option<Vec<u8>> {
+        if Instant::now() >= deadline {
+            return None;
+        }
+        let pipe = Pipe::new().ok()?;
+        let requested = self.inner.receive_data(mime_type.to_string(), unsafe {
             BorrowedFd::borrow_raw(pipe.write.as_raw_fd())
         });
+        if !requested {
+            return None;
+        }
         let fd = pipe.read;
         drop(pipe.write);
 
-        connection.flush().unwrap();
+        connection.flush().ok()?;
 
-        match read_fd_with_timeout(fd, PIPE_READ_TIMEOUT) {
+        match read_fd_up_to(fd, MAX_PIPE_READ_BYTES, deadline) {
             Ok(bytes) => Some(bytes),
             Err(err) => {
                 log::error!("error reading clipboard pipe: {err:?}");
@@ -96,13 +113,13 @@ impl<T: ReceiveData> DataOffer<T> {
         }
     }
 
-    fn read_text(&self, connection: &Connection) -> Option<ClipboardItem> {
+    fn read_text(&self, connection: &Connection, deadline: Instant) -> Option<ClipboardItem> {
         let mime_type = self.mime_types.iter().find(|&mime_type| {
             ALLOWED_TEXT_MIME_TYPES
                 .iter()
                 .any(|&allowed| allowed == mime_type)
         })?;
-        let bytes = self.read_bytes(connection, mime_type)?;
+        let bytes = self.read_bytes(connection, mime_type, deadline)?;
         let text_content = match String::from_utf8(bytes) {
             Ok(content) => content,
             Err(e) => {
@@ -111,21 +128,18 @@ impl<T: ReceiveData> DataOffer<T> {
             }
         };
 
-        // Normalize the text to unix line endings, otherwise
-        // copying from eg: firefox inserts a lot of blank
-        // lines, and that is super annoying.
         let result = text_content.replace("\r\n", "\n");
         Some(ClipboardItem::new_string(result))
     }
 
-    fn read_image(&self, connection: &Connection) -> Option<ClipboardItem> {
+    fn read_image(&self, connection: &Connection, deadline: Instant) -> Option<ClipboardItem> {
         for format in ImageFormat::iter() {
             let mime_type = format.mime_type();
             if !self.has_mime_type(mime_type) {
                 continue;
             }
 
-            if let Some(bytes) = self.read_bytes(connection, mime_type) {
+            if let Some(bytes) = self.read_bytes(connection, mime_type, deadline) {
                 let id = hash(&bytes);
                 return Some(ClipboardItem {
                     entries: vec![ClipboardEntry::Image(Image { format, bytes, id })],
@@ -137,10 +151,15 @@ impl<T: ReceiveData> DataOffer<T> {
 }
 
 impl Clipboard {
-    pub fn new(connection: Connection, loop_handle: LoopHandle<'static, ()>) -> Self {
+    pub fn new(
+        connection: Connection,
+        loop_handle: LoopHandle<'static, ()>,
+        background_executor: BackgroundExecutor,
+    ) -> Self {
         Self {
             connection,
             loop_handle,
+            background_executor,
             self_mime: format!("pid/{}", std::process::id()),
 
             contents: None,
@@ -220,9 +239,10 @@ impl Clipboard {
             return self.contents.as_deref().cloned();
         }
 
+        let deadline = Instant::now() + PIPE_READ_TIMEOUT;
         let item = offer
-            .read_text(&self.connection)
-            .or_else(|| offer.read_image(&self.connection))?;
+            .read_text(&self.connection, deadline)
+            .or_else(|| offer.read_image(&self.connection, deadline))?;
 
         self.cached_read = Some(item.clone());
         Some(item)
@@ -238,9 +258,10 @@ impl Clipboard {
             return self.primary_contents.clone();
         }
 
+        let deadline = Instant::now() + PIPE_READ_TIMEOUT;
         let item = offer
-            .read_text(&self.connection)
-            .or_else(|| offer.read_image(&self.connection))?;
+            .read_text(&self.connection, deadline)
+            .or_else(|| offer.read_image(&self.connection, deadline))?;
 
         self.cached_primary_read = Some(item.clone());
         Some(item)
@@ -252,51 +273,76 @@ impl Clipboard {
             log::warn!("Failed to make Wayland transfer nonblocking: {error}");
             return;
         }
+        let bytes = Arc::new(bytes);
         let mut written = 0;
-        self.loop_handle
-            .insert_source(
-                calloop::generic::Generic::new(
-                    file,
-                    calloop::Interest::WRITE,
-                    calloop::Mode::Level,
-                ),
+        let inserted = self.loop_handle.insert_source(
+            calloop::generic::Generic::new(file, calloop::Interest::WRITE, calloop::Mode::Level),
+            {
+                let bytes = bytes.clone();
                 move |_, file, _| {
                     let file = unsafe { file.get_mut() };
-                    loop {
-                        match file.write(&bytes[written..]) {
-                            Ok(0) => break Ok(PostAction::Remove),
-                            Ok(n) if written + n == bytes.len() => break Ok(PostAction::Remove),
-                            Ok(n) => written += n,
-                            Err(err) if err.kind() == ErrorKind::WouldBlock => {
-                                break Ok(PostAction::Continue);
-                            }
-                            Err(_) => break Ok(PostAction::Remove),
-                        }
-                    }
-                },
-            )
-            .unwrap();
+                    Ok(write_available(file, &bytes, &mut written))
+                }
+            },
+        );
+        let Err(InsertError { inserted, error }) = inserted else {
+            return;
+        };
+        log::debug!("writing clipboard contents in the background: {error}");
+        let mut fd = inserted.unwrap();
+        self.background_executor
+            .spawn(async move {
+                let result = fd
+                    .set_non_blocking(false)
+                    .map_err(anyhow::Error::from)
+                    .and_then(|()| Ok(fd.write_all(&bytes)?));
+                if let Err(err) = result {
+                    log::error!("error writing clipboard contents: {err:?}");
+                }
+            })
+            .detach();
     }
+}
+
+fn write_available(fd: &mut impl Write, bytes: &[u8], written: &mut usize) -> PostAction {
+    while *written < bytes.len() {
+        match fd.write(&bytes[*written..]) {
+            Ok(0) => return PostAction::Remove,
+            Ok(n) => *written += n,
+            Err(err) if err.kind() == ErrorKind::WouldBlock => return PostAction::Continue,
+            Err(err) if err.kind() == ErrorKind::Interrupted => {}
+            Err(_) => return PostAction::Remove,
+        }
+    }
+    PostAction::Remove
 }
 
 #[cfg(test)]
 mod tests {
     use std::{
-        io::{ErrorKind, Write, pipe},
-        os::{fd::AsRawFd, unix::net::UnixStream},
-        time::Duration,
+        io::{ErrorKind, Read, Seek, Write, pipe},
+        os::{fd::AsRawFd, fd::BorrowedFd, unix::net::UnixStream},
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::Instant,
     };
 
-    use super::{Clipboard, PIPE_READ_TIMEOUT, TEXT_MIME_TYPES, read_fd_with_timeout};
-    use calloop::EventLoop;
+    use super::{
+        Clipboard, DataOffer, MAX_PIPE_READ_BYTES, PIPE_READ_TIMEOUT, ReceiveData, TEXT_MIME_TYPES,
+        read_fd_up_to, write_available,
+    };
+    use calloop::{EventLoop, PostAction};
     use filedescriptor::FileDescriptor;
-    use gpui::{ClipboardItem, Image, ImageFormat};
+    use gpui::{BackgroundExecutor, ClipboardItem, Image, ImageFormat, TestDispatcher};
 
     fn clipboard(events: &EventLoop<'static, ()>) -> Clipboard {
         let (client, _server) = UnixStream::pair().unwrap();
         Clipboard::new(
             wayland_client::Connection::from_socket(client).unwrap(),
             events.handle(),
+            BackgroundExecutor::new(Arc::new(TestDispatcher::new(0))),
         )
     }
 
@@ -308,7 +354,7 @@ mod tests {
         clipboard.send_bytes(writer.try_clone().unwrap().into(), vec![1; 4 * 1024 * 1024]);
         let flags = unsafe { libc::fcntl(writer.as_raw_fd(), libc::F_GETFL) };
         assert!(flags >= 0 && flags & libc::O_NONBLOCK != 0);
-        events.dispatch(Duration::ZERO, &mut ()).unwrap();
+        events.dispatch(std::time::Duration::ZERO, &mut ()).unwrap();
         assert_eq!(
             writer.write(&[2]).unwrap_err().kind(),
             ErrorKind::WouldBlock
@@ -325,12 +371,110 @@ mod tests {
         for (mime, expected) in [("image/png", png.bytes.as_slice()), ("text/plain", &[][..])] {
             let (reader, writer) = pipe().unwrap();
             clipboard.send(&original, mime.into(), writer.into());
-            events.dispatch(Duration::ZERO, &mut ()).unwrap();
+            events.dispatch(std::time::Duration::ZERO, &mut ()).unwrap();
             assert_eq!(
-                read_fd_with_timeout(FileDescriptor::new(reader), PIPE_READ_TIMEOUT).unwrap(),
+                read_fd_up_to(
+                    FileDescriptor::new(reader),
+                    MAX_PIPE_READ_BYTES,
+                    Instant::now() + PIPE_READ_TIMEOUT
+                )
+                .unwrap(),
                 expected
             );
         }
+    }
+
+    #[test]
+    fn sending_to_a_regular_file_does_not_panic() {
+        let events = EventLoop::try_new().unwrap();
+        let dispatcher = Arc::new(TestDispatcher::new(0));
+        let (client, _server) = UnixStream::pair().unwrap();
+        let clipboard = Clipboard::new(
+            wayland_client::Connection::from_socket(client).unwrap(),
+            events.handle(),
+            BackgroundExecutor::new(dispatcher.clone()),
+        );
+        let mut file = tempfile::tempfile().unwrap();
+        let payload = b"from clipboard";
+        clipboard.send_bytes(file.try_clone().unwrap().into(), payload.to_vec());
+        dispatcher.run_until_parked();
+        let mut contents = Vec::new();
+        file.rewind().unwrap();
+        file.read_to_end(&mut contents).unwrap();
+        assert_eq!(contents, payload);
+    }
+
+    #[test]
+    fn write_available_retries_interrupted_and_stops_on_zero() {
+        struct Flaky {
+            step: usize,
+            out: Vec<u8>,
+        }
+        impl Write for Flaky {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.step += 1;
+                match self.step {
+                    1 => Err(std::io::Error::from(ErrorKind::Interrupted)),
+                    2 => {
+                        self.out.push(buf[0]);
+                        Ok(1)
+                    }
+                    _ => Ok(0),
+                }
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut writer = Flaky {
+            step: 0,
+            out: Vec::new(),
+        };
+        let mut written = 0;
+        let action = write_available(&mut writer, b"abc", &mut written);
+        assert!(matches!(action, PostAction::Remove));
+        assert_eq!(written, 1);
+        assert_eq!(writer.out, b"a");
+    }
+
+    #[test]
+    fn read_bytes_skips_dead_offer_and_expired_deadline() {
+        struct CountingOffer {
+            alive: bool,
+            calls: AtomicUsize,
+        }
+        impl ReceiveData for CountingOffer {
+            fn receive_data(&self, _: String, _: BorrowedFd<'_>) -> bool {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                self.alive
+            }
+        }
+        let (client, _server) = UnixStream::pair().unwrap();
+        let connection = wayland_client::Connection::from_socket(client).unwrap();
+        let dead = DataOffer::new(CountingOffer {
+            alive: false,
+            calls: AtomicUsize::new(0),
+        });
+        assert!(
+            dead.read_bytes(
+                &connection,
+                "text/plain",
+                Instant::now() + PIPE_READ_TIMEOUT
+            )
+            .is_none()
+        );
+        assert_eq!(dead.inner.calls.load(Ordering::SeqCst), 1);
+
+        let expired = DataOffer::new(CountingOffer {
+            alive: true,
+            calls: AtomicUsize::new(0),
+        });
+        assert!(
+            expired
+                .read_bytes(&connection, "text/plain", Instant::now())
+                .is_none()
+        );
+        assert_eq!(expired.inner.calls.load(Ordering::SeqCst), 0);
     }
 
     #[test]

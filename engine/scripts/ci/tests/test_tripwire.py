@@ -342,6 +342,63 @@ class TripwireVerifyV2Test(unittest.TestCase):
                 tripwire.verify_v2(self.root, blob)
         self.assertIn("mount point", str(ctx.exception))
 
+    def test_verify_v2_propagates_mount_point_exit_across_worker_pool(self):
+        for name in ("a", "b", "c", "d"):
+            write_file(self.root / "chromium/src/components" / name / "file.cc", name)
+        (self.root / "chromium/src/components/b/mounted").mkdir(parents=True)
+        self.seal()
+
+        script = "\n".join([
+            "import gzip, os, pathlib, sys",
+            "from unittest import mock",
+            f"sys.path.insert(0, {str(CI)!r})",
+            "import tripwire",
+            "if sys.platform == 'linux':",
+            "    assert tripwire.use_fork_pool()",
+            f"root = pathlib.Path({str(self.root)!r})",
+            "blob = gzip.decompress((root / tripwire.SEAL_DIR / 'manifest.gz').read_bytes())",
+            "real_scandir = os.scandir",
+            "class FakeEntry:",
+            "    def __init__(self, entry, fake_dev=None):",
+            "        self._entry = entry",
+            "        self.name = entry.name",
+            "        self.path = entry.path",
+            "        self._fake_dev = fake_dev",
+            "    def is_dir(self, follow_symlinks=True):",
+            "        return self._entry.is_dir(follow_symlinks=follow_symlinks)",
+            "    def stat(self, follow_symlinks=True):",
+            "        st = self._entry.stat(follow_symlinks=follow_symlinks)",
+            "        if self._fake_dev is None:",
+            "            return st",
+            "        return mock.Mock(st_dev=self._fake_dev, st_ino=st.st_ino, st_mode=st.st_mode, st_size=st.st_size, st_mtime_ns=st.st_mtime_ns)",
+            "class FakeScandir:",
+            "    def __init__(self, path):",
+            "        self._ctx = real_scandir(path)",
+            "    def __enter__(self):",
+            "        out = []",
+            "        for e in self._ctx.__enter__():",
+            "            if e.name == 'mounted':",
+            "                st = e.stat(follow_symlinks=False)",
+            "                out.append(FakeEntry(e, fake_dev=st.st_dev + 999))",
+            "            else:",
+            "                out.append(FakeEntry(e))",
+            "        return out",
+            "    def __exit__(self, *exc):",
+            "        return self._ctx.__exit__(*exc)",
+            "os.scandir = FakeScandir",
+            "os.cpu_count = lambda: 4",
+            "tripwire.verify_v2(root, blob)",
+        ])
+        proc = subprocess.run(
+            [sys.executable, "-I", "-c", script],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("mount point", proc.stderr)
+        self.assertIn("mounted", proc.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

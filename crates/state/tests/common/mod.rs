@@ -219,21 +219,12 @@ fn other_copies<'a>(s: &'a BrowserState, tab: &'a Tab) -> impl Iterator<Item = &
 }
 
 fn known_fault(before: &BrowserState, after: &BrowserState, tab: &Tab) -> Option<&'static str> {
-    let shares_tabs = before.settings.share_tabs_across_windows;
     let window_closed = !after.windows.contains_key(tab.window_id.as_str());
     let stays_open = |t: &Tab| {
         let window = after.windows.get(&t.window_id);
         window.is_some_and(|w| w.kind == WindowKind::Main)
     };
-    if !before.in_pinned_container(tab.id.as_str()) {
-        let on_another_page = |t: &Tab| stays_open(t) && t.url != tab.url;
-        let left_out = shares_tabs
-            && window_closed
-            && is_in_split(before, tab)
-            && other_copies(before, tab).any(on_another_page);
-        return left_out.then_some("#16043");
-    }
-    if window_closed {
+    if window_closed && before.in_pinned_container(tab.id.as_str()) {
         let pins_stay = before.tabs.values().any(|t| {
             stays_open(t)
                 && t.profile_id == tab.profile_id
@@ -291,7 +282,7 @@ fn known_replacement(
         return None;
     }
     if is_blank_address(&now.url) && blank_copy_left_the_pins(before, action, was) {
-        return Some("#16043");
+        return Some("#21110");
     }
     if replaced_by_opening(action, was) || matches!(now.page.kind, PageKind::Frozen { .. }) {
         return None;
@@ -494,7 +485,7 @@ pub fn lost_pages(
                     let same_home = at_home
                         && copy.pinned_url == tab.pinned_url
                         && after.in_pinned_container(copy.id.as_str());
-                    copy.url == tab.url
+                    same_address(&copy.url, &tab.url)
                         || ((leads_back || same_home) && !is_blank_address(&copy.url))
                 })
             })

@@ -158,24 +158,3 @@ pub fn tabs_handed_over(s: &BrowserState, window: &WindowId) -> Vec<TabId> {
         .cloned()
         .collect()
 }
-
-pub fn shared_elsewhere(s: &BrowserState, t: &Tab) -> bool {
-    if !shares_tabs(s)
-        || t.pin.is_some()
-        || t.url.is_empty()
-        || t.live_item.is_some()
-        || !keeps_tabs(s, &t.window_id)
-        || s.in_pinned_container(t.id.as_str())
-        || t.live.peek
-    {
-        return false;
-    }
-    let key = t.pin_key();
-    s.tabs.values().any(|x| {
-        x.id != t.id
-            && x.window_id != t.window_id
-            && x.profile_id == t.profile_id
-            && x.pin_key() == key
-            && keeps_tabs(s, &x.window_id)
-    })
-}

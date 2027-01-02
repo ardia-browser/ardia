@@ -554,7 +554,7 @@ export async function recordInteractions(ctx: Ctx, argv: string[]): Promise<Resu
   if (options["save"]) {
     const root = state.dataRoot;
     if (root === null) throw new BrowseError("This session has no data folder for flows");
-    const path = save(root, flow);
+    const path = save(root, flow, true);
     data["path"] = path;
     flag("flow_recorded", true);
     lines.push(`✓ Saved flow ${name} for ${flow["site"]} (${path})`, `→ ardia browse flow run ${name}${usage ? ` ${usage}` : ""}${flow["writes"] ? " --yes" : ""}`);

@@ -37,9 +37,11 @@ export function slices(buffer) {
   if (magic === FAT_MAGIC || magic === FAT_MAGIC_64) {
     const wide = magic === FAT_MAGIC_64;
     const count = buffer.readUInt32BE(4);
+    const entrySize = wide ? 32 : 20;
+    if (8 + count * entrySize > buffer.length) throw new Error("not a Mach-O file: fat header runs past the end");
     const out = [];
     for (let i = 0; i < count; i++) {
-      const at = 8 + i * (wide ? 32 : 20);
+      const at = 8 + i * entrySize;
       const offset = wide ? Number(buffer.readBigUInt64BE(at + 8)) : buffer.readUInt32BE(at + 8);
       const size = wide ? Number(buffer.readBigUInt64BE(at + 16)) : buffer.readUInt32BE(at + 12);
       if (offset + size > buffer.length) throw new Error("not a Mach-O file: a fat slice runs past the end");
@@ -52,7 +54,7 @@ export function slices(buffer) {
 }
 
 export function parseImage(slice) {
-  if (slice.readUInt32LE(0) !== MH_MAGIC_64) throw new Error("not a 64-bit Mach-O slice");
+  if (slice.length < 32 || slice.readUInt32LE(0) !== MH_MAGIC_64) throw new Error("not a 64-bit Mach-O slice");
   const cpu = slice.readInt32LE(4);
   const ncmds = slice.readUInt32LE(16);
   const commandsEnd = 32 + slice.readUInt32LE(20);

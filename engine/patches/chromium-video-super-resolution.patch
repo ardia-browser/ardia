@@ -611,16 +611,18 @@
  }
 --- a/ui/compositor/compositor.cc
 +++ b/ui/compositor/compositor.cc
-@@ -371,6 +371,8 @@ void Compositor::SetLayerTreeFrameSink(
+@@ -371,6 +371,10 @@ void Compositor::SetLayerTreeFrameSink(
      display_private_->SetOutputIsSecure(output_is_secure_);
  #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
      display_private_->SetVSyncDisplayID(display_id_);
+ #endif
++#if BUILDFLAG(IS_MAC)
 +    display_private_->SetVideoSuperResolutionAllowed(
 +        video_super_resolution_allowed_);
- #endif
++#endif
      if (has_vsync_params_) {
        display_private_->SetDisplayVSyncParameters(vsync_timebase_,
-@@ -999,6 +1001,18 @@ void Compositor::SetOutputIsSecure(bool output_is_secure) {
+@@ -999,6 +1003,18 @@ void Compositor::SetOutputIsSecure(bool output_is_secure) {
      display_private_->SetOutputIsSecure(output_is_secure);
  }
  

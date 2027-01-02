@@ -329,7 +329,7 @@ index cc6c240..f9e351f 100644
    std::string error;
    WindowController* window_controller =
        ExtensionTabUtil::GetControllerFromWindowID(
-@@ -635,9 +675,75 @@ ExtensionFunction::ResponseAction TabsQueryFunction::Run() {
+@@ -635,9 +675,78 @@ ExtensionFunction::ResponseAction TabsQueryFunction::Run() {
        BuildTabList(current_window, last_active_window, url_patterns,
                     window_type, window_id, index);
  
@@ -360,6 +360,10 @@ index cc6c240..f9e351f 100644
 +  const std::optional<int> current = ardia_app_windows::CurrentWindowId(this);
 +  const std::optional<int> last_focused =
 +      ardia_app_windows::LastFocusedWindowId(this);
++  std::optional<std::u16string> title_pattern;
++  if (query_info_.title && !query_info_.title->empty()) {
++    title_pattern = base::UTF8ToUTF16(*query_info_.title);
++  }
 +  for (int id : ardia_app_windows::WindowIdsFor(this)) {
 +    if ((window_id >= 0 && window_id != id) ||
 +        (window_id == extension_misc::kCurrentWindowId && current != id) ||
@@ -373,9 +377,7 @@ index cc6c240..f9e351f 100644
 +      if (tab_index > -1 && static_cast<int>(i) != tab_index) {
 +        continue;
 +      }
-+      ::tabs::TabInterface* tab =
-+          ::tabs::TabInterface::MaybeGetFromContents(window_tabs[i]);
-+      if (!tab) {
++      if (!::tabs::TabInterface::MaybeGetFromContents(window_tabs[i])) {
 +        continue;
 +      }
 +      const bool active =
@@ -388,7 +390,8 @@ index cc6c240..f9e351f 100644
 +          std::exchange(query_info_.active, std::nullopt);
 +      std::optional<bool> wanted_highlighted =
 +          std::exchange(query_info_.highlighted, std::nullopt);
-+      const bool matches = MatchesTab(tab, url_patterns);
++      const bool matches =
++          MatchesTab(window_tabs[i], url_patterns, title_pattern).has_value();
 +      query_info_.active = wanted_active;
 +      query_info_.highlighted = wanted_highlighted;
 +      if (!matches) {
@@ -405,7 +408,7 @@ index cc6c240..f9e351f 100644
  base::ListValue TabsQueryFunction::BuildTabList(
      WindowController* current_window,
      WindowController* last_active_window,
-@@ -654,6 +760,11 @@ base::ListValue TabsQueryFunction::BuildTabList(
+@@ -654,6 +763,11 @@ base::ListValue TabsQueryFunction::BuildTabList(
    // (for now).
    for (WindowController* window_controller :
         *WindowControllerList::GetInstance()) {
@@ -417,7 +420,7 @@ index cc6c240..f9e351f 100644
      if (!MatchesWindow(window_controller, current_window, last_active_window,
                         window_type, window_id)) {
        continue;
-@@ -973,6 +1084,18 @@ ExtensionFunction::ResponseAction TabsCreateFunction::Run() {
+@@ -973,6 +1087,18 @@ ExtensionFunction::ResponseAction TabsCreateFunction::Run() {
      browser = controller->GetBrowserWindowInterface();
    }
  
@@ -436,7 +439,7 @@ index cc6c240..f9e351f 100644
    // We didn't find a browser. Bail.
    // TODO(https://crbug.com/468223125): This isn't consistent, since sometimes
    // we *will* create a new browser below.
-@@ -1084,6 +1207,16 @@ ExtensionFunction::ResponseAction TabsCreateFunction::Run() {
+@@ -1084,6 +1210,16 @@ ExtensionFunction::ResponseAction TabsCreateFunction::Run() {
    }
  #endif
  
@@ -453,7 +456,7 @@ index cc6c240..f9e351f 100644
    // This check (for the opener) comes last. It will fail (by design) if
    // we're intending to create a new browser; that's good, because the new
    // browser would never match the one with the opener.
-@@ -1382,6 +1515,34 @@ ExtensionFunction::ResponseAction TabsHighlightFunction::Run() {
+@@ -1382,6 +1518,34 @@ ExtensionFunction::ResponseAction TabsHighlightFunction::Run() {
      active_tab_index = tab_index;
    }
  
@@ -488,7 +491,7 @@ index cc6c240..f9e351f 100644
    std::set<::tabs::TabHandle> tabs;
    for (int index : tab_indices) {
      // Make sure the index is in range.
-@@ -1425,6 +1586,12 @@ ExtensionFunction::ResponseAction TabsHighlightFunction::Run() {
+@@ -1425,6 +1589,12 @@ ExtensionFunction::ResponseAction TabsHighlightFunction::Run() {
  
    tab_list->HighlightTabs(active_tab->GetHandle(), tabs);
  
@@ -501,7 +504,7 @@ index cc6c240..f9e351f 100644
    return RespondNow(
        WithArguments(window_controller->CreateWindowValueForExtension(
            extension(), WindowController::kPopulateTabs,
-@@ -1857,6 +2024,15 @@ ExtensionFunction::ResponseAction TabsMoveFunction::Run() {
+@@ -1857,6 +2027,15 @@ ExtensionFunction::ResponseAction TabsMoveFunction::Run() {
    int new_index = params->move_properties.index;
    const auto& window_id = params->move_properties.window_id;
    base::ListValue tab_values;
@@ -517,7 +520,7 @@ index cc6c240..f9e351f 100644
  
    size_t num_tabs = 0;
    std::string error;
-@@ -1896,6 +2072,100 @@ ExtensionFunction::ResponseAction TabsMoveFunction::Run() {
+@@ -1896,6 +2075,100 @@ ExtensionFunction::ResponseAction TabsMoveFunction::Run() {
    return RespondNow(WithArguments(std::move(tab_values)));
  }
  
@@ -618,7 +621,7 @@ index cc6c240..f9e351f 100644
  bool TabsMoveFunction::MoveTab(int tab_id,
                                 int* new_index,
                                 base::ListValue& tab_values,
-@@ -2253,6 +2523,25 @@ ExtensionFunction::ResponseAction TabsGroupFunction::Run() {
+@@ -2253,6 +2526,25 @@ ExtensionFunction::ResponseAction TabsGroupFunction::Run() {
          params->options.create_properties->window_id) {
        window_id = *params->options.create_properties->window_id;
      }
@@ -644,7 +647,7 @@ index cc6c240..f9e351f 100644
      target_window = ExtensionTabUtil::GetControllerFromWindowID(
          ChromeExtensionFunctionDetails(this), window_id, &error);
      if (!target_window) {
-@@ -2710,6 +2999,12 @@ bool TabsCaptureVisibleTabFunction::ClientAllowsTransparency() {
+@@ -2710,6 +3002,12 @@ bool TabsCaptureVisibleTabFunction::ClientAllowsTransparency() {
  content::WebContents* TabsCaptureVisibleTabFunction::GetWebContentsForID(
      int window_id,
      std::string* error) {

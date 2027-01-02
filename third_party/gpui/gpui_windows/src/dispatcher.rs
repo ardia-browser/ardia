@@ -1,7 +1,7 @@
 use std::{
     ffi::c_void,
     ptr::NonNull,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::AtomicBool,
     thread::{ThreadId, current},
     time::Duration,
 };
@@ -54,21 +54,19 @@ impl WindowsDispatcher {
     }
 
     pub(crate) fn post_quit(&self) {
-        self.quit_posted.store(true, Ordering::SeqCst);
+        crate::quit_wake::mark_quit_posted(&self.quit_posted);
         unsafe { PostQuitMessage(0) };
     }
 
     pub(crate) fn repeat_quit(&self) {
-        if self.quit_posted.load(Ordering::SeqCst) {
+        if crate::quit_wake::should_repeat_quit(&self.quit_posted) {
             unsafe { PostQuitMessage(0) };
         }
     }
 
     pub(crate) fn resume_after_quit(&self) {
-        if self.quit_posted.swap(false, Ordering::SeqCst)
-            && !self.wake_posted.swap(true, Ordering::SeqCst)
-        {
-            if unsafe {
+        if crate::quit_wake::take_resume_wake(&self.quit_posted, &self.wake_posted)
+            && unsafe {
                 PostMessageW(
                     Some(self.platform_window_handle.as_raw()),
                     WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD,
@@ -78,9 +76,8 @@ impl WindowsDispatcher {
             }
             .log_err()
             .is_none()
-            {
-                self.wake_posted.store(false, Ordering::SeqCst);
-            }
+        {
+            crate::quit_wake::clear_wake(&self.wake_posted);
         }
     }
 
@@ -151,18 +148,20 @@ impl PlatformDispatcher for WindowsDispatcher {
     fn dispatch_on_main_thread(&self, runnable: RunnableVariant, priority: Priority) {
         match self.main_sender.send(priority, runnable) {
             Ok(_) => {
-                if !self.quit_posted.load(Ordering::SeqCst)
-                    && !self.wake_posted.swap(true, Ordering::SeqCst)
-                {
-                    unsafe {
+                if crate::quit_wake::dispatch_allowed(&self.quit_posted)
+                    && crate::quit_wake::claim_wake(&self.wake_posted)
+                    && unsafe {
                         PostMessageW(
                             Some(self.platform_window_handle.as_raw()),
                             WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD,
                             WPARAM(self.validation_number),
                             LPARAM(0),
                         )
-                        .log_err();
                     }
+                    .log_err()
+                    .is_none()
+                {
+                    crate::quit_wake::clear_wake(&self.wake_posted);
                 }
             }
             Err(runnable) => {

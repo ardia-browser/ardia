@@ -1718,8 +1718,10 @@ impl WindowsPlatformInner {
     }
 
     fn repost_foreground_tasks(&self) {
-        if self.dispatcher.quit_posted.load(Ordering::SeqCst) {
-            self.dispatcher.wake_posted.store(false, Ordering::SeqCst);
+        if !crate::quit_wake::allow_repost_foreground_tasks(
+            &self.dispatcher.quit_posted,
+            &self.dispatcher.wake_posted,
+        ) {
             return;
         }
         unsafe {

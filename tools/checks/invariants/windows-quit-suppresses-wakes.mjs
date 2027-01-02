@@ -2,19 +2,38 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { functionBody, production, read } from "../../../scripts/lib/gpui-source.mjs";
 
+const quitWakePath = "third_party/gpui/gpui_windows/src/quit_wake.rs";
 const dispatcherPath = "third_party/gpui/gpui_windows/src/dispatcher.rs";
 const platformPath = "third_party/gpui/gpui_windows/src/platform.rs";
 
 function checkWindowsQuitSuppressesWakes(source) {
+  const quitWake = production(source(quitWakePath));
+  assert.match(quitWake, /\bpub\(crate\) fn mark_quit_posted\(/);
+  assert.match(quitWake, /\bpub\(crate\) fn should_repeat_quit\(/);
+  assert.match(quitWake, /\bpub\(crate\) fn dispatch_allowed\(/);
+  assert.match(quitWake, /\bpub\(crate\) fn claim_wake\(/);
+  assert.match(quitWake, /\bpub\(crate\) fn clear_wake\(/);
+  assert.match(quitWake, /\bpub\(crate\) fn allow_repost_foreground_tasks\(/);
+  assert.match(quitWake, /\bpub\(crate\) fn take_resume_wake\(/);
+
   const dispatcher = production(source(dispatcherPath));
-  assert.match(dispatcher, /\bpub\(crate\) fn post_quit\(&self\)/);
-  assert.match(dispatcher, /\bpub\(crate\) fn repeat_quit\(&self\)/);
-  assert.match(dispatcher, /\bpub\(crate\) fn resume_after_quit\(&self\)/);
+  const postQuitBody = functionBody(dispatcher, "post_quit") ?? "";
+  assert.match(postQuitBody, /crate::quit_wake::mark_quit_posted\(&self\.quit_posted\)/);
+  const repeatBody = functionBody(dispatcher, "repeat_quit") ?? "";
+  assert.match(repeatBody, /crate::quit_wake::should_repeat_quit\(&self\.quit_posted\)/);
+  const resumeBody = functionBody(dispatcher, "resume_after_quit") ?? "";
+  assert.match(
+    resumeBody,
+    /crate::quit_wake::take_resume_wake\(&self\.quit_posted, &self\.wake_posted\)/,
+  );
+  assert.match(resumeBody, /crate::quit_wake::clear_wake\(&self\.wake_posted\)/);
   const dispatch = functionBody(dispatcher, "dispatch_on_main_thread") ?? "";
   assert.match(
     dispatch,
-    /!self\.quit_posted\.load\(Ordering::SeqCst\)\s*&& !self\.wake_posted\.swap\(true, Ordering::SeqCst\)/,
+    /crate::quit_wake::dispatch_allowed\(&self\.quit_posted\)\s*&& crate::quit_wake::claim_wake\(&self\.wake_posted\)/,
   );
+  assert.match(dispatch, /crate::quit_wake::clear_wake\(&self\.wake_posted\)/);
+
   const platform = production(source(platformPath));
   const runBody = functionBody(platform, "run") ?? "";
   const repeatAt = runBody.indexOf("self.inner.dispatcher.repeat_quit();");
@@ -30,7 +49,7 @@ function checkWindowsQuitSuppressesWakes(source) {
   const repostBody = functionBody(platform, "repost_foreground_tasks") ?? "";
   assert.match(
     repostBody,
-    /if self\.dispatcher\.quit_posted\.load\(Ordering::SeqCst\) \{\s*self\.dispatcher\.wake_posted\.store\(false, Ordering::SeqCst\);\s*return;\s*\}/,
+    /if !crate::quit_wake::allow_repost_foreground_tasks\(\s*&self\.dispatcher\.quit_posted,\s*&self\.dispatcher\.wake_posted,\s*\)\s*\{\s*return;\s*\}/,
   );
 }
 
@@ -46,8 +65,23 @@ test("Windows quit suppresses foreground wake reposts until the message loop exi
   for (const source of [
     changed(
       dispatcherPath,
-      "!self.quit_posted.load(Ordering::SeqCst)\n                    && !self.wake_posted.swap(true, Ordering::SeqCst)",
-      "!self.wake_posted.swap(true, Ordering::AcqRel)",
+      "if crate::quit_wake::dispatch_allowed(&self.quit_posted)\n                    && crate::quit_wake::claim_wake(&self.wake_posted)",
+      "if crate::quit_wake::claim_wake(&self.wake_posted)",
+    ),
+    changed(
+      dispatcherPath,
+      "crate::quit_wake::mark_quit_posted(&self.quit_posted);",
+      "",
+    ),
+    changed(
+      dispatcherPath,
+      "crate::quit_wake::should_repeat_quit(&self.quit_posted)",
+      "false",
+    ),
+    changed(
+      dispatcherPath,
+      "crate::quit_wake::take_resume_wake(&self.quit_posted, &self.wake_posted)",
+      "false",
     ),
     changed(platformPath, "                self.inner.dispatcher.repeat_quit();\n", ""),
     changed(platformPath, "        self.inner.dispatcher.resume_after_quit();\n", ""),
@@ -56,7 +90,7 @@ test("Windows quit suppresses foreground wake reposts until the message loop exi
     changed(platformPath, "self.dispatcher.post_quit()", "unsafe { PostQuitMessage(0) }"),
     changed(
       platformPath,
-      "        if self.dispatcher.quit_posted.load(Ordering::SeqCst) {\n            self.dispatcher.wake_posted.store(false, Ordering::SeqCst);\n            return;\n        }\n",
+      "        if !crate::quit_wake::allow_repost_foreground_tasks(\n            &self.dispatcher.quit_posted,\n            &self.dispatcher.wake_posted,\n        ) {\n            return;\n        }\n",
       "",
     ),
   ]) assert.throws(() => checkWindowsQuitSuppressesWakes(source), assert.AssertionError);

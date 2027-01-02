@@ -10,15 +10,27 @@
 
 namespace ui {
 enum Phase { Press, Drag, Release };
+enum class EventType { kMousePressed };
 struct MouseEvent {
   Phase phase;
   bool IsOnlyLeftMouseButton() const { return true; }
+  bool handled() const { return handled_; }
+  EventType type() const { return EventType::kMousePressed; }
+  int GetClickCount() const { return 1; }
   int x() const { return 50; }
-  void SetHandled() {}
+  void SetHandled() { handled_ = true; }
+  bool handled_ = false;
 };
 using KeyEvent = MouseEvent;
 using GestureEvent = MouseEvent;
 using ScrollEvent = MouseEvent;
+}
+
+namespace gfx {
+struct Rect {
+  int width = 300;
+  int height = 180;
+};
 }
 
 namespace base {
@@ -124,6 +136,9 @@ struct Widget {
   void ReleaseCapture() { capture = false; }
   void SetVisibilityChangedAnimationsEnabled(bool) {}
   void SetOpacity(float) {}
+  void SetFullscreen(bool) {}
+  gfx::Rect GetBounds() const { return {}; }
+  void SetBounds(gfx::Rect) {}
   Widget* GetNativeWindow() { return this; }
 };
 }
@@ -166,7 +181,9 @@ struct ArdiaVideoOverlayWindow : VideoOverlayWindowViews {
   Animator* fade_animator_ = nullptr;
   base::Timer ac_hide_timer_, hide_controls_timer_;
   base::TimeDelta ac_hide_fade_ = kHideFade;
+  std::optional<gfx::Rect> ac_fullscreen_restore_bounds_;
   void SavePendingBounds() {}
+  void ToggleFullscreen() {}
   void RemoveOverlayViewIfExists() {}
   void MaybeUnregisterFrameSinkHierarchy() {}
   void Send(ui::Phase phase) {

@@ -501,6 +501,11 @@ void ArdiaVideoOverlayWindow::OnMouseEvent(ui::MouseEvent* event) {
     return;
   }
   VideoOverlayWindowViews::OnMouseEvent(event);
+  if (!event->handled() && event->type() == ui::EventType::kMousePressed &&
+      event->GetClickCount() == 2 && event->IsOnlyLeftMouseButton()) {
+    ToggleFullscreen();
+    event->SetHandled();
+  }
 }
 
 void ArdiaVideoOverlayWindow::OnKeyEvent(ui::KeyEvent* event) {
@@ -570,11 +575,15 @@ void ArdiaVideoOverlayWindow::OnNativeWidgetMove() {
 void ArdiaVideoOverlayWindow::OnNativeWidgetSizeChanged(
     const gfx::Size& new_size) {
   VideoOverlayWindowViews::OnNativeWidgetSizeChanged(new_size);
+  if (!IsFullscreen()) {
+    ac_fullscreen_restore_bounds_.reset();
+  }
   MaybeSaveBounds();
 }
 
 void ArdiaVideoOverlayWindow::MaybeSaveBounds() {
-  if (has_been_shown_ && !is_tucking_forced_ && views::Widget::IsVisible() &&
+  if (!IsFullscreen() && !ac_fullscreen_restore_bounds_ && has_been_shown_ &&
+      !is_tucking_forced_ && views::Widget::IsVisible() &&
       !ac_hide_timer_.IsRunning()) {
     ac_pending_bounds_ = GetBounds();
     ac_save_bounds_timer_.Start(

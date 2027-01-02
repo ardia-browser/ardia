@@ -540,6 +540,7 @@ pub fn filter_lists_page(view: &SettingsWindowView) -> AnyElement {
                     .child(tagged("reset-built-in-lists".into(), reset))
                     .into_any_element()],
             )
+            .mt(px(space::L))
             .into_any_element(),
         );
     }

@@ -291,6 +291,31 @@ class FilterListsTest {
     }
 
     @Test
+    fun launchCountsTheRulesOfListsWhoseFirstBuildNeverFinished() = runBlocking {
+        Fixture(FilterListCatalog("test", listOf(Fixture.entry("good")))).use { fixture ->
+            fixture.downloader.serve("https://lists.test/good.txt", "||ads.example^\n##.ad\n##+js(nope)", etag = "\"v1\"")
+            val first = fixture.lists()
+            first.updateNow()
+            val saved = blockingJson.decodeFromString(FilterBuildRecord.serializer(), first.recordFile.readText())
+            val interrupted = saved.copy(
+                lists = saved.lists.mapValues { it.value.copy(ruleCount = 0, skipped = 0) },
+                builtAt = null,
+                signature = null,
+            )
+            first.recordFile.writeText(blockingJson.encodeToString(FilterBuildRecord.serializer(), interrupted))
+
+            val relaunched = fixture.lists()
+            assertEquals(0, relaunched.list("good")!!.ruleCount)
+            relaunched.loadCompiled()
+            assertEquals(2, relaunched.list("good")!!.ruleCount)
+            assertEquals(1, relaunched.list("good")!!.skippedCount)
+            assertEquals(2, relaunched.state.value.enabledRuleCount)
+            val repaired = blockingJson.decodeFromString(FilterBuildRecord.serializer(), relaunched.recordFile.readText())
+            assertEquals(saved.lists, repaired.lists)
+        }
+    }
+
+    @Test
     fun updatesFollowTheIphonesSchedule() = runBlocking {
         val entries = listOf(Fixture.entry("weekly", updateAfter = 5), Fixture.entry("later", off = true))
         Fixture(FilterListCatalog("test", entries)).use { fixture ->

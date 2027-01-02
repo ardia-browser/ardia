@@ -392,6 +392,7 @@ class FilterLists(
         val output = withContext(workDispatcher) { compile(ids, mine, previous, previousFingerprints, meta) }
         lastBuildStats = BuildStats(output.reused, output.parsed, (System.nanoTime() - started) / 1_000_000)
         replaceLoaded(ids, output)
+        saveLoadedCounts(output)
         myFiltersResult = output.mine?.let { MyFiltersResult(it.convertedLines, it.skippedLines) } ?: MyFiltersResult(0, 0, output.mineTooLarge)
         for (id in output.tooLarge) states[id] = FilterListState.TooLarge
         publishCompiled(ids, output.mine, mine.takeIf { it.isNotBlank() }?.let(::hash))
@@ -566,6 +567,16 @@ class FilterLists(
         lastBuildStats = BuildStats(output.reused, output.parsed, (System.nanoTime() - started) / 1_000_000)
         publishCompiled(ids, output.mine, mine.takeIf { it.isNotBlank() }?.let(::hash))
         publish()
+    }
+
+    private fun saveLoadedCounts(output: CompileOutput) {
+        val counted = output.lists.filter { (id) -> id in selection }.associate { (id, list) ->
+            id to (record.lists[id] ?: FilterListRecord()).copy(ruleCount = list.convertedLines, skipped = list.skippedLines)
+        }
+        val lists = record.lists + counted
+        if (lists == record.lists) return
+        record = record.copy(lists = lists)
+        saveRecord()
     }
 
     private fun replaceLoaded(ids: List<String>, output: CompileOutput) {

@@ -1424,14 +1424,7 @@ fn extension_style_window_moves_preserve_history_and_downloads_search_and_scroll
             tab: history_tab.clone(),
         })
         .unwrap();
-    let first_window = browser.window.clone();
-    browser
-        .host
-        .store()
-        .dispatch(Action::CloseWindow {
-            window: first_window,
-        })
-        .unwrap();
+    assert!(browser.state().window(browser.window.as_str()).is_none());
     cx.run_until_parked();
     second_visual.update(|window, _| window.refresh());
     second_visual.run_until_parked();

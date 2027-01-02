@@ -10,10 +10,10 @@ use state::profiles::Profile;
 use state::settings::SettingsPatch;
 use state::sync::{ProfileLink, SyncDoc};
 use state::sync_engine::scope::{
-    Listing, ScopeOptions, ScopeState, SyncFile, SyncScopeArgs, Transport, TransportError,
-    sync_scope,
+    ApplyRecords, ExtractContext, Listing, ScopeOptions, ScopeState, SyncFile, SyncScopeArgs,
+    Transport, TransportError, sync_scope,
 };
-use state::sync_engine::{Clock, IndexMap, SyncRecord, format_hlc, parse_sync_file};
+use state::sync_engine::{Clock, IndexMap, IndexSet, SyncRecord, format_hlc, parse_sync_file};
 use state::tabs::Tab;
 use state::windows::{BrowserWindow, WindowKind};
 use state::{Action, BrowserState, BrowserStore, GroupId, ProfileId, TabId, WindowId};
@@ -1212,5 +1212,163 @@ fn local_file_pins_never_publish_a_nested_position_or_withdraw_an_old_one() {
             before
         );
         assert!(!format!("{:?}", *folder.files.lock()).contains("Taxes"));
+    }
+}
+
+fn deletion_of(key: &str) -> (IndexMap<String, Value>, IndexSet<String>) {
+    let mut visible = IndexMap::new();
+    visible.insert(OPEN_TABS_ON.to_owned(), json!({ "on": true }));
+    let changed: IndexSet<String> = [format!("{OPEN_TAB}{key}")].into_iter().collect();
+    (visible, changed)
+}
+
+fn create_group(device: &Device, tab: &str, name: &str) -> GroupId {
+    let action = Action::CreateGroup {
+        tabs: vec![TabId::new(tab)],
+        name: name.into(),
+    };
+    device.store.dispatch(action).unwrap().group.unwrap()
+}
+
+#[test]
+fn a_failed_close_does_not_roll_back_another_tabs_navigation_and_group() {
+    use std::sync::atomic::Ordering;
+
+    let (folder, mut a, mut b, _) = open_tabs_with_idle("mix", 2);
+    let key = format!("{OPEN_TAB}mix1");
+    a.edit_tab("mix1", |tab| {
+        tab.url = "https://next.example/".into();
+        tab.title = "Next".into();
+    });
+    create_group(&a, "mix1", "Moved");
+    assert_eq!(a.close_and_record(vec![TabId::new("mix2")]), 1);
+    a.sync(&folder);
+    let updated = a.live(&key);
+    assert_eq!(updated["u"], "https://next.example/");
+    assert!(updated["g"].is_string());
+    b.cx.host.unanswered.store(1, Ordering::Release);
+    b.sync(&folder);
+    assert!(b.has_tab("mix2"));
+    assert_eq!(b.state().tabs["mix1"].url, "https://next.example/");
+    assert_eq!(b.state().group_of("mix1").unwrap().name, "Moved");
+    sync_both(&folder, &mut b, &mut a);
+    assert!(!b.has_tab("mix2"));
+    for device in [&a, &b] {
+        assert_eq!(device.live(&key), updated);
+        assert_eq!(device.state().group_of("mix1").unwrap().name, "Moved");
+    }
+}
+
+#[test]
+fn a_failed_remote_close_leaves_the_tab_open_and_the_tombstone_unapplied() {
+    use std::sync::atomic::Ordering;
+
+    let folder = Folder::default();
+    let mut a = Device::base("devA", "wA", "https://start.example/", true);
+    let mut b = Device::base("devB", "wB", "https://start.example/", true);
+    a.add_regular("wA", "t1", "https://one.example/");
+    sync_both(&folder, &mut a, &mut b);
+    let (visible, changed) = deletion_of("t1");
+    let mut adapters = pinned::open_tabs::adapters(&b.cx, &profile());
+    let adapter = adapters.last_mut().unwrap();
+    let _ = adapter.extract(&ExtractContext::new(&b.scope, NOW));
+    b.cx.host.unanswered.store(1, Ordering::Release);
+    let never_held = || false;
+    assert!(
+        !adapter.apply(
+            &visible,
+            &changed,
+            &ApplyRecords::new(&b.scope, NOW, 0, true, &never_held),
+        ),
+        "a close the main thread didn't answer is not applied"
+    );
+    assert!(b.has_tab("t1"), "the tab is still open");
+    let again = adapter.extract(&ExtractContext::new(&b.scope, NOW));
+    let published = again.expect("the open tab is still this Mac's to publish");
+    assert!(
+        published.values.contains_key(&format!("{OPEN_TAB}t1")),
+        "forgetting the tombstone would publish t1 again under the same key"
+    );
+    assert!(adapter.apply(
+        &visible,
+        &changed,
+        &ApplyRecords::new(&b.scope, NOW, 0, true, &never_held),
+    ));
+    assert!(!b.has_tab("t1"), "the retry closes it");
+}
+
+#[test]
+fn a_restore_from_recently_cleaned_survives_a_remote_close_already_extracted() {
+    let (folder, mut a, mut b, _) = open_tabs_with_idle("w", 2);
+    b.dispatch(Action::CleanUpTabs {
+        tabs: vec![TabId::new("w2")],
+    });
+    sync_both(&folder, &mut b, &mut a);
+    let mut adapters = pinned::open_tabs::adapters(&b.cx, &profile());
+    let adapter = adapters.last_mut().unwrap();
+    let _ = adapter.extract(&ExtractContext::new(&b.scope, NOW));
+    b.restore_closed("https://w2.example/", true, "wB");
+    let (visible, changed) = deletion_of("w2");
+    let never_held = || false;
+    assert!(adapter.apply(
+        &visible,
+        &changed,
+        &ApplyRecords::new(&b.scope, NOW, 0, true, &never_held),
+    ));
+    assert!(
+        b.count_key("w2") == 1,
+        "a restore after the last extract is not closed by that cycle"
+    );
+    assert!(
+        b.state()
+            .closed
+            .tabs
+            .iter()
+            .all(|c| c.tab.url != "https://w2.example/"),
+        "the restored tab was not sent to Recently Closed"
+    );
+}
+
+#[test]
+fn a_tab_restored_around_a_failed_close_stays_open() {
+    use std::sync::atomic::Ordering;
+    const AFTER_ANY_RESTORE: i64 = 4_102_444_800_000;
+
+    for during_the_install in [false, true] {
+        let (folder, mut a, mut b, _) = open_tabs_with_idle("r", 3);
+        a.edit_tab("r2", |tab| tab.last_active_at = AFTER_ANY_RESTORE);
+        sync_both(&folder, &mut a, &mut b);
+        b.dispatch(Action::CleanUpTabs {
+            tabs: vec![TabId::new("r2")],
+        });
+        sync_both(&folder, &mut b, &mut a);
+        assert!(!b.has_tab("r2"));
+        assert_eq!(
+            a.close_and_record(vec![TabId::new("r1"), TabId::new("r2")]),
+            2
+        );
+        a.edit_tab("r3", |tab| tab.url = "https://next.example/".into());
+        a.sync(&folder);
+        b.cx.host.unanswered.store(1, Ordering::Release);
+        if during_the_install {
+            let id = b.state().closed.cleaned_tabs[0].id.clone();
+            *b.cx.host.before_install.lock() = Some(Box::new(move |store: &BrowserStore| {
+                let _ = store.dispatch(Action::RestoreClosed {
+                    id: id.clone(),
+                    window: Some(WindowId::new("wB")),
+                });
+            }));
+        }
+        b.sync(&folder);
+        *b.cx.host.before_install.lock() = None;
+        assert!(b.has_tab("r1"), "the close failed");
+        if !during_the_install {
+            b.restore_closed("https://r2.example/", true, "wB");
+        }
+        assert_eq!(b.count_key("r2"), 1, "the restore opened it");
+        sync_both(&folder, &mut b, &mut a);
+        assert!(!b.has_tab("r1"), "the retry closes it");
+        assert_eq!(b.count_key("r2"), 1, "the retry left the restored tab open");
+        assert_eq!(a.count_key("r2"), 1, "the other device opens it again");
     }
 }

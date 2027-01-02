@@ -1,6 +1,32 @@
 use super::*;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum RecordClosed {
+    None,
+    Local,
+    Elsewhere,
+}
+
+impl From<bool> for RecordClosed {
+    fn from(record: bool) -> Self {
+        if record { Self::Local } else { Self::None }
+    }
+}
+
 impl Tx<'_> {
+    pub(super) fn record_removed(&mut self, mode: RecordClosed, closed: &[ClosedTab]) {
+        match mode {
+            RecordClosed::Local if !closed.is_empty() => {
+                self.closed_mut().push_tabs(closed.iter().cloned());
+            }
+            RecordClosed::Elsewhere if !closed.is_empty() => {
+                self.closed_mut()
+                    .push_closed_elsewhere(closed.iter().cloned());
+            }
+            _ => {}
+        }
+    }
+
     pub(in crate::actions) fn forget_tabs(&mut self, ids: &[TabId]) {
         self.out.changes.forgotten_tabs.extend_from_slice(ids);
         self.close_tabs_recording(ids, false, false);
@@ -12,7 +38,7 @@ impl Tx<'_> {
             .filter(|id| self.s.tabs.contains_key(*id) && !self.s.in_pinned_container(id.as_str()))
             .cloned()
             .collect();
-        self.close_tabs_recording(&regular, false, true);
+        self.close_tabs_with_mode(&regular, false, RecordClosed::Elsewhere, &HashSet::new());
     }
 
     pub(in crate::actions) fn close_synced_tabs(&mut self, ids: &[TabId]) {
@@ -34,7 +60,7 @@ impl Tx<'_> {
             .collect();
         self.close_tabs_recording(ids, false, false);
         if !entries.is_empty() {
-            self.closed_mut().push_tabs(entries);
+            self.closed_mut().push_closed_elsewhere(entries);
         }
     }
 }

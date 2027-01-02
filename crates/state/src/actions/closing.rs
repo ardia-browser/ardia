@@ -4,6 +4,7 @@ use super::*;
 mod shared_pages;
 mod synced;
 mod window_rows;
+use synced::RecordClosed;
 use window_rows::{ClosedTabPositions, WindowRows};
 
 #[cfg(test)]
@@ -334,6 +335,7 @@ impl Tx<'_> {
             pinned_tile: false,
             pin_key: tab.pin_key.clone(),
             small,
+            closed_elsewhere: false,
             extra: Default::default(),
         }
     }
@@ -435,7 +437,7 @@ impl Tx<'_> {
     }
 
     pub(crate) fn remove_tabs(&mut self, ids: &[TabId], record: bool) -> Vec<ClosedTab> {
-        self.remove_tabs_after(ids, record, None)
+        self.remove_tabs_recording(ids, record.into(), None)
     }
 
     pub(super) fn above_group_pick(&self, g: &TabGroup) -> Option<(WindowId, ProfileId, TabId)> {
@@ -482,6 +484,16 @@ impl Tx<'_> {
         record: bool,
         group_pick: Option<(WindowId, ProfileId, TabId)>,
     ) -> Vec<ClosedTab> {
+        self.remove_tabs_recording(ids, record.into(), group_pick)
+    }
+
+    fn remove_tabs_recording(
+        &mut self,
+        ids: &[TabId],
+        record_mode: RecordClosed,
+        group_pick: Option<(WindowId, ProfileId, TabId)>,
+    ) -> Vec<ClosedTab> {
+        let record = record_mode != RecordClosed::None;
         let gone: HashSet<TabId> = ids
             .iter()
             .filter(|id| self.s.tabs.contains_key(*id))
@@ -663,9 +675,7 @@ impl Tx<'_> {
                 self.show_after_close(&w.id, &active);
             }
         }
-        if record && !closed.is_empty() {
-            self.closed_mut().push_tabs(closed.iter().cloned());
-        }
+        self.record_removed(record_mode, &closed);
         closed
     }
 
@@ -751,6 +761,17 @@ impl Tx<'_> {
         record: bool,
         keep: &HashSet<TabId>,
     ) {
+        self.close_tabs_with_mode(ids, last_closes_window, record.into(), keep);
+    }
+
+    fn close_tabs_with_mode(
+        &mut self,
+        ids: &[TabId],
+        last_closes_window: bool,
+        record_mode: RecordClosed,
+        keep: &HashSet<TabId>,
+    ) {
+        let record_pinned = record_mode == RecordClosed::Local;
         let peeks: Vec<WindowId> = ids
             .iter()
             .filter_map(|id| self.s.tabs.get(id))
@@ -764,7 +785,7 @@ impl Tx<'_> {
             .iter()
             .filter(|id| self.s.tabs.contains_key(*id))
             .cloned()
-            .partition(|id| record && self.s.keeps_pin_on_close(&self.s.tabs[id]));
+            .partition(|id| record_pinned && self.s.keeps_pin_on_close(&self.s.tabs[id]));
         let left_top_apps = self.pinned_panes(&pinned);
         self.forget_returns_to(&left_top_apps);
         let gone: HashSet<&TabId> = regular.iter().collect();
@@ -830,7 +851,7 @@ impl Tx<'_> {
                 }
             }
         }
-        self.remove_tabs(&regular, record);
+        self.remove_tabs_recording(&regular, record_mode, None);
         self.forget_returns_to(&left_top_apps);
         if switched > 0 {
             self.out

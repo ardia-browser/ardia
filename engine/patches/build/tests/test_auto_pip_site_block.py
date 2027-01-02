@@ -7,9 +7,8 @@ import tempfile
 import unittest
 
 REPO = Path(__file__).resolve().parents[4]
-NAME = 'chromium-pip-document-observer-ends-with-its-window.patch'
+NAME = 'chromium-auto-pip-global-switch.patch'
 PATCH = REPO / 'engine/patches' / NAME
-SITE_PATCH = PATCH.with_name('chromium-auto-pip-global-switch.patch')
 SERIES = REPO / 'engine/patches/series'
 WINDOWS_ACCEPTED = REPO / 'engine/windows/accepted-patches.txt'
 ENV = REPO / 'engine/patches/build/env.sh'
@@ -162,12 +161,26 @@ struct BrowserWindowInterface {
   enum class Type { TYPE_NORMAL, TYPE_FLOATING };
   Type type = Type::TYPE_NORMAL;
   Type GetType() const { return type; }
+  enum class CreationStatus { kOk };
 };
+
+struct Profile {};
+Profile opener_profile;
+BrowserWindowInterface::CreationStatus GetBrowserWindowCreationStatusForProfile(const Profile&) {
+  return BrowserWindowInterface::CreationStatus::kOk;
+}
+
+struct PictureInPictureWindowManagerUmaHelper {
+  enum class DocumentPipCreateResult { kInvalidOpener };
+  static void RecordDocumentPipCreateResult(DocumentPipCreateResult) {}
+};
+using DocumentPipCreateResult = PictureInPictureWindowManagerUmaHelper::DocumentPipCreateResult;
 
 struct NavigateParams {
   BrowserWindowInterface* browser = nullptr;
   content::WebContents* source_contents = nullptr;
   std::unique_ptr<content::WebContents> contents_to_insert;
+  Profile* initiating_profile = &opener_profile;
 };
 
 static bool IsChildWebContentsForTest(PictureInPictureWindowManager* manager, content::WebContents* contents) {
@@ -367,7 +380,7 @@ def observer(text, name):
 
 
 def navigator_guard(patched):
-    sections = SITE_PATCH.read_text().split('diff --git ')
+    sections = PATCH.read_text().split('diff --git ')
     section = next(s for s in sections if s.startswith('a/chrome/browser/ui/navigator/browser_navigator.cc '))
     hunks = re.split(r'(?m)^@@ [^\n]+\n', section)[1:]
     guard = next(h for h in hunks if 'IsChildWebContents(' in h)
@@ -388,7 +401,7 @@ def outcome(scratch, patched):
     shutil.copytree(FIXTURE, root, ignore=shutil.ignore_patterns('CHROMIUM_VERSION'))
     if patched:
         env = dict(os.environ, GIT_CEILING_DIRECTORIES=str(root.parent))
-        subprocess.run(['git', 'apply', '--include=' + SOURCE, str(SITE_PATCH), str(PATCH)],
+        subprocess.run(['git', 'apply', '--include=' + SOURCE, str(PATCH)],
                        cwd=root, check=True, capture_output=True, env=env)
     text = (root / SOURCE).read_text()
     parts = [observer(text, 'VideoWebContentsObserver'), observer(text, 'DocumentWebContentsObserver')]
@@ -420,7 +433,7 @@ class Structure(unittest.TestCase):
     def test_the_fixture_is_the_pinned_chromium(self):
         pinned = re.search(r'CHROMIUM_VERSION=(\S+)', ENV.read_text()).group(1)
         self.assertEqual((FIXTURE / 'CHROMIUM_VERSION').read_text().strip(), pinned,
-                         'refresh the pip-window-manager fixture, and drop the patch once Chromium has the line')
+                         'refresh the pip-window-manager fixture')
 
 
 @unittest.skipUnless(COMPILER, 'requires a C++ compiler')
@@ -446,7 +459,7 @@ class Walk(unittest.TestCase):
         self.assertEqual((patched['nav_second_browsers'], patched['nav_second_enter']), ('0', '0'))
         self.assertGreater(int(patched['walked']), 1000)
         self.assertEqual((patched['stuck'], patched['first']), ('0', ''))
-        self.assertGreater(int(upstream['stuck']), 0)
+        self.assertEqual((upstream['stuck'], upstream['first']), ('0', ''))
 
 
 if __name__ == '__main__':

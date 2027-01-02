@@ -74,15 +74,18 @@ diff --git a/chrome/browser/ui/navigator/browser_navigator.cc b/chrome/browser/u
 +#include "chrome/browser/ardia/ac_auto_pip.h"  // nogncheck
  #include "chrome/browser/browser_about_handler.h"
  #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
- #include "chrome/browser/platform_util.h"
-@@ -911,7 +912,8 @@
+ #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager_uma_helper.h"
+@@ -928,12 +929,13 @@
          params->browser->GetType() ==
              BrowserWindowInterface::Type::TYPE_FLOATING ||
          !params->source_contents ||
          PictureInPictureWindowManager::IsChildWebContents(
--            params->source_contents)) {
-+            params->source_contents) ||
-+        ardia::ShouldBlockHiddenPictureInPicture(params->source_contents)) {
+             params->source_contents) ||
++        ardia::ShouldBlockHiddenPictureInPicture(params->source_contents) ||
+         GetBrowserWindowCreationStatusForProfile(*params->initiating_profile) !=
+             BrowserWindowInterface::CreationStatus::kOk) {
+       PictureInPictureWindowManagerUmaHelper::RecordDocumentPipCreateResult(
+           DocumentPipCreateResult::kInvalidOpener);
        params->browser = nullptr;
        return nullptr;
      }

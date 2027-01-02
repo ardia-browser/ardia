@@ -17,7 +17,7 @@ point, so it still gets every one.
  #include "cc/input/overscroll_behavior.h"
  #include "third_party/blink/public/common/widget/constants.h"
  #include "third_party/blink/public/mojom/input/focus_type.mojom-blink-forward.h"
-@@ -346,6 +347,37 @@
+@@ -343,6 +344,37 @@
  
    void SetCursorInternal(const ui::Cursor&, LocalFrame*);
  
@@ -55,7 +55,7 @@ point, so it still gets every one.
    // Returns WebAutofillClient associated with the WebLocalFrame. This takes and
    // returns nullable.
    WebAutofillClient* AutofillClientFromFrame(LocalFrame*);
-@@ -376,6 +408,9 @@
+@@ -373,6 +405,9 @@
    bool did_request_non_empty_tool_tip_;
    std::optional<bool> before_unload_confirm_panel_result_for_testing_;
    HeapHashSet<WeakMember<CommitObserver>> commit_observers_;
@@ -98,8 +98,8 @@ point, so it still gets every one.
  #include "third_party/blink/renderer/platform/wtf/text/string_builder.h"
  #include "third_party/blink/renderer/platform/wtf/text/string_concatenate.h"
  #include "ui/gfx/geometry/rect.h"
-@@ -480,6 +486,51 @@
-              log_level, url);
+@@ -474,6 +480,51 @@
+       overscroll_behavior);
  }
  
 +void ChromeClientImpl::SendConsoleMessage(LocalFrame* local_frame,
@@ -150,7 +150,7 @@ point, so it still gets every one.
  void ChromeClientImpl::AddMessageToConsole(LocalFrame* local_frame,
                                             mojom::ConsoleMessageSource source,
                                             mojom::ConsoleMessageLevel level,
-@@ -488,9 +539,8 @@
+@@ -482,9 +533,8 @@
                                             const String& source_id,
                                             const String& stack_trace) {
    if (!message.IsNull()) {
@@ -161,4 +161,4 @@ point, so it still gets every one.
 +                       stack_trace);
    }
  
-   WebLocalFrameImpl* frame = WebLocalFrameImpl::FromFrame(local_frame);
+   if (WebLocalFrameImpl* frame = WebLocalFrameImpl::FromFrame(local_frame)) {

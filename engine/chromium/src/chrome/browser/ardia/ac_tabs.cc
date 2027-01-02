@@ -116,7 +116,7 @@ class StripWatcher : public BrowserCollectionObserver,
                               const TabStripSelectionChange& selection) override {
     Report(model);
   }
-  void OnTabPinnedStateChanged(tabs::TabInterface* tab, int index) override {
+  void OnTabPinnedStateChanged(tabs::TabHandle tab) override {
     GlobalBrowserCollection::GetInstance()->ForEach(
         [this, tab](BrowserWindowInterface* browser) {
           TabStripModel* model = browser->GetTabStripModel();
@@ -129,8 +129,7 @@ class StripWatcher : public BrowserCollectionObserver,
   void TabGroupedStateChanged(TabStripModel* model,
                               std::optional<tab_groups::TabGroupId> old_group,
                               std::optional<tab_groups::TabGroupId> new_group,
-                              tabs::TabInterface* tab,
-                              int index) override {
+                              tabs::TabHandle tab) override {
     Report(model);
   }
   void OnTabGroupChanged(const TabGroupChange& change) override {

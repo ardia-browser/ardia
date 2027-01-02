@@ -57,9 +57,9 @@ is gone.
 ## What can go sooner
 
 - #17747 has the four `retire-now-candidate` patches.
-- Chromium main already has three of our fixes, so they go at the first upgrade that includes them:
-  `chromium-linux-dma-buf-modifier-bits.patch`, `chromium-pip-document-observer-ends-with-its-window.patch` and
-  `chromium-mac-soft-navigation-time-origin.patch`.
+- Four of our fixes went with the move to 160, which has them: `chromium-linux-dma-buf-modifier-bits.patch`,
+  `chromium-pip-document-observer-ends-with-its-window.patch`, `chromium-mac-soft-navigation-time-origin.patch` and
+  `chromium-web-request-auth-headers.patch`.
 - [imputnet/helium#3201](https://github.com/imputnet/helium/pull/3201) would replace both `chromium-helium-canvas-noise-*`
   patches. It is still open.
 

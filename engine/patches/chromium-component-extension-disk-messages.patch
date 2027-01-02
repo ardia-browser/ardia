@@ -13,10 +13,10 @@
  #include "extensions/browser/user_script_manager.h"
  #include "extensions/browser/user_script_world_configuration_manager.h"
 +#include "extensions/common/constants.h"
+ #include "extensions/common/extension_features.h"
  #include "extensions/common/extension_id.h"
  #include "extensions/common/extension_l10n_util.h"
- #include "extensions/common/extension_set.h"
-@@ -754,8 +756,18 @@
+@@ -750,8 +752,18 @@
      paths_to_load.push_back(imported_extension->path());
    }
  

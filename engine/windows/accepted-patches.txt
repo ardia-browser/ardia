@@ -128,7 +128,6 @@ chromium-ardia-container-partitions.patch
 chromium-web-app-clean-up-keeps-containers.patch
 chromium-adaptive-dark-web-content.patch
 chromium-hidden-document-pip-focus.patch
-chromium-pip-document-observer-ends-with-its-window.patch
 chromium-extension-tab-opener.patch
 chromium-extension-tab-activation.patch
 chromium-user-script-listener-per-profile.patch
@@ -159,7 +158,6 @@ chromium-blank-page-embedded-document.patch
 chromium-restored-form-state-until-restored.patch
 chromium-webrtc-audio-extension-renumber.patch
 chromium-back-to-opener-deferred-activation.patch
-chromium-web-request-auth-headers.patch
 chromium-win-rtl-unittest-domsub.patch
 chromium-win-mac-host-sdk-any-toolchain.patch
 chromium-win-app-message-pump.patch

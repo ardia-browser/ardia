@@ -2,7 +2,6 @@
 #include <cstdio>
 #include <initializer_list>
 #include <optional>
-#include <vector>
 
 struct wl_surface {};
 struct xdg_surface {};
@@ -25,9 +24,8 @@ struct Rect {
 }
 
 struct WaylandFrameManager {
-  struct Frame {
-    std::optional<int> wl_frame_callback;
-  } frame;
+  std::optional<int> wl_frame_callback_;
+  bool frame_callback_occluded_ = false;
   struct Timer {
     bool stopped = false;
     void Stop() { stopped = true; }
@@ -37,10 +35,14 @@ struct WaylandFrameManager {
     void OnFrameCallbackUnavailable() { ready = true; }
   } source;
   Source* begin_frame_source_ = nullptr;
-  std::vector<Frame*> submitted_frames_;
   bool resumed = false;
+  void ResetFrameCallback() {
+    wl_frame_callback_.reset();
+    frame_callback_timer_.Stop();
+    frame_callback_occluded_ = false;
+  }
   void MaybeProcessPendingFrame() {
-    assert(!frame.wl_frame_callback && frame_callback_timer_.stopped);
+    assert(!wl_frame_callback_ && frame_callback_timer_.stopped);
     resumed = true;
   }
   void OnSubsurfaceReparented();
@@ -77,9 +79,7 @@ struct WaylandHostedWindow {
 #include "attach.inc"
 #include "detach.inc"
 
-enum class Submission { None, Acknowledged, Waiting };
-
-void CheckMove(bool visible, bool detach, bool same_host, Submission submission,
+void CheckMove(bool visible, bool detach, bool same_host, bool waiting,
                bool external_source) {
   wl_surface a, b;
   wl_surface* destination = same_host ? &a : &b;
@@ -90,12 +90,9 @@ void CheckMove(bool visible, bool detach, bool same_host, Submission submission,
   assert(page.redraws == 0);
   page.visible_ = visible;
   auto& frames = page.frames;
-  if (submission != Submission::None) {
-    frames.submitted_frames_.push_back(&frames.frame);
-  }
-  const bool waiting = submission == Submission::Waiting;
   if (waiting) {
-    frames.frame.wl_frame_callback = 1;
+    frames.wl_frame_callback_ = 1;
+    frames.frame_callback_occluded_ = true;
   }
   if (external_source) {
     frames.begin_frame_source_ = &frames.source;
@@ -110,24 +107,25 @@ void CheckMove(bool visible, bool detach, bool same_host, Submission submission,
   assert(frames.resumed == (waiting && redraw));
   assert(frames.frame_callback_timer_.stopped == (waiting && redraw));
   assert(frames.source.ready == (external_source && waiting && redraw));
-  assert(frames.frame.wl_frame_callback.has_value() == (waiting && !redraw));
+  assert(frames.wl_frame_callback_.has_value() == (waiting && !redraw));
+  assert(frames.frame_callback_occluded_ == (waiting && !redraw));
   if (waiting) {
-    frames.frame.wl_frame_callback = 2;
+    frames.wl_frame_callback_ = 2;
   }
   page.AttachToHost(destination, &shell, &top, {17, 26});
-  assert(!waiting || frames.frame.wl_frame_callback == 2);
+  assert(!waiting || frames.wl_frame_callback_ == 2);
   assert(page.redraws == int(redraw));
   assert((page.offset_in_host_ == gfx::Vector2d{17, 26}));
   assert(page.visible_ == visible);
 }
 
 int main() {
-  for (auto submission : {Submission::None, Submission::Acknowledged, Submission::Waiting}) {
+  for (bool waiting : {false, true}) {
     for (bool visible : {true, false}) {
       for (bool detach : {false, true}) {
         for (bool same_host : {false, true}) {
           for (bool external_source : {true, false}) {
-            CheckMove(visible, detach, same_host, submission, external_source);
+            CheckMove(visible, detach, same_host, waiting, external_source);
           }
         }
       }

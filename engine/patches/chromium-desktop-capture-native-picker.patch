@@ -1,10 +1,10 @@
 diff --git a/chrome/browser/media/webrtc/desktop_capture_access_handler.cc b/chrome/browser/media/webrtc/desktop_capture_access_handler.cc
 --- a/chrome/browser/media/webrtc/desktop_capture_access_handler.cc
 +++ b/chrome/browser/media/webrtc/desktop_capture_access_handler.cc
-@@ -480,6 +480,8 @@ void DesktopCaptureAccessHandler::HandleRequest(
+@@ -469,6 +469,8 @@ void DesktopCaptureAccessHandler::HandleRequest(
    }
  #if BUILDFLAG(IS_MAC)
-   if (media_id.type != content::DesktopMediaID::TYPE_WEB_CONTENTS &&
+   if (system_media_permissions::NeedsSystemScreenCapturePermission(media_id) &&
 +      media_id.id_type !=
 +          content::DesktopMediaID::IdType::kNativePickerSession &&
        system_media_permissions::CheckSystemScreenCapturePermission() !=

@@ -1,5 +1,5 @@
 {
-  "chromium": "159.0.8154.112",
+  "chromium": "160.0.8195.45",
   "settings": {
     "popups": { "type": "POPUPS", "takes": ["allow", "block"] },
     "camera": { "type": "MEDIASTREAM_CAMERA", "takes": ["allow", "block", "ask"] },

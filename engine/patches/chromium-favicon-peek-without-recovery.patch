@@ -9,18 +9,19 @@ New unit test: ArdiaReadWithoutRecoveryLeavesCorruptFileAlone.
 
 --- a/components/favicon/core/favicon_database.cc
 +++ b/components/favicon/core/favicon_database.cc
-@@ -13,8 +13,10 @@
+@@ -14,9 +14,11 @@
  #include <tuple>
  #include <utility>
  
 +#include "base/auto_reset.h"
+ #include "base/check_op.h"
  #include "base/debug/alias.h"
  #include "base/functional/bind.h"
 +#include "base/functional/function_ref.h"
  #include "base/logging.h"
  #include "base/memory/ref_counted_memory.h"
  #include "base/metrics/histogram_macros.h"
-@@ -91,6 +93,9 @@ namespace favicon {
+@@ -96,6 +98,9 @@ namespace favicon {
  
  namespace {
  
@@ -30,7 +31,7 @@ New unit test: ArdiaReadWithoutRecoveryLeavesCorruptFileAlone.
  // For this database, schema migrations are deprecated after two
  // years.  This means that the oldest non-deprecated version should be
  // two years old or greater (thus the migrations to get there are
-@@ -194,6 +199,12 @@ void DatabaseErrorCallback(sql::Database* db,
+@@ -199,6 +204,12 @@ void DatabaseErrorCallback(sql::Database* db,
    // AFAICT, should be the history thread, but at this level I can't
    // see how to reach that.
  
@@ -43,7 +44,7 @@ New unit test: ArdiaReadWithoutRecoveryLeavesCorruptFileAlone.
    // Attempt to recover a corrupt database, if it is eligible to be recovered.
    if (sql::Recovery::RecoverIfPossible(
            db, extended_error,
-@@ -224,6 +235,14 @@ void DatabaseErrorCallback(sql::Database* db,
+@@ -259,6 +270,14 @@ std::optional<std::string> GetOriginPrefix(const url::Origin& origin) {
  
  }  // namespace
  
@@ -69,8 +70,8 @@ New unit test: ArdiaReadWithoutRecoveryLeavesCorruptFileAlone.
 +#include "base/functional/function_ref.h"
  #include "base/memory/ref_counted_memory.h"
  #include "base/path_service.h"
- #include "base/time/time.h"
-@@ -37,6 +39,8 @@ using testing::Return;
+ #include "base/strings/stringprintf.h"
+@@ -38,6 +40,8 @@ using testing::Return;
  
  namespace favicon {
  
@@ -79,7 +80,7 @@ New unit test: ArdiaReadWithoutRecoveryLeavesCorruptFileAlone.
  namespace {
  
  // Blobs for the bitmap tests.  These aren't real bitmaps.  Golden
-@@ -1208,6 +1212,38 @@ TEST_F(FaviconDatabaseTest, RecoveryLatest) {
+@@ -1209,6 +1213,38 @@ TEST_F(FaviconDatabaseTest, RecoveryLatest) {
    }
  }
  

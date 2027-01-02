@@ -11,46 +11,48 @@ before. Any failed encrypted hash falls back, not only one that can't be decrypt
 with a wrong key (and Chrome's empty-key retry) sometimes decrypts to garbage with valid padding. This trusts
 nothing Chrome doesn't already trust: a preference with no encrypted hash is checked by its HMAC alone, so removing
 the encrypted hashes passes the same check, and kDisallowLegacyPrefMacFallback still turns every HMAC fallback off.
+Chromium 160 treats hashes it can't decrypt as missing (crbug.com/575543754), which leaves out the garbage decrypts and
+a preference with some entries on the new key, so the wider fallback stays.
 
 --- a/services/preferences/tracked/pref_hash_store_impl.cc
 +++ b/services/preferences/tracked/pref_hash_store_impl.cc
-@@ -60,6 +60,11 @@
-   }
- 
+@@ -62,6 +62,11 @@
    return std::string();
-+}
-+
+ }
+ 
 +bool LegacyMacFallbackAllowed() {
 +  return !base::FeatureList::IsEnabled(
 +      tracked::kDisallowLegacyPrefMacFallback);
- }
- 
++}
++
  void MaybeReportWeakHash(ValidationResult validation_result,
-@@ -449,6 +454,12 @@
-         return ValueState::UNCHANGED_ENCRYPTED;
+                          std::optional<size_t> reporting_id) {
+   if (!reporting_id.has_value()) {
+@@ -491,6 +496,12 @@
        }
        MaybeReportWeakHash(result, reporting_id);
+       MaybeReportKeyLoss(result, reporting_id);
 +      if (stored_hmac.has_value() && LegacyMacFallbackAllowed() &&
 +          outer_->pref_hash_calculator_.ValidateHmac(path, value,
 +                                                     *stored_hmac) ==
 +              ValidationResult::VALID_HMAC) {
 +        return ValueState::UNCHANGED_VIA_HMAC_FALLBACK;
 +      }
-       return value ? ValueState::CHANGED_ENCRYPTED
-                    : ValueState::CLEARED_ENCRYPTED;
-     }
-@@ -610,6 +621,7 @@
-       // --- Priority 1: Check split encrypted hashes ---
-       std::map<std::string, std::string> current_encrypted =
-           split_encrypted_hashes;
+       // If the encrypted hash can not be decrypted because the key is
+       // unavailable or has changed, the value can not be compared against it.
+       // Treat it as if no encrypted hash was stored, which is no weaker than
+@@ -662,6 +673,7 @@
+       // and whether any encrypted hash could be decrypted (valid or not).
+       size_t key_loss_count = 0;
+       bool any_decrypted = false;
 +      bool healed_by_hmac = false;
        if (initial_split_value) {
          for (const auto [key, value] : *initial_split_value) {
            auto it = current_encrypted.find(key);
-@@ -622,7 +634,16 @@
-                     keyed_path, &value, it->second, encryptor_.get());
+@@ -680,7 +692,16 @@
              if (validation_result != ValidationResult::VALID_ENCRYPTED) {
                MaybeReportWeakHash(validation_result, reporting_id);
+               MaybeReportKeyLoss(validation_result, reporting_id);
 -              invalid_keys->push_back(key);
 +              const auto hmac = split_hmacs.find(key);
 +              if (has_hmacs && hmac != split_hmacs.end() &&
@@ -65,13 +67,13 @@ the encrypted hashes passes the same check, and kDisallowLegacyPrefMacFallback s
              }
              current_encrypted.erase(it);
            }
-@@ -633,7 +654,8 @@
-       }
- 
-       if (invalid_keys->empty()) {
--        return ValueState::UNCHANGED_ENCRYPTED;
-+        return healed_by_hmac ? ValueState::UNCHANGED_VIA_HMAC_FALLBACK
-+                              : ValueState::UNCHANGED_ENCRYPTED;
-       }
-       return is_initial_value_empty ? ValueState::CLEARED_ENCRYPTED
-                                     : ValueState::CHANGED_ENCRYPTED;
+@@ -701,7 +722,8 @@
+         invalid_keys->clear();
+       } else {
+         if (invalid_keys->empty()) {
+-          return ValueState::UNCHANGED_ENCRYPTED;
++          return healed_by_hmac ? ValueState::UNCHANGED_VIA_HMAC_FALLBACK
++                                : ValueState::UNCHANGED_ENCRYPTED;
+         }
+         return is_initial_value_empty ? ValueState::CLEARED_ENCRYPTED
+                                       : ValueState::CHANGED_ENCRYPTED;

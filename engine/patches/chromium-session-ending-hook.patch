@@ -8,7 +8,7 @@ Mac-only ac_session_ending.h.
 
 --- a/chrome/browser/browser_process_impl.cc
 +++ b/chrome/browser/browser_process_impl.cc
-@@ -296,6 +296,7 @@
+@@ -295,6 +295,7 @@
  #if BUILDFLAG(IS_MAC)
  #include <stdlib.h>
  
@@ -16,17 +16,17 @@ Mac-only ac_session_ending.h.
  #include "base/process/process.h"
  #include "base/types/expected.h"
  #include "chrome/browser/ui/simple_message_box.h"
-@@ -933,8 +934,13 @@
- #endif
+@@ -918,7 +919,13 @@
  
  }  // namespace
-+
-+void (*g_ardia_session_ending)() = nullptr;
  
++void (*g_ardia_session_ending)() = nullptr;
++
  void BrowserProcessImpl::EndSession() {
 +  if (g_ardia_session_ending) {
 +    g_ardia_session_ending();
 +  }
-   // Mark all the profiles as clean.
-   ProfileManager* pm = profile_manager();
++
    scoped_refptr<RundownTaskCounter> rundown_counter =
+       base::MakeRefCounted<RundownTaskCounter>();
+ 

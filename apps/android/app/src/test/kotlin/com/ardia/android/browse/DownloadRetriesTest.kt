@@ -2,6 +2,8 @@ package com.ardia.android.browse
 
 import com.ardia.browser.PageDownload
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DownloadRetriesTest {
@@ -61,5 +63,15 @@ class DownloadRetriesTest {
         assertEquals(listOf("first", "second"), closed)
         assertEquals(1, prompts.size)
         assertEquals("row", prompts.head.value?.retryOf)
+    }
+
+    @Test
+    fun aFileOnlyItsPageCanOpenIsNotRetriedInAnotherTab() {
+        assertFalse(DownloadRetries.canOpen(""))
+        assertFalse(DownloadRetries.canOpen("blob:https://files.example/1b2c"))
+        assertFalse(DownloadRetries.canOpen("BLOB:https://files.example/1b2c"))
+        assertTrue(DownloadRetries.canOpen("data:image/png;base64,AAAA"))
+        assertTrue(DownloadRetries.canOpen("https://files.example/a.zip"))
+        assertTrue(DownloadRetries.canOpen("https://files.example/?from=blob:1b2c"))
     }
 }

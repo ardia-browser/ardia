@@ -101,8 +101,16 @@ fn set_sharing(started: &telemetry::test_client::Started, on: bool) {
     });
 }
 
+unsafe extern "C" {
+    fn ardia_instant_sheets_install() -> bool;
+}
+
 fn verify_real_sheets_on_main_thread() {
     assert!(objc2::MainThreadMarker::new().is_some());
+    assert!(
+        unsafe { ardia_instant_sheets_install() },
+        "sheets animate here, unlike in the app"
+    );
     unsafe {
         let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
         let _: bool = msg_send![app, setActivationPolicy: 2isize];

@@ -1,7 +1,7 @@
 import { sleep } from "../cdp/cancel.ts";
 import type { Ctx } from "../commands/ctx.ts";
 import { register } from "../commands/index.ts";
-import { need, parse } from "../commands/parse.ts";
+import { parse } from "../commands/parse.ts";
 import { resolve } from "../commands/shared.ts";
 import { BrowseError, CdpError, Gated, Usage } from "../daemon-errors.ts";
 import { Result } from "../daemon/render.ts";
@@ -216,12 +216,15 @@ export function wantedProperties(given: unknown): Set<string> | null {
 }
 
 export async function cmdStyles(ctx: Ctx, argv: string[]): Promise<Result> {
-  const [options, args] = parse(argv, { "--all": "bool", "--property": "value", "--selector": "value" }, { "-s": "--selector" });
-  const given = (options["selector"] as string | undefined) ?? args[0];
-  if (given === undefined) need(args, 1, "styles <sel> [--property color,margin] [--all]");
-  const [page, element] = await resolve(ctx, given as string);
+  const [options, args] = parse(argv, { "--all": "bool", "--property": "value", "--selector": "multi" }, { "-s": "--selector" });
+  const selectors = (options["selector"] as string[] | undefined) ?? [];
+  if (selectors.length + args.length !== 1) throw new Usage("Usage: ardia browse styles (<sel> | -s <sel>) [--property color,margin] [--all]");
+  if (selectors.length === 1 && (selectors[0] === "" || selectors[0] === "--")) throw new Usage("-s/--selector needs a selector");
+  if (args.length === 1 && args[0] === "") throw new Usage("Usage: ardia browse styles (<sel> | -s <sel>) [--property color,margin] [--all]");
+  const given = (selectors[0] ?? args[0]) as string;
+  const [page, element] = await resolve(ctx, given);
   const wanted = wantedProperties(options["property"]);
-  const selector = await selectorFor(page, element, given as string, [element]);
+  const selector = await selectorFor(page, element, given, [element]);
   if (selector !== null) {
     const params: Record<string, unknown> = { selector };
     if (wanted !== null) params["properties"] = [...wanted];

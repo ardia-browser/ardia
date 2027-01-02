@@ -150,6 +150,7 @@ fun StartScreen(browser: Browser, searchProgress: State<Float>) {
         val navigationInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val barCenter = StartLayout.barCenterFromBottom(navigationInset)
         val barTop = maxHeight - barCenter - StartLayout.control / 2
+        val rowWidth = maxWidth - StartLayout.side * 2
         val paged = spaces.size > 1
         val pager = rememberPagerState(initialPage = spaces.indexOfFirst { it.syncId == shownSpace?.syncId }.coerceAtLeast(0)) { spaces.size }
         val currentSpace = if (paged) spaces.getOrNull(pager.currentPage) else shownSpace
@@ -184,7 +185,19 @@ fun StartScreen(browser: Browser, searchProgress: State<Float>) {
                     onOpen = browser::newTab,
                 )
             }
-            if (!incognito) StartShelf(browser, startPreferences, shownSpace, plate, ink, Modifier.fillMaxWidth().heightIn(max = shelfMax).padding(bottom = Spacing.page))
+            if (!incognito) {
+                val below = if (paged) StartSpaceIcons.clearance else Spacing.page
+                StartShelf(browser, startPreferences, shownSpace, plate, ink, Modifier.fillMaxWidth().heightIn(max = shelfMax).padding(bottom = below))
+                if (paged) {
+                    StartSpaceRow(
+                        spaces,
+                        pager.currentPage,
+                        rowWidth,
+                        ink,
+                        Modifier.align(Alignment.CenterHorizontally).padding(bottom = StartSpaceIcons.clearance),
+                    )
+                }
+            }
         }
         if (!incognito) {
             StartCustomizeButton(
@@ -192,27 +205,6 @@ fun StartScreen(browser: Browser, searchProgress: State<Float>) {
                 ink,
                 Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.statusBars).padding(Spacing.page).hiddenWhile(obscured).graphicsLayer { alpha = 1f - searchProgress.value },
             ) { if (!obscured) customizing = true }
-        }
-        if (paged && !incognito) {
-            Row(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = barCenter + StartLayout.control / 2 + 12.dp)
-                    .hiddenWhile(obscured)
-                    .graphicsLayer { alpha = 1f - searchProgress.value },
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                spaces.forEachIndexed { index, _ ->
-                    val active = index == pager.currentPage
-                    Box(
-                        Modifier
-                            .size(if (active) 7.dp else 6.dp)
-                            .clip(CircleShape)
-                            .background(ink.copy(alpha = if (active) 0.9f else 0.32f)),
-                    )
-                }
-            }
         }
         StartButtons(
             browser = browser,

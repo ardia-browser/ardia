@@ -17,6 +17,9 @@ pub fn login_item_supported() -> bool {
 unsafe extern "C" {}
 
 fn main_app_service() -> Option<Retained<AnyObject>> {
+    if cfg!(test) {
+        return None;
+    }
     let class: &AnyClass = AnyClass::get(c"SMAppService")?;
     unsafe { msg_send![class, mainAppService] }
 }
@@ -150,6 +153,13 @@ pub fn set_open_at_login(on: bool) -> bool {
         unsafe { msg_send![&*service, unregisterAndReturnError: &mut error] }
     };
     done
+}
+
+#[test]
+fn unit_tests_never_reach_the_macs_login_items() {
+    assert!(main_app_service().is_none());
+    assert_eq!(login_item(), LoginItem::NotRegistered);
+    assert!(!set_open_at_login(true));
 }
 
 #[test]

@@ -162,13 +162,15 @@ pub fn load_state(
                 .name("ardia-load-air-traffic".into())
                 .spawn_scoped(scope, || documents::load_air_traffic(dir))
                 .ok();
-            let typed_redirects = std::thread::Builder::new()
+            let load_site_documents = || {
+                (
+                    documents::load_typed_redirects(dir),
+                    crate::boosts::load_boosts(dir),
+                )
+            };
+            let site_documents = std::thread::Builder::new()
                 .name("ardia-load-redirects".into())
-                .spawn_scoped(scope, || documents::load_typed_redirects(dir))
-                .ok();
-            let boosts = std::thread::Builder::new()
-                .name("ardia-load-boosts".into())
-                .spawn_scoped(scope, || crate::boosts::load_boosts(dir))
+                .spawn_scoped(scope, load_site_documents)
                 .ok();
             let bookmarks = std::thread::Builder::new()
                 .name("ardia-load-bookmarks".into())
@@ -194,17 +196,11 @@ pub fn load_state(
                     .unwrap_or_else(|e| std::panic::resume_unwind(e)),
                 None => documents::load_air_traffic(dir),
             };
-            let typed_redirects = match typed_redirects {
+            let (typed_redirects, boosts) = match site_documents {
                 Some(handle) => handle
                     .join()
                     .unwrap_or_else(|e| std::panic::resume_unwind(e)),
-                None => documents::load_typed_redirects(dir),
-            };
-            let boosts = match boosts {
-                Some(handle) => handle
-                    .join()
-                    .unwrap_or_else(|e| std::panic::resume_unwind(e)),
-                None => crate::boosts::load_boosts(dir),
+                None => load_site_documents(),
             };
             let bookmarks = match bookmarks {
                 Some(handle) => handle

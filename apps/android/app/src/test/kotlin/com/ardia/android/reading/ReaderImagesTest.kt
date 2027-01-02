@@ -153,6 +153,14 @@ class ReaderImagesTest {
     }
 
     @Test
+    fun aRealLosslessWebpKeepsTheMemoryLimit() {
+        val bytes = drawn(64, 64).encoded(Bitmap.CompressFormat.WEBP_LOSSLESS)
+        assertNotNull(ReaderImages.decode(bytes, 64))
+        assertTrue(fits("image/webp", 6000, 4000, file = bytes))
+        assertTrue(!fits("image/webp", 8000, 8000, file = bytes))
+    }
+
+    @Test
     fun aRealJpegIsReadInPieces() {
         val bytes = drawn(64, 64).encoded(Bitmap.CompressFormat.JPEG)
         assertNotNull(ReaderImages.decode(bytes, 64))

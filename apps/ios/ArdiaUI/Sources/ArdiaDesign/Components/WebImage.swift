@@ -35,7 +35,7 @@ nonisolated public enum WebImage {
     let sizes = (0..<min(CGImageSourceGetCount(source), 32)).compactMap { index -> (index: Int, side: Int, isHeavy: Bool)? in
       guard let properties = CGImageSourceCopyPropertiesAtIndex(source, index, options) as? [CFString: Any],
         let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int,
-        min(width, height) > 1, max(width, height) <= largestSide, fitsInApp(type, properties, pixels: width * height)
+        min(width, height) > 1, max(width, height) <= largestSide, fitsInApp(data, type, properties, pixels: width * height)
       else { return nil }
       return (index, max(width, height), isDecodedAlone(type, properties, pixels: width * height))
     }
@@ -49,7 +49,7 @@ nonisolated public enum WebImage {
       let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
       let type = (CGImageSourceGetType(source) as String?).flatMap({ UTType($0) }),
       let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-      fitsInExtension(type, properties)
+      fitsInExtension(data, type, properties)
     else { return nil }
     return shrink(source, index: 0, maxSide: maxSide, mostDrawn: mostDrawnPixelsInExtension)
   }
@@ -61,8 +61,8 @@ nonisolated public enum WebImage {
     return drawn(image, orientation: .up, maxSide: maxSide)
   }
 
-  static func fitsInApp(_ type: UTType, _ properties: [CFString: Any], pixels: Int) -> Bool {
-    pixels <= mostPixels && (isReadInPieces(type, properties) || pixels * wholeBytesPerPixel(type, properties) <= mostDecodedBytes)
+  static func fitsInApp(_ file: Data, _ type: UTType, _ properties: [CFString: Any], pixels: Int) -> Bool {
+    pixels <= mostPixels && (isReadInPieces(type, properties) || pixels * wholeBytesPerPixel(file, type, properties) <= mostDecodedBytes)
   }
 
   static func isDecodedAlone(_ type: UTType, _ properties: [CFString: Any], pixels: Int) -> Bool {
@@ -75,11 +75,11 @@ nonisolated public enum WebImage {
     return width * height * bytesPerPixel <= mostDecodedBytesInExtension
   }
 
-  static func fitsInExtension(_ type: UTType, _ properties: [CFString: Any]) -> Bool {
+  static func fitsInExtension(_ file: Data, _ type: UTType, _ properties: [CFString: Any]) -> Bool {
     guard let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int else { return false }
     let hasAlpha = properties[kCGImagePropertyHasAlpha] as? Bool ?? false
     guard isReadInPieces(type, properties) else {
-      return fitsInExtension(width: width, height: height, bytesPerPixel: wholeBytesPerPixel(type, properties))
+      return fitsInExtension(width: width, height: height, bytesPerPixel: wholeBytesPerPixel(file, type, properties))
     }
     return min(width, height) > 0 && max(width, height) <= largestSideInExtension
       && (!hasAlpha || sampling(width: width, height: height, mostDrawn: mostDrawnPixelsInExtension) != nil)
@@ -91,7 +91,7 @@ nonisolated public enum WebImage {
     case .png:
       let png = properties[kCGImagePropertyPNGDictionary] as? [CFString: Any]
       return properties[kCGImagePropertyIsIndexed] as? Bool != true && properties[kCGImagePropertyDepth] as? Int ?? 0 >= 8
-        && png?[kCGImagePropertyPNGInterlaceType] as? Int == 0
+        && png?[kCGImagePropertyPNGInterlaceType] as? Int == 0 && !isAnimated(properties)
     case .heic:
       let tiff = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any]
       guard let width = tiff?[kCGImagePropertyTIFFTileWidth] as? Int, let height = tiff?[kCGImagePropertyTIFFTileLength] as? Int else { return false }
@@ -100,9 +100,30 @@ nonisolated public enum WebImage {
     }
   }
 
-  private static func wholeBytesPerPixel(_ type: UTType, _ properties: [CFString: Any]) -> Int {
+  private static func isAnimated(_ properties: [CFString: Any]) -> Bool {
+    let png = properties[kCGImagePropertyPNGDictionary] as? [CFString: Any]
+    let webP = properties[kCGImagePropertyWebPDictionary] as? [CFString: Any]
+    return png?[kCGImagePropertyAPNGDelayTime] != nil || webP?[kCGImagePropertyWebPDelayTime] != nil
+  }
+
+  static func isLossyWebP(_ file: Data) -> Bool {
+    file.withUnsafeBytes { bytes in
+      var at = 12
+      while at + 8 <= bytes.count {
+        let name = bytes[at..<at + 4]
+        if name.elementsEqual("VP8 ".utf8) { return true }
+        if name.elementsEqual("VP8L".utf8) { return false }
+        let size = Int(UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: at + 4, as: UInt32.self)))
+        at += 8 + size + size % 2
+      }
+      return false
+    }
+  }
+
+  private static func wholeBytesPerPixel(_ file: Data, _ type: UTType, _ properties: [CFString: Any]) -> Int {
+    if isAnimated(properties) { return type == .webP ? 16 : 8 }
     let hasAlpha = properties[kCGImagePropertyHasAlpha] as? Bool ?? false
-    guard type == .png || type == .webP, !hasAlpha, properties[kCGImagePropertyDepth] as? Int ?? 16 <= 8 else { return 8 }
+    guard type == .png || (type == .webP && isLossyWebP(file)), !hasAlpha, properties[kCGImagePropertyDepth] as? Int ?? 16 <= 8 else { return 8 }
     return properties[kCGImagePropertyColorModel] as? String == kCGImagePropertyColorModelGray as String ? 1 : 4
   }
 

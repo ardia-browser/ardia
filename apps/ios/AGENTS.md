@@ -423,12 +423,14 @@ Security (every external input is untrusted)
   subsamples first, and leaves what 8x can't bring under that to ImageIO. `WebImage.decode` takes images
   above 1024 x 1024 that are transparent or decoded whole one at a time, because a Reader page loads all its images at
   once (#21051). It leaves out those that decode whole past 192 MB, which still admits a 6000 x 4000 photo in any format
-  (#21130).
+  unless it is an animated WebP (#21130, #21183).
 - An extension shrinks pictures only with `WebImage.extensionThumbnail`. iOS ends a Share extension at roughly 120 MB,
-  and ImageIO reads only some files in pieces: JPEG, tiled HEIC, and PNG that is not indexed, interlaced or below 8
-  bits. It decodes the rest whole at up to 8 bytes a pixel, so a 75 KB indexed PNG of 8000 px takes 250 MB. Those get
-  no preview above 64 MB decoded (#21103). `public.heif` counts as whole because it can hold AV1. Progressive JPEG is
+  and ImageIO reads only some files in pieces: JPEG, tiled HEIC, and PNG that is not animated, indexed, interlaced or
+  below 8 bits. It decodes the rest whole, so a 75 KB indexed PNG of 8000 px takes 250 MB. Those get no preview above
+  64 MB decoded (#21103). `public.heif` counts as whole because it can hold AV1. Progressive JPEG is
   read in pieces too (35 MB at 16,000 px). Never encode a shared `UIImage` to PNG first: a half-float one takes 350 MB.
+  ImageIO takes 4 bytes a pixel for a lossy WebP, 8 for a lossless one and 16 for an animated one, and reports lossy and
+  lossless alike, so `WebImage.isLossyWebP` looks for the `VP8 ` chunk in the file (#21183).
 - Pasted and fetched sizes are capped. Research fetches check the resolved IP.
 - `ardiaMedia` and the password scripts run in isolated content worlds. Password fill is main frame only, https
   only, origin checked, fills on tap, and is off in private tabs.

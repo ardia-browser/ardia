@@ -107,13 +107,28 @@ function checkFaviconDecodePath(source) {
   );
   assert.match(
     iphone,
-    /max\(width,\s*height\)\s*<=\s*largestSide,\s*fitsInApp\(type,\s*properties,\s*pixels:\s*width\s*\*\s*height\)\s*else\s*\{\s*return\s+nil\s*\}\s*return\s*\(index,\s*max\(width,\s*height\),\s*isDecodedAlone\(/,
+    /max\(width,\s*height\)\s*<=\s*largestSide,\s*fitsInApp\(data,\s*type,\s*properties,\s*pixels:\s*width\s*\*\s*height\)\s*else\s*\{\s*return\s+nil\s*\}\s*return\s*\(index,\s*max\(width,\s*height\),\s*isDecodedAlone\(/,
     "ImageIO decodes some formats whole, so the iPhone must check their decoded size and take large ones one at a time",
   );
   assert.match(
     iphone,
-    /fitsInExtension\(type,\s*properties\)\s*else\s*\{\s*return\s+nil\s*\}\s*return\s+shrink\([^)]*mostDrawn:\s*mostDrawnPixelsInExtension\)/,
+    /fitsInExtension\(data,\s*type,\s*properties\)\s*else\s*\{\s*return\s+nil\s*\}\s*return\s+shrink\([^)]*mostDrawn:\s*mostDrawnPixelsInExtension\)/,
     "the Share extension has little memory, so its preview must check the decoded size first and use the lower pixel limit",
+  );
+  assert.match(
+    iphone,
+    /if\s+isAnimated\(properties\)\s*\{\s*return\s+type\s*==\s*\.webP\s*\?\s*16\s*:\s*8\s*\}[^}]*?guard\s+type\s*==\s*\.png\s*\|\|\s*\(type\s*==\s*\.webP\s*&&\s*isLossyWebP\(file\)\),\s*!hasAlpha,[^}]*\{\s*return\s+8\s*\}/,
+    "ImageIO decodes an animated WebP at 16 bytes a pixel and a lossless one at 8, which it reports like a lossy one, so only a file known to be lossy may count as 4",
+  );
+  assert.match(
+    iphone,
+    /"VP8 "\.utf8\)\s*\{\s*return\s+true\s*\}[\s\S]*?"VP8L"\.utf8\)\s*\{\s*return\s+false\s*\}[\s\S]*?\}\s*return\s+false\s*\}/,
+    "a WebP must count as lossless unless its first picture is lossy",
+  );
+  assert.match(
+    iphone,
+    /kCGImagePropertyPNGInterlaceType\]\s+as\?\s+Int\s*==\s*0\s*&&\s*!isAnimated\(properties\)/,
+    "ImageIO decodes an animated PNG whole, so it must not count as read in pieces",
   );
   assert.doesNotMatch(
     iphone,
@@ -150,6 +165,11 @@ function checkFaviconDecodePath(source) {
     android,
     /\|\|\s*!fits\(bytes,\s*bounds\)\)\s*return@runCatching\s+null/,
     "Android decodes some formats whole, so Reader must check the decoded size first",
+  );
+  assert.match(
+    android,
+    /"image\/webp"\s*->\s*bytes\.getOrNull\(WEBP_KIND_AT\)\?\.toInt\(\)\s*==\s*' '\.code\s/,
+    "Android reads only plain lossy WebP in pieces, so lossless, transparent and animated ones must keep the decoded size limit",
   );
   assert.match(
     android,
@@ -246,7 +266,7 @@ test("favicon decode stays bounded to target size and avoids Rgba32FImage + Lanc
     ],
     [
       IPHONE_WEB_IMAGE,
-      "fitsInApp(type, properties, pixels: width * height)",
+      "fitsInApp(data, type, properties, pixels: width * height)",
       "width * height <= mostPixels",
     ],
     [
@@ -281,8 +301,33 @@ test("favicon decode stays bounded to target size and avoids Rgba32FImage + Lanc
     ],
     [
       IPHONE_WEB_IMAGE,
-      "      fitsInExtension(type, properties)\n",
+      "      fitsInExtension(data, type, properties)\n",
       "      true\n",
+    ],
+    [
+      IPHONE_WEB_IMAGE,
+      "(type == .webP && isLossyWebP(file))",
+      "type == .webP",
+    ],
+    [
+      IPHONE_WEB_IMAGE,
+      "if name.elementsEqual(\"VP8L\".utf8) { return false }",
+      "if name.elementsEqual(\"VP8L\".utf8) { return true }",
+    ],
+    [
+      IPHONE_WEB_IMAGE,
+      "    if isAnimated(properties) { return type == .webP ? 16 : 8 }\n",
+      "",
+    ],
+    [
+      IPHONE_WEB_IMAGE,
+      " && !isAnimated(properties)",
+      "",
+    ],
+    [
+      ANDROID_READER_IMAGES,
+      "bytes.getOrNull(WEBP_KIND_AT)?.toInt() == ' '.code",
+      "true",
     ],
     [
       IPHONE_WEB_IMAGE,

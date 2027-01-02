@@ -4,6 +4,7 @@ mod layout;
 pub mod minidump;
 mod runs;
 mod sending;
+mod wayland;
 mod window;
 
 pub use dump_scan::{report_new_dumps, trust_dumps_from_now_on};
@@ -12,6 +13,7 @@ pub use runs::{Ran, note_run, note_still_running};
 pub use sending::report_new;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+pub use wayland::WaylandFailure;
 
 use regex::Regex;
 use serde_json::{Map, Value, json};
@@ -81,6 +83,7 @@ pub struct Report {
     pub posted_frames: Vec<NativeFrame>,
     pub stalled_frames: Option<Vec<NativeFrame>>,
     pub layout_writes: LayoutWrites,
+    pub wayland: WaylandFailure,
 }
 
 fn regex(cell: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
@@ -515,7 +518,7 @@ pub fn crash_details(report: &Report) -> Map<String, Value> {
         report.exception_type.as_deref(),
         report.exception_codes.as_deref(),
     );
-    Map::from_iter([
+    let mut details = Map::from_iter([
         (
             "crash_termination_indicator".to_owned(),
             json!(indicator_kind(report.termination_indicator.as_deref())),
@@ -590,7 +593,9 @@ pub fn crash_details(report: &Report) -> Map<String, Value> {
             "crash_layout_dirty_view".to_owned(),
             json!(report.layout_writes.dirty_view),
         ),
-    ])
+    ]);
+    details.extend(report.wayland.details());
+    details
 }
 
 fn text(value: Option<&Value>) -> Option<String> {
@@ -966,6 +971,7 @@ pub fn parse(contents: &[u8], owner: &Owner, modified_ms: f64) -> Option<Report>
         posted_frames: note.posted_frames,
         stalled_frames,
         layout_writes,
+        wayland: WaylandFailure::default(),
     })
 }
 

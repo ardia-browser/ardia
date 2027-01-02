@@ -66,6 +66,7 @@ test("renaming a real emitter cannot leave a plausible but stale manifest", () =
     ["profile/src/report.rs", "{prefix}_p95_ms", "{prefix}_p96_ms", "perf_gpui.frame_main_frame_p95_ms"],
     ["profile/src/report.rs", '"freeze_ms"', '"duration_ms"', "app_freeze.freeze_ms"],
     ["telemetry/src/daily.rs", '"weekly"', '"weekly_v2"', "daily_active.weekly"],
+    ["telemetry/src/native_crash/wayland.rs", '"crash_wayland_interface"', '"crash_wayland_object"', "$exception.crash_wayland_interface"],
     ["app/src/telemetry_events/memory.rs", '"browser_mb"', '"browser_kb"', "perf_memory.browser_mb"],
     ["app/src/telemetry_events/launch.rs", '"main_ms"', '"main_time_ms"', "perf_launch.main_ms"],
   ]) {

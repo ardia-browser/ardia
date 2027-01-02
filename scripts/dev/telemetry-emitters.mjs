@@ -119,6 +119,7 @@ export function emittedKeys(read) {
     ...phoneEvent("AppCrashed"),
     "$exception": [
       ...literals(body(native, "properties"), body(native, "crash_details"), body(crash, "exception_properties"), body(crash, "capture_exception")),
+      ...literals(body(telemetry("native_crash/wayland"), "details")),
       wire(app("webui_pages"), "CRASH_FIELD"),
     ],
     [wire(daily, "DAILY_EVENT")]: literals(body(daily, "daily_properties")),

@@ -342,7 +342,8 @@ SafeEnum = [
   "$exception_level", "crash_exception_code", "crash_fault_near_null", "crash_gpu_compositor_hang",
   "crash_layout_dirty_view", "crash_layout_exception", "crash_layout_last_writer", "crash_process",
   "crash_queue", "crash_signal", "crash_subtype", "crash_termination", "crash_termination_indicator",
-  "crash_thread", "crashed_build", "crashed_engine_version", "crashed_version", "source",
+  "crash_thread", "crash_wayland_desktop", "crash_wayland_error_kind", "crash_wayland_interface", "crashed_build",
+  "crashed_engine_version", "crashed_version", "source",
 ]
 Diagnostic = [
   "$exception_list", "$exception_types", "$exception_values", "crash_fatal_at", "crash_images",
@@ -352,7 +353,7 @@ SafeCount = [
   "crash_layout_writes_appearance", "crash_layout_writes_appearance_changes", "crash_layout_writes_callbacks",
   "crash_layout_writes_effect", "crash_layout_writes_glass", "crash_layout_writes_page",
   "crash_layout_writes_reentrant", "crash_layout_writes_traffic", "crash_termination_code", "crash_uptime_s",
-  "crash_vm_writable_mb", "crashed_minutes_ago",
+  "crash_vm_writable_mb", "crash_wayland_error_code", "crashed_minutes_ago",
 ]
 
 [daily_active]

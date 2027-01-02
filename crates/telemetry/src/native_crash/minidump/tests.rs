@@ -89,6 +89,7 @@ pub(crate) struct Crash {
     pc: u64,
     fp: u64,
     stack_base: u64,
+    wayland: Vec<(&'static str, &'static str)>,
 }
 
 impl Crash {
@@ -119,6 +120,7 @@ impl Crash {
             pc: APP + 0x100,
             fp: STACK + 0x10,
             stack_base: STACK,
+            wayland: Vec::new(),
         }
     }
 
@@ -217,6 +219,7 @@ impl Crash {
 
         let mut notes = vec![("page-url", SECRET), ("ver", "158.0.8127.88")];
         notes.extend(self.kind.map(|kind| ("ptype", kind)));
+        notes.extend(self.wayland.iter().copied());
         let mut entries = words(&[u32::try_from(notes.len()).unwrap()]);
         for (key, value) in notes {
             let entry = [dump.sized(key.as_bytes()), dump.sized(value.as_bytes())];
@@ -333,6 +336,109 @@ fn nothing_from_memory_folders_or_annotations_leaves_with_a_crash() {
         ] {
             assert!(!sent.contains(private), "{private}: {sent}");
         }
+    }
+}
+
+const WAYLAND_FIELDS: [&str; 4] = [
+    "crash_wayland_error_kind",
+    "crash_wayland_interface",
+    "crash_wayland_error_code",
+    "crash_wayland_desktop",
+];
+
+fn wayland_sent(crash: &Crash) -> [Value; 4] {
+    let report = parse(&crash.bytes(), 5.0).expect("a crash");
+    let props = crate::sanitize::clean_properties(&properties(&report, 0).0);
+    WAYLAND_FIELDS.map(|field| props.get(field).cloned().unwrap_or_default())
+}
+
+fn after_wayland_error(error: &'static str, desktop: &'static str) -> Crash {
+    Crash {
+        code: 5,
+        detail: 128,
+        wayland: vec![("wayland_error", error), ("wayland_compositor", desktop)],
+        ..Crash::linux()
+    }
+}
+
+#[test]
+fn a_crash_after_a_wayland_error_names_what_was_rejected_and_on_which_desktop() {
+    for (error, desktop, sent) in [
+        (
+            "xdg_surface: error 4: surface was destroyed before its role object https://secret.example",
+            "ubuntu:GNOME",
+            json!(["protocol", "xdg_surface", 4, "GNOME"]),
+        ),
+        (
+            "warning: queue destroyed while proxies still attached:\n  wl_callback still attached\norg_kde_kwin_server_decoration_manager#12: error 1: secret title",
+            "KDE",
+            json!([
+                "protocol",
+                "org_kde_kwin_server_decoration_manager",
+                1,
+                "KDE"
+            ]),
+        ),
+        (
+            "Fatal Wayland protocol error 3 on interface zwp_keyboard_shortcuts_inhibit_manager_v1 (object 12). Shutting down..",
+            "sway",
+            json!([
+                "protocol",
+                "zwp_keyboard_shortcuts_inhibit_manager_v1",
+                3,
+                "sway"
+            ]),
+        ),
+        (
+            "Fatal Wayland protocol error 7. Shutting down..",
+            "Hyprland",
+            json!(["protocol", null, 7, "Hyprland"]),
+        ),
+        (
+            "Fatal Wayland protocol error 3 on interface zwp_keyboard_s",
+            "sway",
+            json!(["protocol", null, 3, "sway"]),
+        ),
+        (
+            "[destroyed object]: error 2: secret",
+            "X-Cinnamon",
+            json!(["protocol", null, 2, "other"]),
+        ),
+        (
+            "secret_vendor_shell: error 0: secret",
+            "Unknown",
+            json!(["protocol", "other", 0, "other"]),
+        ),
+        (
+            "Fatal Wayland communication error: Broken pipe.",
+            "secret desktop",
+            json!(["connection", null, null, "other"]),
+        ),
+    ] {
+        let crash = after_wayland_error(error, desktop);
+        assert_eq!(json!(wayland_sent(&crash)), sent, "{error}");
+        assert!(!crash.sent().to_string().contains("secret"), "{error}");
+    }
+}
+
+#[test]
+fn a_wayland_note_cut_before_the_rejection_names_no_kind() {
+    let warnings = "warning: queue destroyed while proxies still attached:\n".repeat(5);
+    let cut: &'static str = warnings[..255].to_owned().leak();
+    assert_eq!(
+        json!(wayland_sent(&after_wayland_error(cut, "KDE"))),
+        json!([null, null, null, "KDE"])
+    );
+}
+
+#[test]
+fn only_a_browser_crash_with_a_wayland_note_names_wayland_fields() {
+    let renderer = Crash {
+        kind: Some("renderer"),
+        ..after_wayland_error("xdg_surface: error 4: gone", "KDE")
+    };
+    for crash in [renderer, Crash::linux(), Crash::windows()] {
+        assert_eq!(json!(wayland_sent(&crash)), json!([null, null, null, null]));
     }
 }
 

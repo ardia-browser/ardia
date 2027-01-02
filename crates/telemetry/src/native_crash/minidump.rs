@@ -576,6 +576,9 @@ pub fn parse(bytes: &[u8], file_time: f64) -> Option<Report> {
             .map(str::to_owned);
         report.exception_subtype = signal_subtype(code, detail).map(str::to_owned);
         report.frames = as_frames(context.map(|at| stack.walked(at)).unwrap_or_default());
+        if browser {
+            report.wayland = super::wayland::failure(&notes);
+        }
     } else {
         report.termination_namespace = Some("WIN32_EXCEPTION".into());
         report.signal = Some(named(&STATUSES, code).unwrap_or(format!("STATUS_{code:08X}")));

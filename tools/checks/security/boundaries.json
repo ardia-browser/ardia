@@ -208,6 +208,7 @@
         "crates/telemetry/src/native_crash/minidump/tests.rs#notes_shared_by_every_module_are_read_only_up_to_the_budget",
         "crates/app/src/hosted_desktop/linux.rs#the_launcher_and_the_app_agree_on_the_crash_folder_for_every_way_to_name_one",
         "crates/telemetry/src/native_crash/minidump/tests.rs#nothing_from_memory_folders_or_annotations_leaves_with_a_crash",
+        "crates/telemetry/src/native_crash/minidump/tests.rs#a_crash_after_a_wayland_error_names_what_was_rejected_and_on_which_desktop",
         "crates/telemetry/src/native_crash/dump_scan/tests.rs#malformed_dumps_and_helper_crashes_never_hide_a_browser_crash",
         "crates/telemetry/src/native_crash/dump_folder.rs#linux_reads_only_the_folder_the_launcher_gave_this_profile",
         "crates/telemetry/tests/integration/consent.rs#no_launch_sends_a_crash_from_another_profile_on_linux_or_windows",

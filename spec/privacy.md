@@ -217,6 +217,11 @@ it counts from the first time the app looks, so no older crash is sent. What's s
 frame, the signal or exception code, the kind of process, its uptime, version and build IDs: never the report itself,
 memory, folders or an unknown library's name.
 
+A Linux crash of the app itself after a Wayland display error also says whether the display server rejected a request
+or the connection failed, the rejected interface (a `wl_`, `wp_`, `xdg_`, `zwp_`, `zxdg_`, `zwlr_` or `org_kde_`
+name, else `other`), the protocol's error number, and the desktop (KDE, GNOME, sway, Hyprland or other). The server's
+message and the desktop's own text are never sent.
+
 A report that a full queue refused is tried again by a later scan. A report read twice keeps one event ID, so the queue
 drops the repeat, and so does the server on the same day. On Linux and Windows a dump that can't be read yet is tried in
 five scans, then passed over. On macOS an unreadable report is passed over once a newer one is sent.

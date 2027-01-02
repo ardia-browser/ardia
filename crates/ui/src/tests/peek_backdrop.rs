@@ -284,3 +284,60 @@ fn only_windows_menus_use_the_two_softer_shadows(cx: &mut TestAppContext) {
         browser.remove_window(cx);
     }
 }
+
+#[gpui::test]
+fn a_menu_shadow_is_cut_off_and_faded_with_the_plugin_element_around_the_menu(
+    cx: &mut TestAppContext,
+) {
+    use crate::chrome_slots::{Composition, Contribution, SlotId, register};
+    use gpui::{IntoElement as _, ParentElement as _, Styled as _};
+    let browser = slotted(cx, true);
+    let page = page_of(&browser, &browser.active());
+    let at = gpui::point(
+        gpui::px(page.x as f32 + 200.0),
+        gpui::px(page.y as f32 + 40.0),
+    );
+    let toggle = |at: Option<gpui::Point<gpui::Pixels>>, cx: &mut TestAppContext| {
+        browser.update(cx, |view, window, cx| {
+            let menu = at.map(|at| (crate::msg::MenuTarget::App, at));
+            view.handle(Msg::Menu(menu), window, cx)
+        });
+        shades(&browser, cx)
+    };
+    let stock = toggle(Some(at), cx)[0].shadows.clone();
+    toggle(None, cx);
+    for opacity in [0.5, 0.0] {
+        let wrapper = cx.update(|cx| {
+            register(
+                Contribution::new(
+                    "menu",
+                    SlotId::MenusApp,
+                    Composition::Wrap,
+                    move |_, inner| {
+                        gpui::div()
+                            .h(gpui::px(60.0))
+                            .overflow_hidden()
+                            .opacity(opacity)
+                            .children(inner)
+                            .into_any_element()
+                    },
+                ),
+                cx,
+            )
+        });
+        let shaded = toggle(Some(at), cx);
+        if opacity == 0.0 {
+            assert!(shaded.is_empty(), "an invisible menu's shadow: {shaded:?}");
+        } else {
+            let menu = browser.drawn(cx, "context-menu");
+            assert_eq!(shaded[0].shadows.len(), stock.len());
+            for (shadow, stock) in shaded[0].shadows.iter().zip(&stock) {
+                assert_eq!(shadow.mask.origin.y.0, f32::from(menu.top()) as i32);
+                assert_eq!(shadow.mask.size.height.0, 60);
+                assert!((shadow.color.a - stock.color.a * opacity).abs() < 0.001);
+            }
+        }
+        toggle(None, cx);
+        cx.update(|cx| assert!(wrapper.dispose(cx)));
+    }
+}

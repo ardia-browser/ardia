@@ -116,6 +116,7 @@ pub struct ForeignWindowShade {
 pub struct ForeignWindowShadow {
     pub bounds: crate::Bounds<crate::DevicePixels>,
     pub caster: crate::Bounds<crate::DevicePixels>,
+    pub mask: crate::Bounds<crate::DevicePixels>,
     pub radius: f32,
     pub caster_radius: f32,
     pub blur: f32,

@@ -423,7 +423,7 @@ ELF_MAGIC = b"\x7fELF"
 HASHED_EXECUTABLE = re.compile(r"^(.+)-([0-9a-f]{16})(\.exe)?$")
 GPUI_WINDOWS_CHECKS = (
     ("window icon", "window_icon::", (), 7),
-    ("foreign window shade", "foreign_window_shade::", ("--test-threads=1",), 18),
+    ("foreign window shade", "foreign_window_shade::", ("--test-threads=1",), 19),
     ("window frame", "window_frame::", ("--test-threads=1",), 15),
     ("taskbar icon", "taskbar_icon::", ("--test-threads=1",), 7),
     ("file dialogs", "dialog::tests::", ("--include-ignored", "--test-threads=1"), 16),

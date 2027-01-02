@@ -60,6 +60,13 @@ pub(super) fn record_shadows(
     let Some(caster) = covering_frame(bounds, scale) else {
         return;
     };
+    let Some(mask) = covering_frame(window.content_mask().bounds, scale) else {
+        return;
+    };
+    let opacity = window.element_opacity();
+    if opacity <= 0.0 {
+        return;
+    }
     for shadow in shadows.iter().filter(|shadow| !shadow.inset) {
         let shape = (bounds + shadow.offset).dilate(shadow.spread_radius);
         let Some(frame) = covering_frame(shape, scale) else {
@@ -69,10 +76,11 @@ pub(super) fn record_shadows(
         let cast = ForeignWindowShadow {
             bounds: device_bounds(frame),
             caster: device_bounds(caster),
+            mask: device_bounds(mask),
             radius: f32::from(spread) * scale,
             caster_radius: radius,
             blur: f32::from(shadow.blur_radius) * scale,
-            color: shadow.color,
+            color: shadow.color.opacity(opacity),
         };
         let push = move || {
             if let Some(measured) = OPEN_SLOTS.with_borrow(|open| open.get(&window_id).cloned()) {

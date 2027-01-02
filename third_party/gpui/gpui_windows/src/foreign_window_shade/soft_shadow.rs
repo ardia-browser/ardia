@@ -38,12 +38,23 @@ impl Area {
 fn reached(shadow: &ForeignWindowShadow) -> [i32; 4] {
     let reach = (shadow.blur * REACH).ceil() as i32;
     let (from, size) = (shadow.bounds.origin, shadow.bounds.size);
+    let (at, shown) = (shadow.mask.origin, shadow.mask.size);
+    let across = |x: i32| x.clamp(at.x.0, at.x.0 + shown.width.0.max(0));
+    let down = |y: i32| y.clamp(at.y.0, at.y.0 + shown.height.0.max(0));
     [
-        from.x.0 - reach,
-        from.y.0 - reach,
-        from.x.0 + size.width.0 + reach,
-        from.y.0 + size.height.0 + reach,
+        across(from.x.0 - reach),
+        down(from.y.0 - reach),
+        across(from.x.0 + size.width.0 + reach),
+        down(from.y.0 + size.height.0 + reach),
     ]
+}
+
+pub(super) fn trimmed(shadow: &ForeignWindowShadow) -> ForeignWindowShadow {
+    let [left, top, right, bottom] = reached(shadow).map(DevicePixels);
+    ForeignWindowShadow {
+        mask: Bounds::from_corners(gpui::point(left, top), gpui::point(right, bottom)),
+        ..*shadow
+    }
 }
 
 pub(super) fn area_on(page: Bounds<DevicePixels>, shadows: &[ForeignWindowShadow]) -> Option<Area> {
@@ -254,6 +265,7 @@ mod tests {
         ForeignWindowShadow {
             bounds: at,
             caster: bounds(0, 0, 0, 0),
+            mask: bounds(0, 0, 2000, 2000),
             radius: 12.0,
             caster_radius: 12.0,
             blur: 10.0,
@@ -324,6 +336,37 @@ mod tests {
         assert!(alpha(200, 280) > 60, "just below it: {}", alpha(200, 280));
         assert!(alpha(100, 279) > 0, "its rounded corner stays covered");
         assert!(alpha(99, 180) > 0 && alpha(300, 180) > 0);
+    }
+
+    #[test]
+    fn a_shadow_ends_where_its_menu_is_cut_off() {
+        let page = bounds(0, 0, 400, 400);
+        let whole = shadow(bounds(100, 100, 200, 200));
+        let cut = ForeignWindowShadow {
+            mask: bounds(80, 0, 150, 180),
+            ..whole
+        };
+        let area = area_on(page, &[whole]).unwrap();
+        let full = pixels(page.origin, area, &[whole]);
+        let drawn = pixels(page.origin, area, &[cut]);
+        for (at, (full, drawn)) in full.iter().zip(&drawn).enumerate() {
+            let x = area.left + at as i32 % area.width;
+            let y = area.top + at as i32 / area.width;
+            let inside = (80..230).contains(&x) && y < 180;
+            assert_eq!(*drawn, if inside { *full } else { 0 }, "at {x}, {y}");
+        }
+        let gone = ForeignWindowShadow {
+            mask: bounds(0, 390, 400, 10),
+            ..whole
+        };
+        assert_eq!(area_on(page, &[gone]), None);
+        let in_a_wider_window = ForeignWindowShadow {
+            mask: bounds(0, 0, 3000, 2000),
+            ..whole
+        };
+        assert_eq!(trimmed(&whole), trimmed(&in_a_wider_window));
+        assert_ne!(trimmed(&whole), trimmed(&cut));
+        assert_eq!(reached(&trimmed(&cut)), reached(&cut));
     }
 
     #[test]

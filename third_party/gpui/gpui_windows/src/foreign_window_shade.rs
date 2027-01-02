@@ -208,7 +208,7 @@ fn cast_of(shade: &ForeignWindowShade) -> Option<Cast> {
     Some(Cast {
         page: shade.bounds.origin,
         area: soft_shadow::area_on(shade.bounds, &shade.shadows)?,
-        shadows: shade.shadows.clone(),
+        shadows: shade.shadows.iter().map(soft_shadow::trimmed).collect(),
     })
 }
 
@@ -1074,6 +1074,7 @@ mod tests {
                     size: size(DevicePixels(80), DevicePixels(PAGE[3])),
                 },
                 caster_radius: 0.0,
+                mask: page_shade(0.0).bounds,
                 radius: 0.0,
                 blur: 10.0,
                 color: gpui::black().opacity(0.5),
@@ -1114,6 +1115,7 @@ mod tests {
                 caster: Bounds::default(),
                 radius: 0.0,
                 caster_radius: 0.0,
+                mask: page_shade(0.0).bounds,
                 blur: 10.0,
                 color: gpui::black().opacity(0.5),
             }],

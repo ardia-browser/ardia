@@ -35,9 +35,9 @@ test("release jobs check out the release commit and transfer only the staged arc
     assert.equal(checkouts[0].with.path, undefined);
   }
   const uploads = (job) => job.steps.filter((step) => step.uses?.startsWith("actions/upload-artifact@") && !step.if?.includes("inputs.mode == 'ci'")).map((step) => step.with.path);
-  assert.deepEqual(uploads(jobs.build), ["${{ runner.temp }}/archive.tar"]);
+  assert.deepEqual(uploads(jobs.build), ["${{ runner.temp }}/archive.tar.zst"]);
   assert.deepEqual(uploads(jobs.sign), ["assets/"]);
-  assert.match(jobs.build.steps.find((step) => step.name === "Unsigned application").run, /COPYFILE_DISABLE=1 tar --no-mac-metadata -cf "\$RUNNER_TEMP\/archive\.tar" -C "\$DIST" Ardia\.xcarchive provenance\.txt/);
+  assert.match(jobs.build.steps.find((step) => step.name === "Unsigned application").run, /COPYFILE_DISABLE=1 tar --no-mac-metadata -cf - -C "\$DIST" Ardia\.xcarchive provenance\.txt \| zstd -T0 -1 -q -o "\$RUNNER_TEMP\/archive\.tar\.zst"/);
 });
 
 test("the Mac release cache prunes transient files and leaves the checkout clean", () => {

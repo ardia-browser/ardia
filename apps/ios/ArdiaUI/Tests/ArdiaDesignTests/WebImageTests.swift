@@ -233,6 +233,7 @@ import UniformTypeIdentifiers
     var isGray = false
     var interlace = 0
     var tile: Int?
+    var isLosslessWebP = false
 
     var testDescription: String { "\(name), \(side) px" }
     var properties: [CFString: Any] {
@@ -265,6 +266,8 @@ import UniformTypeIdentifiers
     Source(name: "HEIC without a tile size", type: .heic, side: 4096, fits: false),
     Source(name: "HEIF, which can hold AV1", type: .heif, side: 8000, fits: false),
     Source(name: "opaque WebP", type: .webP, side: 4096, fits: true),
+    Source(name: "lossless WebP", type: .webP, side: 2896, fits: true, isLosslessWebP: true),
+    Source(name: "lossless WebP", type: .webP, side: 4096, fits: false, isLosslessWebP: true),
     Source(name: "transparent WebP", type: .webP, side: 4096, fits: false, hasAlpha: true),
     Source(name: "GIF", type: .gif, side: 2896, fits: true),
     Source(name: "GIF", type: .gif, side: 4096, fits: false),
@@ -273,7 +276,7 @@ import UniformTypeIdentifiers
   ]
 
   @Test(arguments: sources) func theShareMemoryLimitFollowsHowAFormatIsRead(source: Source) {
-    #expect(WebImage.fitsInExtension(source.type, source.properties) == source.fits)
+    #expect(WebImage.fitsInExtension(source.type, source.properties, isLosslessWebP: source.isLosslessWebP) == source.fits)
   }
 
   nonisolated static let appSources = [
@@ -288,6 +291,8 @@ import UniformTypeIdentifiers
     Source(name: "one-piece HEIC", type: .heic, side: 8000, fits: false, tile: 8000),
     Source(name: "HEIF, which can hold AV1", type: .heif, side: 8000, fits: false),
     Source(name: "opaque WebP", type: .webP, side: 8000, fits: false),
+    Source(name: "lossless WebP", type: .webP, side: 5016, fits: true, isLosslessWebP: true),
+    Source(name: "lossless WebP", type: .webP, side: 5017, fits: false, isLosslessWebP: true),
     Source(name: "transparent WebP", type: .webP, side: 5016, fits: true, hasAlpha: true),
     Source(name: "transparent WebP", type: .webP, side: 5017, fits: false, hasAlpha: true),
     Source(name: "GIF", type: .gif, side: 5016, fits: true),
@@ -295,7 +300,7 @@ import UniformTypeIdentifiers
   ]
 
   @Test(arguments: appSources) func theReaderMemoryLimitFollowsHowAFormatIsRead(source: Source) {
-    #expect(WebImage.fitsInApp(source.type, source.properties, pixels: source.side * source.side) == source.fits)
+    #expect(WebImage.fitsInApp(source.type, source.properties, pixels: source.side * source.side, isLosslessWebP: source.isLosslessWebP) == source.fits)
   }
 
   @Test func onlyLargeImagesDecodedWholeOrDrawnWaitTheirTurn() {
@@ -325,6 +330,108 @@ import UniformTypeIdentifiers
     ] {
       let image = try await Self.shrunk(data, to: 120)
       #expect(image.width == 120 && image.height == 80)
+    }
+  }
+
+  static let losslessWebP2048 = "C/J0c7vDwMAQ7uoUEBZg4XMeyNb/f/w/I39BV792w/4Dyf+a2VMumf3zLecqU1/0/+aP8/X/Ps///+e5/f+fQ4F5n5EBAA=="
+  static let losslessWebP4096 = "C/J0c9vDxMAQ7uoUEBZg4bMByNb/f/4/M39BV792w/4Dyf+a21VVPD78L6t2Uani5uz4v/ymQueL/ywMrI/e23d1HPjz/f6/z/fr///9PkqMEvQn9tcDAA=="
+  static let losslessWebP5017 = "C/J0c2NjYWAId3UKCAuw8PnFzMCgP0P4GQt/QVe/dsP+A8n/mttVVTye/C8vdkk5URd4YRvv4o/P9xTu6Hvxn4WB9dF7+66OE1k7Av88t///83z9v8/z//95vv//v9/vQQREAMoZJUaJUWLwEp95AQ=="
+  static let lossyWebP4096 = "7cg/K8QBAMfhn2M4Wa4ki3RKkeQyKBsRpQyXQklkMIguJkQsyCiLhZfgX6EbSElJyp9FZLgMlEEk0ZXueBlXnuX7+fZ0dbS3r24FQW9bS7wn3hhd+vvxZMlGXk0QCSJNE8n74b3t2qpoOLRSVziSeJxMha4Hm4+yP6HWVP9rNH83uV55VlzWOVF/mjMZfzv5OsnGih6Kfg5jY7GP96Od44ucpcvs2uLrYmag9KA0PTVwN/j0ODM0jxBCCCGEEEIIIYQQQgghhBBCCCGEEEIIIYQQQgghhBBCCCGEEEIIIYQQQgghhBBCCCGEEEIIIYQQQgghhBBCCCGEEEIIIYQQQgghhBBCCCGEEEIIIYQQQgghhBBCCCGEEEIIIYQQQgghhND/o0QQZDLp1EvdWsNV9jzWNdf9XJ14+i7uu93fHO27Wa4vqAi3RBZyaaLp6fLaz9lwEPwC"
+
+  static func riffChunk(_ tag: String, payload: Data) -> Data {
+    var chunk = Data(tag.utf8)
+    var length = UInt32(payload.count).littleEndian
+    chunk.append(Data(bytes: &length, count: 4))
+    chunk.append(payload)
+    if payload.count & 1 == 1 { chunk.append(0) }
+    return chunk
+  }
+
+  static func riffWebP(_ chunks: [(String, Data)]) -> Data {
+    var body = Data("WEBP".utf8)
+    for (tag, payload) in chunks { body.append(riffChunk(tag, payload: payload)) }
+    var header = Data("RIFF".utf8)
+    var length = UInt32(body.count).littleEndian
+    header.append(Data(bytes: &length, count: 4))
+    header.append(body)
+    return header
+  }
+
+  @Test func losslessWebPIsCountedAtEightBytesPerPixel() async throws {
+    let small = try Self.fixture(Self.losslessWebP2048)
+    let shareBoundary = try Self.fixture(Self.losslessWebP4096)
+    let appBoundary = try Self.fixture(Self.losslessWebP5017)
+    let lossyBoundary = try Self.fixture(Self.lossyWebP4096)
+
+    for (data, side) in [(small, 2048), (shareBoundary, 4096), (appBoundary, 5017), (lossyBoundary, 4096)] {
+      let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+      let properties = try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+      #expect(CGImageSourceGetType(source) as String? == UTType.webP.identifier)
+      #expect(properties[kCGImagePropertyPixelWidth] as? Int == side)
+      #expect(properties[kCGImagePropertyHasAlpha] as? Bool ?? false == false)
+    }
+
+    #expect(WebImage.isLosslessWebP(small))
+    #expect(WebImage.isLosslessWebP(shareBoundary))
+    #expect(WebImage.isLosslessWebP(appBoundary))
+    #expect(!WebImage.isLosslessWebP(lossyBoundary))
+
+    let smallShare = try #require(WebImage.extensionThumbnail(small, maxSide: 120))
+    #expect(smallShare.width == 120 && smallShare.height == 120)
+    let smallApp = try await Self.shrunk(small, to: 120)
+    #expect(smallApp.width == 120 && smallApp.height == 120)
+
+    #expect(WebImage.extensionThumbnail(shareBoundary, maxSide: 120) == nil)
+    #expect(await WebImage.decode(appBoundary, shownSide: 120, largestSide: WebImage.largestPictureSide) == nil)
+
+    let lossyShare = try #require(WebImage.extensionThumbnail(lossyBoundary, maxSide: 120))
+    #expect(lossyShare.width == 120 && lossyShare.height == 120)
+  }
+
+  @Test func webPContainerVariantsAndMalformedHeadersAreClassifiedSafely() {
+    let extendedLossless = Self.riffWebP([
+      ("VP8X", Data(count: 10)),
+      ("ICCP", Data([1, 2, 3])),
+      ("EXIF", Data([4, 5, 6, 7])),
+      ("VP8L", Data([0x2F, 0, 0, 0, 0])),
+    ])
+    #expect(WebImage.isLosslessWebP(extendedLossless))
+    #expect(WebImage.isLosslessWebP((Data([0xAA, 0xBB, 0xCC, 0xDD]) + extendedLossless)[4...]))
+
+    let extendedLossy = Self.riffWebP([
+      ("VP8X", Data(count: 10)),
+      ("ICCP", Data([1, 2, 3])),
+      ("VP8 ", Data([0, 0, 0, 0])),
+    ])
+    #expect(!WebImage.isLosslessWebP(extendedLossy))
+    #expect(!WebImage.isLosslessWebP((Data([0xAA, 0xBB, 0xCC, 0xDD]) + extendedLossy)[4...]))
+
+    let animatedLossless = Self.riffWebP([
+      ("VP8X", Data(count: 10)),
+      ("ANIM", Data(count: 6)),
+      ("ANMF", Data(count: 16) + Self.riffChunk("VP8 ", payload: Data([0, 0, 0, 0]))),
+      ("ANMF", Data(count: 16) + Self.riffChunk("VP8L", payload: Data([0x2F, 0, 0, 0, 0]))),
+    ])
+    #expect(WebImage.isLosslessWebP(animatedLossless))
+    #expect(WebImage.isLosslessWebP((Data([0x11, 0x22, 0x33]) + animatedLossless)[3...]))
+
+    let animatedLossy = Self.riffWebP([
+      ("VP8X", Data(count: 10)),
+      ("ANIM", Data(count: 6)),
+      ("ANMF", Data(count: 16) + Self.riffChunk("VP8 ", payload: Data([0, 0, 0, 0]))),
+    ])
+    #expect(!WebImage.isLosslessWebP(animatedLossy))
+
+    for corrupt in [
+      Data(),
+      Data("RIFF\u{04}\u{00}\u{00}\u{00}WEBP".utf8),
+      Data("NOTR\u{0C}\u{00}\u{00}\u{00}WEBPVP8 \u{00}\u{00}\u{00}\u{00}".utf8),
+      Data("RIFF\u{0C}\u{00}\u{00}\u{00}NOPEVP8 \u{00}\u{00}\u{00}\u{00}".utf8),
+      Data("RIFF\u{10}\u{00}\u{00}\u{00}WEBPVP8 \u{FF}\u{FF}\u{FF}\u{FF}".utf8),
+      Self.riffWebP([("VP8X", Data(count: 10))]),
+      Self.riffWebP([("VP8X", Data(count: 10)), ("ANMF", Data(count: 8))]),
+    ] {
+      #expect(WebImage.isLosslessWebP(corrupt))
     }
   }
 }

@@ -32,10 +32,12 @@ nonisolated public enum WebImage {
     guard let source = CGImageSourceCreateWithData(data as CFData, options),
       let type = (CGImageSourceGetType(source) as String?).flatMap({ UTType($0) })
     else { return nil }
+    let losslessWebP = type == .webP && isLosslessWebP(data)
     let sizes = (0..<min(CGImageSourceGetCount(source), 32)).compactMap { index -> (index: Int, side: Int, isHeavy: Bool)? in
       guard let properties = CGImageSourceCopyPropertiesAtIndex(source, index, options) as? [CFString: Any],
         let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int,
-        min(width, height) > 1, max(width, height) <= largestSide, fitsInApp(type, properties, pixels: width * height)
+        min(width, height) > 1, max(width, height) <= largestSide,
+        fitsInApp(type, properties, pixels: width * height, isLosslessWebP: losslessWebP)
       else { return nil }
       return (index, max(width, height), isDecodedAlone(type, properties, pixels: width * height))
     }
@@ -49,7 +51,7 @@ nonisolated public enum WebImage {
       let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
       let type = (CGImageSourceGetType(source) as String?).flatMap({ UTType($0) }),
       let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-      fitsInExtension(type, properties)
+      fitsInExtension(type, properties, isLosslessWebP: type == .webP && isLosslessWebP(data))
     else { return nil }
     return shrink(source, index: 0, maxSide: maxSide, mostDrawn: mostDrawnPixelsInExtension)
   }
@@ -61,8 +63,8 @@ nonisolated public enum WebImage {
     return drawn(image, orientation: .up, maxSide: maxSide)
   }
 
-  static func fitsInApp(_ type: UTType, _ properties: [CFString: Any], pixels: Int) -> Bool {
-    pixels <= mostPixels && (isReadInPieces(type, properties) || pixels * wholeBytesPerPixel(type, properties) <= mostDecodedBytes)
+  static func fitsInApp(_ type: UTType, _ properties: [CFString: Any], pixels: Int, isLosslessWebP: Bool = false) -> Bool {
+    pixels <= mostPixels && (isReadInPieces(type, properties) || pixels * wholeBytesPerPixel(type, properties, isLosslessWebP: isLosslessWebP) <= mostDecodedBytes)
   }
 
   static func isDecodedAlone(_ type: UTType, _ properties: [CFString: Any], pixels: Int) -> Bool {
@@ -75,11 +77,11 @@ nonisolated public enum WebImage {
     return width * height * bytesPerPixel <= mostDecodedBytesInExtension
   }
 
-  static func fitsInExtension(_ type: UTType, _ properties: [CFString: Any]) -> Bool {
+  static func fitsInExtension(_ type: UTType, _ properties: [CFString: Any], isLosslessWebP: Bool = false) -> Bool {
     guard let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int else { return false }
     let hasAlpha = properties[kCGImagePropertyHasAlpha] as? Bool ?? false
     guard isReadInPieces(type, properties) else {
-      return fitsInExtension(width: width, height: height, bytesPerPixel: wholeBytesPerPixel(type, properties))
+      return fitsInExtension(width: width, height: height, bytesPerPixel: wholeBytesPerPixel(type, properties, isLosslessWebP: isLosslessWebP))
     }
     return min(width, height) > 0 && max(width, height) <= largestSideInExtension
       && (!hasAlpha || sampling(width: width, height: height, mostDrawn: mostDrawnPixelsInExtension) != nil)
@@ -100,10 +102,76 @@ nonisolated public enum WebImage {
     }
   }
 
-  private static func wholeBytesPerPixel(_ type: UTType, _ properties: [CFString: Any]) -> Int {
+  private static func wholeBytesPerPixel(_ type: UTType, _ properties: [CFString: Any], isLosslessWebP: Bool = false) -> Int {
     let hasAlpha = properties[kCGImagePropertyHasAlpha] as? Bool ?? false
-    guard type == .png || type == .webP, !hasAlpha, properties[kCGImagePropertyDepth] as? Int ?? 16 <= 8 else { return 8 }
+    guard (type == .png || (type == .webP && !isLosslessWebP)), !hasAlpha, properties[kCGImagePropertyDepth] as? Int ?? 16 <= 8 else { return 8 }
     return properties[kCGImagePropertyColorModel] as? String == kCGImagePropertyColorModelGray as String ? 1 : 4
+  }
+
+  static func isLosslessWebP(_ data: Data) -> Bool {
+    let start = data.startIndex
+    let end = data.endIndex
+    guard end - start >= 16,
+      chunkTag(data, at: start) == 0x5249_4646,
+      chunkTag(data, at: start + 8) == 0x5745_4250
+    else { return true }
+    var at = start + 12
+    var sawLossy = false
+    while end - at >= 8 {
+      let tag = chunkTag(data, at: at)
+      let payloadStart = at + 8
+      guard let size = Int(exactly: chunkSize(data, at: at + 4)), size <= end - payloadStart else { return true }
+      let payloadEnd = payloadStart + size
+      switch tag {
+      case 0x5650_384C:
+        return true
+      case 0x5650_3820:
+        return false
+      case 0x414E_4D46:
+        guard payloadEnd - payloadStart >= 16 else { return true }
+        switch animatedFrameKind(data, start: payloadStart + 16, end: payloadEnd) {
+        case .lossless, .unknown: return true
+        case .lossy: sawLossy = true
+        }
+      default:
+        break
+      }
+      let pad = size & 1
+      if pad > end - payloadEnd { break }
+      at = payloadEnd + pad
+    }
+    return !sawLossy
+  }
+
+  private enum WebPFrameKind {
+    case lossless, lossy, unknown
+  }
+
+  private static func animatedFrameKind(_ data: Data, start: Data.Index, end: Data.Index) -> WebPFrameKind {
+    var at = start
+    while end - at >= 8 {
+      let tag = chunkTag(data, at: at)
+      let payloadStart = at + 8
+      guard let size = Int(exactly: chunkSize(data, at: at + 4)), size <= end - payloadStart else { return .unknown }
+      let payloadEnd = payloadStart + size
+      switch tag {
+      case 0x5650_384C: return .lossless
+      case 0x5650_3820: return .lossy
+      default: break
+      }
+      let pad = size & 1
+      if pad > end - payloadEnd { break }
+      at = payloadEnd + pad
+    }
+    return .unknown
+  }
+
+  private static func chunkTag(_ data: Data, at index: Data.Index) -> UInt32 {
+    UInt32(data[index]) << 24 | UInt32(data[index + 1]) << 16 | UInt32(data[index + 2]) << 8 | UInt32(data[index + 3])
+  }
+
+  private static func chunkSize(_ data: Data, at index: Data.Index) -> UInt32 {
+    UInt32(data[index]) | UInt32(data[index + 1]) << 8 | UInt32(data[index + 2]) << 16 | UInt32(data[index + 3]) << 24
   }
 
   static func shrink(_ source: CGImageSource, index: Int, maxSide: Int, mostDrawn: Int = mostDrawnPixels) -> CGImage? {

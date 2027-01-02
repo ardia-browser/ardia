@@ -107,13 +107,28 @@ function checkFaviconDecodePath(source) {
   );
   assert.match(
     iphone,
-    /max\(width,\s*height\)\s*<=\s*largestSide,\s*fitsInApp\(type,\s*properties,\s*pixels:\s*width\s*\*\s*height\)\s*else\s*\{\s*return\s+nil\s*\}\s*return\s*\(index,\s*max\(width,\s*height\),\s*isDecodedAlone\(/,
+    /let\s+losslessWebP\s*=\s*type\s*==\s*\.webP\s*&&\s*isLosslessWebP\(data\)/,
+    "WebImage.decode must detect lossless WebP before checking fitsInApp",
+  );
+  assert.match(
+    iphone,
+    /max\(width,\s*height\)\s*<=\s*largestSide,\s*fitsInApp\(type,\s*properties,\s*pixels:\s*width\s*\*\s*height,\s*isLosslessWebP:\s*losslessWebP\)\s*else\s*\{\s*return\s+nil\s*\}\s*return\s*\(index,\s*max\(width,\s*height\),\s*isDecodedAlone\(/,
     "ImageIO decodes some formats whole, so the iPhone must check their decoded size and take large ones one at a time",
   );
   assert.match(
     iphone,
-    /fitsInExtension\(type,\s*properties\)\s*else\s*\{\s*return\s+nil\s*\}\s*return\s+shrink\([^)]*mostDrawn:\s*mostDrawnPixelsInExtension\)/,
+    /fitsInExtension\(type,\s*properties,\s*isLosslessWebP:\s*type\s*==\s*\.webP\s*&&\s*isLosslessWebP\(data\)\)\s*else\s*\{\s*return\s+nil\s*\}\s*return\s+shrink\([^)]*mostDrawn:\s*mostDrawnPixelsInExtension\)/,
     "the Share extension has little memory, so its preview must check the decoded size first and use the lower pixel limit",
+  );
+  assert.match(
+    iphone,
+    /type\s*==\s*\.webP\s*&&\s*!isLosslessWebP/,
+    "lossless WebP decodes at 8 bytes per pixel on iPhone, so wholeBytesPerPixel must not count VP8L at 4 bytes per pixel",
+  );
+  assert.match(
+    iphone,
+    /0x5650_384C/,
+    "isLosslessWebP must check for the VP8L lossless WebP chunk",
   );
   assert.doesNotMatch(
     iphone,
@@ -246,8 +261,18 @@ test("favicon decode stays bounded to target size and avoids Rgba32FImage + Lanc
     ],
     [
       IPHONE_WEB_IMAGE,
-      "fitsInApp(type, properties, pixels: width * height)",
+      "let losslessWebP = type == .webP && isLosslessWebP(data)",
+      "let losslessWebP = false",
+    ],
+    [
+      IPHONE_WEB_IMAGE,
+      "fitsInApp(type, properties, pixels: width * height, isLosslessWebP: losslessWebP)",
       "width * height <= mostPixels",
+    ],
+    [
+      IPHONE_WEB_IMAGE,
+      "type == .webP && !isLosslessWebP",
+      "type == .webP",
     ],
     [
       IPHONE_WEB_IMAGE,
@@ -281,8 +306,13 @@ test("favicon decode stays bounded to target size and avoids Rgba32FImage + Lanc
     ],
     [
       IPHONE_WEB_IMAGE,
-      "      fitsInExtension(type, properties)\n",
+      "      fitsInExtension(type, properties, isLosslessWebP: type == .webP && isLosslessWebP(data))\n",
       "      true\n",
+    ],
+    [
+      IPHONE_WEB_IMAGE,
+      "      fitsInExtension(type, properties, isLosslessWebP: type == .webP && isLosslessWebP(data))\n",
+      "      fitsInExtension(type, properties)\n",
     ],
     [
       IPHONE_WEB_IMAGE,

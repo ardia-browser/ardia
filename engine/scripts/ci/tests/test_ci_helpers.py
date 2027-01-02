@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import gzip
 import hashlib
 import hmac
@@ -13,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+import urllib.parse
 import zipfile
 
 CI = pathlib.Path(__file__).resolve().parents[1]
@@ -2623,6 +2625,155 @@ class AuditSamplingTest(unittest.TestCase):
             self.assertEqual(audit.gh_api("repos/o/r"), {"ok": True})
         self.assertEqual(calls["n"], 3)
         self.assertEqual(sleep_mock.call_count, 2)
+
+
+class AuditWindowTest(Scratch):
+    NOW = datetime(2026, 12, 30, 3, tzinfo=timezone.utc)
+    PAID = "runs-on: blacksmith-32vcpu-ubuntu-2404\n"
+    RATE = 0.064
+
+    def audit(self, runs, born="2026-12-01T00:00:00Z", workflows=None, as_json=True):
+        import importlib.util
+
+        audit_path = CI.parents[2] / "scripts/ci/audit.py"
+        spec = importlib.util.spec_from_file_location("ci_audit_window_test", audit_path)
+        audit = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(audit)
+        for name, text in (workflows or {"engine.yml": self.PAID}).items():
+            write(self.tmp / "workflows" / name, text)
+        now = self.NOW
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return now
+
+        listed = [
+            {"id": number, "created": datetime.fromisoformat(created), "event": event, "head_branch": "main" if event == "push" else "pr",
+             "conclusion": conclusion, "status": "in_progress" if conclusion is None else "completed", "minutes": minutes}
+            for number, (created, event, conclusion, minutes) in enumerate(runs, 1)
+        ]
+
+        def fake_gh_api(path):
+            url = urllib.parse.urlsplit(path)
+            query = dict(urllib.parse.parse_qsl(url.query))
+            if url.path.endswith("/actions/cache/usage"):
+                return {"active_caches_size_in_bytes": 0, "active_caches_count": 0}
+            if url.path.endswith("/actions/caches"):
+                return {"actions_caches": []}
+            if url.path.endswith("/jobs"):
+                found = listed[int(url.path.split("/")[-2]) - 1]
+                jobs = [] if found["minutes"] is None else [{
+                    "name": "build", "conclusion": found["conclusion"], "runner_id": 1, "steps": [{"name": "build"}],
+                    "labels": ["blacksmith-32vcpu-ubuntu-2404"], "started_at": "2026-12-20T00:00:00Z",
+                    "completed_at": f"2026-12-20T00:{found['minutes']:02d}:00Z",
+                }]
+                return {"total_count": len(jobs), "jobs": jobs}
+            if "/workflows/engine.yml" not in url.path:
+                return {"total_count": 0, "workflow_runs": [], "created_at": born}
+            if url.path.endswith("/engine.yml"):
+                return {"created_at": born}
+            matched = [r for r in listed if query.get("event") in (None, r["event"]) and query.get("branch") in (None, r["head_branch"])]
+            if "created" in query:
+                first, _, last = query["created"].partition("..")
+                if last:
+                    matched = [r for r in matched if datetime.fromisoformat(first) <= r["created"] <= datetime.fromisoformat(last)]
+                else:
+                    matched = [r for r in matched if r["created"].date().isoformat() == first]
+            matched.sort(key=lambda r: r["created"], reverse=True)
+            size, page = int(query["per_page"]), int(query.get("page", 1))
+            return {"total_count": min(len(matched), 2500), "workflow_runs": matched[:1000][(page - 1) * size:page * size]}
+
+        out = io.StringIO()
+        with mock.patch.object(audit, "gh_api", side_effect=fake_gh_api), \
+                mock.patch.object(audit, "datetime", Clock), \
+                mock.patch.object(audit, "WORKFLOWS_DIR", self.tmp / "workflows", create=True), \
+                mock.patch("sys.stdout", out):
+            audit.run_audit(days=7, sample_pr=40, sample_main=15, exclude_prefix="", as_json=as_json)
+        return json.loads(out.getvalue()) if as_json else out.getvalue()
+
+    def test_quick_cancelled_runs_do_not_crowd_out_long_paid_ones(self):
+        runs = []
+        for day in range(23, 30):
+            runs += [(f"2026-12-{day}T12:00:00Z", "pull_request", "success", 10)] * 3
+            runs += [(f"2026-12-{day}T12:00:00Z", "pull_request", "cancelled", None)]
+        runs += [("2026-12-29T22:00:00Z", "pull_request", None, 10)] * 150
+        runs += [("2026-12-29T22:00:00Z", "pull_request", "cancelled", None)] * 50
+        runs += [("2026-12-30T02:00:00Z", "pull_request", "cancelled", None)] * 200
+        engine = self.audit(runs)["workflows"]["engine.yml"]
+        self.assertEqual(engine["pr_monthly_usd"], round(228 / 7 * (3 * 10 * self.RATE / 4) * 30, 2))
+
+    def test_runs_are_weighted_by_how_many_each_part_of_the_window_had(self):
+        runs = [("2026-12-24T10:00:00Z", "pull_request", "cancelled", None)] * 900
+        runs += [("2026-12-28T10:00:00Z", "pull_request", "success", 10)] * 100
+        engine = self.audit(runs)["workflows"]["engine.yml"]
+        self.assertEqual(engine["pr_monthly_usd"], round(1000 / 7 * (10 * self.RATE / 10) * 30, 2))
+
+    def test_a_workflow_younger_than_the_window_is_averaged_over_its_own_age(self):
+        runs = [("2026-12-29T13:00:00Z", "push", "success", 10)] * 10
+        engine = self.audit(runs, born="2026-12-29T23:00:00+11:00")["workflows"]["engine.yml"]
+        self.assertEqual(engine["avg_runs_day"], 20.0)
+        self.assertEqual(engine["main_monthly_usd"], round(20 * 10 * self.RATE * 30, 2))
+
+    def test_a_free_workflow_with_only_fresh_runs_still_costs_nothing(self):
+        runs = [("2026-12-29T23:10:00Z", "pull_request", "success", None)] * 7
+        report = self.audit(runs, workflows={"engine.yml": "runs-on: ubuntu-24.04\n"})
+        self.assertEqual(report["workflows"]["engine.yml"]["monthly_usd"], 0.0)
+        self.assertEqual(report["total_monthly_usd"], 0.0)
+
+    def test_runs_past_the_first_page_of_a_busy_stretch_are_sampled(self):
+        runs = [("2026-12-25T10:00:00Z", "pull_request", "success", 10)] * 300
+        runs += [("2026-12-25T11:00:00Z", "pull_request", "cancelled", None)] * 100
+        engine = self.audit(runs)["workflows"]["engine.yml"]
+        self.assertEqual(engine["pr_monthly_usd"], round(400 / 7 * (3 * 10 * self.RATE / 4) * 30, 2))
+
+    def test_runs_past_the_thousand_a_listing_can_page_through_are_sampled(self):
+        runs = [("2026-12-25T06:00:00Z", "pull_request", "success", 10)] * 1500
+        runs += [("2026-12-25T18:00:00Z", "pull_request", "cancelled", None)] * 1500
+        engine = self.audit(runs)["workflows"]["engine.yml"]
+        self.assertEqual(engine["pr_monthly_usd"], round(3000 / 7 * (10 * self.RATE / 2) * 30, 2))
+
+    def test_a_run_picked_twice_does_not_lower_the_cost_per_run(self):
+        runs = [("2026-12-25T10:00:00Z", "pull_request", "success", 10)] * 60
+        report = self.audit(runs)
+        self.assertEqual(report["workflows"]["engine.yml"]["pr_monthly_usd"], round(60 / 7 * 10 * self.RATE * 30, 2))
+        self.assertEqual(report["jobs"][0]["runs_per_day"], round(60 / 7, 1))
+
+    def test_scattered_runs_count_as_much_as_bunched_ones(self):
+        busy = ([("2026-12-24T10:00:00Z", "schedule", "cancelled", None)] + [("2026-12-24T10:00:00Z", "pull_request", "cancelled", None)] * 99) * 4
+        runs = busy + [("2026-12-28T10:00:00Z", "schedule", "success", 10)] * 4
+        report = self.audit(runs)
+        self.assertEqual(report["known_total_monthly_usd"], round(8 / 7 * (10 * self.RATE / 2) * 30, 2))
+
+    def test_a_day_busier_than_the_count_github_reports_is_counted_in_full(self):
+        runs = [("2026-12-27T06:00:00Z", "push", "success", 10)] * 2000
+        runs += [("2026-12-27T18:00:00Z", "push", "success", 10)] * 1500
+        engine = self.audit(runs)["workflows"]["engine.yml"]
+        self.assertEqual(engine["avg_runs_day"], 500.0)
+
+    def test_a_workflow_on_free_runners_costs_nothing_without_a_warning(self):
+        runs = [("2026-12-25T12:00:00Z", "pull_request", "success", None)] * 7
+        report = self.audit(runs, workflows={"engine.yml": "runs-on: ubuntu-24.04\n"})
+        self.assertEqual(report["workflows"]["engine.yml"]["monthly_usd"], 0.0)
+        self.assertEqual(report["total_monthly_usd"], 0.0)
+        self.assertNotIn("WARNING", self.audit(runs, workflows={"engine.yml": "runs-on: ubuntu-24.04\n"}, as_json=False))
+
+    def test_a_paid_workflow_with_no_paid_job_in_the_sample_is_unknown_not_free(self):
+        files = {"engine.yml": "uses: ./.github/workflows/_os.yml\n", "_os.yml": self.PAID}
+        runs = [("2026-12-25T12:00:00Z", "pull_request", "cancelled", None)] * 7
+        runs += [("2026-12-25T12:00:00Z", "push", "success", 10)] * 7
+        report = self.audit(runs, workflows=files)
+        engine = report["workflows"]["engine.yml"]
+        self.assertIsNone(engine["pr_monthly_usd"])
+        self.assertEqual(engine["main_monthly_usd"], round(10 * self.RATE * 30, 2))
+        self.assertEqual(engine["unpriced_kinds"], ["pull_request"])
+        self.assertIsNone(engine["monthly_usd"])
+        self.assertIsNone(engine["cancelled_monthly_usd"])
+        self.assertIsNone(report["total_monthly_usd"])
+        self.assertEqual(report["known_total_monthly_usd"], engine["main_monthly_usd"])
+        text = self.audit(runs, workflows=files, as_json=False)
+        self.assertIn("WARNING: engine.yml: no sampled pull_request run used a paid runner", text)
+        self.assertIn("PR=$      ?", text)
 
 
 class StoreAndSealSpeedupTest(Scratch):

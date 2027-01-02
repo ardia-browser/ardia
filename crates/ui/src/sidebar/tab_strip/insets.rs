@@ -28,9 +28,9 @@ pub fn strip_left(frame: WindowFrame, menu: bool) -> f32 {
 }
 
 pub fn full_screen_menu_right(frame: WindowFrame) -> f32 {
-    use crate::window::caption_buttons::{caption_metrics_of, control_center, platform};
+    use crate::window::caption_buttons::{CAPTION_METRICS, control_center};
     control_center(theme::layout::lights::TOP_STRIP_CENTER, 0, frame)[0]
-        + caption_metrics_of(platform()).button / 2.0
+        + CAPTION_METRICS.button / 2.0
 }
 
 pub fn strip_right(controls: f32) -> f32 {
@@ -38,12 +38,10 @@ pub fn strip_right(controls: f32) -> f32 {
 }
 
 pub fn peek_controls_right(frame: WindowFrame, shown: &[Control]) -> f32 {
-    use crate::window::caption_buttons::{
-        caption_metrics_of, control_center, platform, spot_metrics,
-    };
+    use crate::window::caption_buttons::{CAPTION_METRICS, control_center, spot_metrics};
     shown.last().map_or(0.0, |last| {
         let width = if *last == Control::Menu {
-            caption_metrics_of(platform()).button
+            CAPTION_METRICS.button
         } else {
             spot_metrics(frame).button
         };

@@ -294,9 +294,11 @@ fn wants_corner(spot: crate::window::caption_buttons::Spot, frame: WindowFrame) 
     crate::window::caption_buttons::wants_corner(platform, spot, frame)
 }
 
-pub fn caption_row_height(with_field: bool, frame: WindowFrame) -> f32 {
+pub fn caption_row_height(with_field: bool, address: AddressChrome, frame: WindowFrame) -> f32 {
     use crate::window::caption_buttons::{CAPTION_ROW_HEIGHT, Spot, caption_row, platform};
-    if with_field && caption_row(platform(), Spot::FieldSidebar, frame) {
+    let buttons_fill_nav_row =
+        address == AddressChrome::Bare && platform() == state::shortcuts::Platform::Windows;
+    if with_field && !buttons_fill_nav_row && caption_row(platform(), Spot::FieldSidebar, frame) {
         CAPTION_ROW_HEIGHT
     } else {
         0.0
@@ -395,7 +397,7 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
         full_screen: input.full_screen,
         titled_by_desktop: input.titled_by_desktop,
     };
-    let caption_row = caption_row_height(with_field, window_frame);
+    let caption_row = caption_row_height(with_field, input.address, window_frame);
     let header = if with_field {
         sidebar::HEADER + caption_row
     } else {

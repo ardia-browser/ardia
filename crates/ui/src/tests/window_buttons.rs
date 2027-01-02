@@ -1195,6 +1195,118 @@ fn linux_narrow_sidebar_keeps_update_and_downloads_inside_beside_three_left_butt
     }
 }
 
+#[gpui::test]
+fn windows_buttons_clear_everything_in_the_sidebar_header(cx: &mut TestAppContext) {
+    let _windows = super::support::DrawnPlatform::on(cx, Platform::Windows);
+    let browser = two_profiles(cx, "Work");
+    browser.new_tab(cx, "https://example.com/");
+    for (address, minimal) in [("toolbar", false), ("sidebar", false), ("sidebar", true)] {
+        set(&browser, cx, "addressBar", address);
+        for width in [160.0, 172.0, 190.0, 240.0] {
+            for side in ["left", "right"] {
+                browser.patch(
+                    cx,
+                    SettingsPatch::new()
+                        .set("minimalismMode", minimal)
+                        .set("sidebarWidth", width)
+                        .set("sidebarSide", side),
+                );
+                browser.redraw(cx);
+                let case = format!("{address}, minimal {minimal}, {width} pt, {side}");
+                assert_windows_row(&browser, cx, &case);
+                if address == "toolbar" {
+                    assert!(
+                        browser.bounds(cx, "profile-indicator").is_some()
+                            || browser.bounds(cx, "profile-indicator-icon").is_some(),
+                        "{case}: the profile stays in the header"
+                    );
+                }
+            }
+        }
+    }
+    set(&browser, cx, "addressBar", "toolbar");
+    browser.patch(cx, SettingsPatch::new().set("minimalismMode", false));
+    add_download(&browser, cx);
+    for width in [160.0, 190.0, 240.0, 320.0] {
+        browser.patch(cx, SettingsPatch::new().set("sidebarWidth", width));
+        browser.redraw(cx);
+        let case = format!("downloads, {width} pt");
+        assert_windows_row(&browser, cx, &case);
+        assert!(browser.bounds(cx, "downloads-button").is_some(), "{case}");
+        assert!(
+            browser.bounds(cx, "profile-indicator").is_some()
+                || browser.bounds(cx, "profile-indicator-icon").is_some(),
+            "{case}: downloads leave the profile its room"
+        );
+    }
+}
+
+#[gpui::test]
+fn windows_buttons_leave_the_incognito_cue_its_room(cx: &mut TestAppContext) {
+    let _windows = super::support::DrawnPlatform::on(cx, Platform::Windows);
+    let browser = Browser::open_kind(cx, state::windows::WindowKind::Incognito, |_| {});
+    browser.new_tab(cx, "https://example.com/");
+    for (address, minimal) in [("toolbar", false), ("sidebar", true)] {
+        set(&browser, cx, "addressBar", address);
+        for width in [160.0, 190.0, 240.0] {
+            browser.patch(
+                cx,
+                SettingsPatch::new()
+                    .set("minimalismMode", minimal)
+                    .set("sidebarWidth", width),
+            );
+            browser.redraw(cx);
+            let case = format!("incognito, {address}, minimal {minimal}, {width} pt");
+            assert_windows_row(&browser, cx, &case);
+            assert!(
+                browser.bounds(cx, "profile-indicator").is_some()
+                    || browser.bounds(cx, "profile-indicator-icon").is_some(),
+                "{case}: the cue is drawn"
+            );
+        }
+    }
+}
+
+fn assert_windows_row(browser: &Browser, cx: &mut TestAppContext, case: &str) {
+    let scale = crate::scale::current();
+    let sidebar = browser.drawn(cx, "sidebar");
+    let row: Vec<_> = ["app-menu"]
+        .into_iter()
+        .chain(CAPTIONS)
+        .map(|name| (name, browser.drawn(cx, name)))
+        .collect();
+    for (name, button) in &row {
+        assert!(inside(*button, sidebar), "{case}: {name} {button:?}");
+        assert!(
+            f32::from(button.size.width) >= 26.9 * scale
+                && f32::from(button.size.height) >= 26.9 * scale,
+            "{case}: {name} {button:?} is easy to hit"
+        );
+        for other in [
+            "profile-indicator",
+            "profile-indicator-icon",
+            "downloads-button",
+            "side-toggle",
+            "side-back",
+            "side-forward",
+            "side-reload",
+        ] {
+            if let Some(bounds) = browser.bounds(cx, other) {
+                assert!(
+                    !overlap(*button, bounds),
+                    "{case}: {name} {button:?} over {other} {bounds:?}"
+                );
+            }
+        }
+    }
+    for pair in row.windows(2) {
+        assert!(
+            pair[0].1.right() <= pair[1].1.left() + gpui::px(0.01),
+            "{case}: {pair:?}"
+        );
+    }
+}
+
 fn server_decorations(window: gpui::AnyWindowHandle, cx: &mut TestAppContext) {
     cx.simulate_window_decorations_change(window, gpui::Decorations::Server);
     cx.run_until_parked();

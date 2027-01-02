@@ -130,7 +130,7 @@ pub fn corner_holds_captions(c: &Chrome, platform: Platform) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::window::caption_buttons::LINUX_METRICS;
+    use crate::window::caption_buttons::CAPTION_METRICS;
 
     #[test]
     fn narrow_tiled_captions_clear_navigation_at_every_card_width() {
@@ -297,19 +297,19 @@ mod tests {
             fade: 0.5,
         };
         for height in [28.0, 34.0, 41.0] {
-            let [_, y] = fit_on_bar(corner, &bar(height), LINUX_METRICS).expect("drawn");
+            let [_, y] = fit_on_bar(corner, &bar(height), CAPTION_METRICS).expect("drawn");
             assert!(
-                y - LINUX_METRICS.height / 2.0 >= 9.0,
+                y - CAPTION_METRICS.height / 2.0 >= 9.0,
                 "{height}: top stays in the bar"
             );
             assert!(
-                y + LINUX_METRICS.height / 2.0 <= 9.0 + height,
+                y + CAPTION_METRICS.height / 2.0 <= 9.0 + height,
                 "{height}: bottom too"
             );
         }
         for height in [27.5, 23.2, 0.0] {
             assert_eq!(
-                fit_on_bar(corner, &bar(height), LINUX_METRICS),
+                fit_on_bar(corner, &bar(height), CAPTION_METRICS),
                 None,
                 "{height}"
             );
@@ -318,9 +318,9 @@ mod tests {
             top: 9.0 + 220.0,
             ..bar(41.0)
         };
-        let [_, y] = fit_on_bar(corner, &below_a_top_rail, LINUX_METRICS).expect("drawn");
+        let [_, y] = fit_on_bar(corner, &below_a_top_rail, CAPTION_METRICS).expect("drawn");
         assert!(
-            y - LINUX_METRICS.height / 2.0 >= below_a_top_rail.top,
+            y - CAPTION_METRICS.height / 2.0 >= below_a_top_rail.top,
             "a toolbar pushed down by a top rail takes its buttons with it: {y}"
         );
         assert_eq!(
@@ -330,7 +330,7 @@ mod tests {
                     fade: 0.0,
                     ..bar(41.0)
                 },
-                LINUX_METRICS
+                CAPTION_METRICS
             ),
             None
         );

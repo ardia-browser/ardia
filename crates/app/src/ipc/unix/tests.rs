@@ -4,7 +4,7 @@ use super::*;
 use crate::control_doorbell::Grant;
 use crate::ipc::wire::read_line;
 use serde_json::Value;
-use std::io::{BufReader, Read};
+use std::io::{BufReader, Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
 #[test]
@@ -769,7 +769,7 @@ fn greeting_within(stream: &UnixStream, wait: Duration) -> Greeting {
 #[test]
 fn thirty_two_programs_stay_connected_and_the_next_one_is_told_the_socket_is_full() {
     let _scope = crate::control_scope::ControlScope::isolated();
-    let dir = tempfile::tempdir().expect("dir");
+    let dir = crate::test_folders::tempdir().expect("dir");
     let folder = private_folder(&dir, "data");
     let socket = folder.join("ArdiaControl.sock");
     let app = control_app(&folder, "ipc-connection-cap");
@@ -928,4 +928,164 @@ fn an_updated_command_line_client_needs_a_fresh_decision_while_the_approved_one_
         .collect();
     assert_eq!(kept, vec![key]);
     app.stop_control_socket();
+}
+
+fn refused_program(socket: &Path, pump: impl Fn()) -> UnixStream {
+    let stream = UnixStream::connect(socket).expect("connect");
+    let mut told = libc::pollfd {
+        fd: stream.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while unsafe { libc::poll(&mut told, 1, 5) } == 0 {
+        assert!(std::time::Instant::now() < deadline, "no answer came");
+        pump();
+    }
+    stream
+}
+
+fn reason_after(mut stream: UnixStream, request: &[u8]) -> Value {
+    use std::io::BufRead;
+    stream
+        .write_all(request)
+        .expect("Ardia still takes the request");
+    let mut lines = BufReader::new(stream).lines();
+    let reason = lines.next().expect("a reason").expect("read");
+    assert!(lines.next().is_none(), "only the reason is answered");
+    serde_json::from_str(&reason).expect("a line of JSON")
+}
+
+fn reason_after_a_late_request(socket: &Path, pump: impl Fn()) -> Value {
+    let stream = refused_program(socket, pump);
+    std::thread::sleep(Duration::from_millis(20));
+    reason_after(stream, b"{\"id\":7,\"method\":\"status\"}\n")
+}
+
+#[test]
+fn a_program_turned_away_from_a_full_socket_can_send_its_request_and_read_why() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let dir = crate::test_folders::tempdir().expect("dir");
+    let folder = private_folder(&dir, "data");
+    let socket = folder.join("ArdiaControl.sock");
+    let app = control_app(&folder, "ipc-full-reason");
+    app.set_control_policy(crate::control_peer::Policy {
+        same_user_is_enough: true,
+        ..crate::control_peer::Policy::default()
+    });
+    app.configure_control_socket(folder, Some(socket.clone()));
+    let programs: Vec<UnixStream> = (0..MAX_CONNECTIONS)
+        .map(|_| UnixStream::connect(&socket).expect("connect"))
+        .collect();
+    let full = crate::control_doorbell::refusal_line(crate::control_doorbell::Outcome::Full);
+    for _ in 0..3 {
+        assert_eq!(reason_after_a_late_request(&socket, || ()), full);
+    }
+    drop(programs);
+    app.stop_control_socket();
+}
+
+#[test]
+fn a_program_that_isnt_let_in_can_send_its_request_and_read_why() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let dir = crate::test_folders::tempdir().expect("dir");
+    let folder = private_folder(&dir, "data");
+    let socket = folder.join("ArdiaControl.sock");
+    let app = control_app(&folder, "ipc-refused-reason");
+    app.set_control_policy(crate::control_peer::Policy::default());
+    app.set_control_peers(Arc::new(SwitchablePeer(parking_lot::Mutex::new(
+        command_line("cccc", "/tmp/unknown"),
+    ))));
+    app.configure_control_socket(folder, Some(socket.clone()));
+    let dont_allow = || {
+        app.pump();
+        for effect in app.take_effects() {
+            if let crate::coordinator::ShellEffect::AskControlPeer { question, .. } = effect {
+                let dont_allow = question.cancel_choice();
+                app.answer_control_peer(
+                    question.ask,
+                    crate::control_doorbell::PromptResult::Chose(Some(dont_allow)),
+                );
+            }
+        }
+    };
+    assert_eq!(
+        reason_after_a_late_request(&socket, dont_allow),
+        crate::control_doorbell::refusal_line(crate::control_doorbell::Outcome::Deny)
+    );
+
+    let _staying: Vec<UnixStream> = (0..MAX_CONNECTIONS)
+        .map(|_| refused_program(&socket, dont_allow))
+        .collect();
+    let mut next = Vec::new();
+    read_line(
+        &mut BufReader::new(refused_program(&socket, dont_allow)),
+        &mut next,
+    )
+    .expect("a reason");
+    let next: Value = serde_json::from_slice(&next).expect("a line of JSON");
+    assert_ne!(
+        next,
+        crate::control_doorbell::refusal_line(crate::control_doorbell::Outcome::Full),
+        "refused programs that stay don't fill the socket"
+    );
+    app.stop_control_socket();
+}
+
+#[test]
+fn a_program_still_sending_a_request_that_is_too_long_can_read_why() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let dir = crate::test_folders::tempdir().expect("dir");
+    let folder = private_folder(&dir, "data");
+    let socket = folder.join("ArdiaControl.sock");
+    let app = control_app(&folder, "ipc-too-long-reason");
+    app.set_control_policy(crate::control_peer::Policy {
+        same_user_is_enough: true,
+        ..crate::control_peer::Policy::default()
+    });
+    app.configure_control_socket(folder, Some(socket.clone()));
+    let stream = UnixStream::connect(&socket).expect("connect");
+    let reason = reason_after(stream, &vec![b'x'; 4 * MAX_LINE]);
+    assert_eq!(reason["error"]["code"], "bad_request", "{reason}");
+    app.stop_control_socket();
+}
+
+#[test]
+fn waiting_for_a_turned_away_program_ends_when_it_leaves_ardia_closes_or_time_runs_out() {
+    use super::turned_away::wait_until_left;
+    const LONG: Duration = Duration::from_secs(3600);
+    let waiting = |limit: Duration| {
+        let (ours, theirs) = UnixStream::pair().expect("pair");
+        let closer = ours.try_clone().expect("copy");
+        let waiter = std::thread::spawn(move || wait_until_left(&ours, limit));
+        (waiter, closer, theirs)
+    };
+
+    let (waiter, _closer, mut theirs) = waiting(LONG);
+    theirs
+        .write_all(&vec![b'x'; 4_000_000])
+        .expect("all of it is ignored");
+    drop(theirs);
+    waiter.join().expect("the program left");
+
+    let (waiter, closer, _theirs) = waiting(LONG);
+    closer.shutdown(std::net::Shutdown::Both).expect("close");
+    waiter.join().expect("Ardia closed the socket");
+
+    let (waiter, _closer, _theirs) = waiting(Duration::from_millis(50));
+    waiter.join().expect("the time ran out");
+}
+
+#[test]
+fn only_so_many_turned_away_programs_are_waited_for_at_once() {
+    use super::turned_away::{Leaving, MAX_LEAVING};
+    let leaving = Leaving::default();
+    let mut places: Vec<_> = (0..MAX_LEAVING)
+        .map(|_| leaving.place().expect("a place"))
+        .collect();
+    assert!(leaving.place().is_none());
+    assert!(leaving.place().is_none());
+    places.pop();
+    let _taken = leaving.place().expect("a freed place");
+    assert!(leaving.place().is_none());
 }

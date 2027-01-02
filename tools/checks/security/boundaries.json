@@ -3166,6 +3166,21 @@
       "detected": false
     },
     {
+      "id": "unix-control-socket:refusedPeer",
+      "source": "other-app",
+      "guard": "On the Unix control socket (crates/app/src/ipc/unix, macOS and Linux) a program of this user that is refused, or that sent a line that is too long or has no end, gets one error line: a fixed sentence, which for a paused tool also names the program that ran it (prompt_text, cut to SHOWN_NAME_LIMIT). Ardia then shuts down its sending side, so nothing else can reach that program, and reads what it still sends into a 4 KiB buffer that is never parsed, kept or logged, until the program leaves, Ardia stops listening or 1 s passes. At most MAX_LEAVING (32) such programs are waited for at once, each outside the MAX_CONNECTIONS limit; more are closed at once. A peer of another user, or one Ardia can't identify, is closed without a line.",
+      "checks": [
+        "crates/app/src/ipc/unix/turned_away.rs#pub(super) fn wait_until_left(",
+        "crates/app/src/ipc/unix/turned_away.rs#MAX_LEAVING",
+        "crates/app/src/control_doorbell/refusal.rs#pub fn refusal_line(",
+        "crates/app/src/ipc/unix/tests.rs#a_program_that_isnt_let_in_can_send_its_request_and_read_why",
+        "crates/app/src/ipc/unix/tests.rs#a_program_still_sending_a_request_that_is_too_long_can_read_why",
+        "crates/app/src/ipc/unix/tests.rs#waiting_for_a_turned_away_program_ends_when_it_leaves_ardia_closes_or_time_runs_out",
+        "crates/app/src/ipc/unix/tests.rs#only_so_many_turned_away_programs_are_waited_for_at_once"
+      ],
+      "detected": false
+    },
+    {
       "id": "rust-socket-area:workspace",
       "source": "socket",
       "guard": "parse_request caps and parses each line, control_admits refuses a program control isn't on for or that isn't approved, and each method's schema check (control_methods::params_problem, control_tabs::schema_problem, control_ops::parse_ops) refuses wrong types and unknown fields before dispatch; URLs pass openable_url (http, https, file, about:blank and listed ardia pages)",

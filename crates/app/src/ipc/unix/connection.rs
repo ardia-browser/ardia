@@ -6,59 +6,58 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use super::turned_away::{self, Told};
 use super::{IDLE_TIMEOUT, Open};
 use crate::control_doorbell::Grant;
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
 use crate::ipc::wire::{self, REQUESTS, answer_wire_parsed_with, read_line, reply};
 
+pub(super) fn next_id() -> u64 {
+    static CONNECTIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    CONNECTIONS.fetch_add(1, Ordering::Relaxed)
+}
+
 pub(super) fn serve(
     stream: UnixStream,
     coordinator: &Weak<AppCoordinator>,
     stop: &AtomicBool,
     streams: &Open,
-) {
-    static CONNECTIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    let connection = CONNECTIONS.fetch_add(1, Ordering::Relaxed);
-    let Ok(closer) = stream.try_clone() else {
-        return;
-    };
+) -> Option<Told> {
+    let connection = next_id();
+    let closer = stream.try_clone().ok()?;
     if let Ok(copy) = stream.try_clone() {
         streams.lock().insert(connection, copy);
     }
     if stop.load(Ordering::Acquire) {
         streams.lock().remove(&connection);
-        return;
+        return None;
     }
     let owner = crate::control_ops::devtools::owner_of(connection);
-    let Some(grant) = admit_peer(connection, &stream, coordinator, stop) else {
-        streams.lock().remove(&connection);
-        return;
+    let admitted = match coordinator.upgrade() {
+        Some(coordinator) => coordinator.admit_control_peer(connection, &stream, stop),
+        None => Err(None),
     };
-    serve_connection(connection, stream, coordinator, stop, grant);
-    crate::control_events::closed(connection);
-    let _ = closer.shutdown(std::net::Shutdown::Both);
-    streams.lock().remove(&connection);
-    wire::connection_ended(connection, coordinator, owner);
-}
-
-fn admit_peer(
-    connection: u64,
-    stream: &UnixStream,
-    coordinator: &Weak<AppCoordinator>,
-    stop: &AtomicBool,
-) -> Option<Grant> {
-    let coordinator = coordinator.upgrade()?;
-    match coordinator.admit_control_peer(connection, stream, stop) {
-        Ok(grant) => Some(grant),
+    let grant = match admitted {
+        Ok(grant) => grant,
         Err(refused) => {
-            if let Some(refused) = refused {
-                let mut writer = stream;
-                let _ = writeln!(writer, "{}", refused.line());
-            }
+            let told = refused.map(|refused| turned_away::tell(stream, &refused.line()));
+            streams.lock().remove(&connection);
+            return told;
+        }
+    };
+    let ended = serve_connection(connection, stream, coordinator, stop, grant);
+    crate::control_events::closed(connection);
+    let told = match ended {
+        Ended::Refused => Some(Told::after_reply(closer)),
+        Ended::Done => {
+            let _ = closer.shutdown(std::net::Shutdown::Both);
             None
         }
-    }
+    };
+    streams.lock().remove(&connection);
+    wire::connection_ended(connection, coordinator, owner);
+    told
 }
 
 fn still_approved(coordinator: &Weak<AppCoordinator>, grant: &mut Grant) -> bool {
@@ -298,15 +297,20 @@ impl InFlightGate<'_> {
     }
 }
 
+enum Ended {
+    Done,
+    Refused,
+}
+
 fn serve_connection(
     connection: u64,
     stream: UnixStream,
     coordinator: &Weak<AppCoordinator>,
     stop: &AtomicBool,
     grant: Grant,
-) {
+) -> Ended {
     let Ok(writer) = stream.try_clone() else {
-        return;
+        return Ended::Done;
     };
     let writer = ExpiringWriter::new(writer, grant, coordinator.clone());
     let shared = writer.grant.clone();
@@ -351,7 +355,7 @@ fn serve_connection(
                 if !expired(&grant, now_seconds()) || still_approved(coordinator, &mut grant) {
                     continue;
                 }
-                return;
+                return Ended::Done;
             }
             Err(problem) => {
                 if problem.kind() == io::ErrorKind::InvalidData {
@@ -360,13 +364,15 @@ fn serve_connection(
                         Value::Null,
                         Err(ControlError::new("bad_request", problem.to_string())),
                     );
-                    let _ = crate::control_events::write_permitted(
+                    if crate::control_events::write_permitted(
                         &writer,
                         &*permit,
                         &answer.to_string(),
-                    );
+                    ) {
+                        return Ended::Refused;
+                    }
                 }
-                return;
+                return Ended::Done;
             }
         }
         let raw = std::mem::take(&mut line);
@@ -375,7 +381,7 @@ fn serve_connection(
             continue;
         }
         if !still_approved_shared(coordinator, &shared) {
-            return;
+            return Ended::Done;
         }
         let request = REQUESTS.fetch_add(1, Ordering::Relaxed);
         let parsed = crate::control_protocol::parse_request(payload);
@@ -386,12 +392,12 @@ fn serve_connection(
             if !gate.wait_until_at_most(0)
                 || !replier.answer_parsed(request, parsed, timeouts.as_ref())
             {
-                return;
+                return Ended::Done;
             }
             continue;
         }
         if !gate.wait_until_at_most(MAX_IN_FLIGHT - 1) {
-            return;
+            return Ended::Done;
         }
         let slot = InFlightSlot::take(&in_flight);
         let worker = replier.clone();
@@ -428,10 +434,11 @@ fn serve_connection(
                 timeouts.as_ref(),
             )
         {
-            return;
+            return Ended::Done;
         }
     }
     if !broken.load(Ordering::Acquire) && !stop.load(Ordering::Acquire) {
         let _ = gate.wait_until_at_most(0);
     }
+    Ended::Done
 }

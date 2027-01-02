@@ -1,3 +1,4 @@
+use crate::bangs::is_bang_trigger;
 use crate::site_search::{CustomSiteSearch, same_shortcut};
 use crate::url::{host_of, search_url_for};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -526,6 +527,12 @@ pub fn validate_custom_engine(
     if sites.iter().any(|s| same_shortcut(&s.keyword, keyword)) {
         return Err(format!("“{keyword}” is already used by a site search."));
     }
+    let unchanged = engines
+        .iter()
+        .any(|e| Some(e.id.as_str()) == ignore_id && e.keyword.trim().to_lowercase() == *keyword);
+    if !is_bang_trigger(keyword) && !unchanged {
+        return Err("The shortcut can't contain !.".into());
+    }
     Ok(engine)
 }
 
@@ -567,6 +574,32 @@ mod tests {
         );
         let legacy = all_engines(&[], &[], "https://s.example/?q=%s");
         assert_eq!(legacy.last().unwrap().id, "custom");
+    }
+
+    #[test]
+    fn a_new_shortcut_cannot_contain_a_bang_mark_and_a_saved_one_can_stay() {
+        let url = "https://docs.rs/?q=%s";
+        let saved = CustomSearchEngine {
+            id: "e1".into(),
+            name: "Docs".into(),
+            keyword: "docs!".into(),
+            url: url.into(),
+            brand_color: None,
+        };
+        let check = |engines: &[SearchEngine], keyword: &str, id: Option<&str>| {
+            validate_custom_engine("Rust Docs", keyword, url, "", &[], engines, id)
+                .map(|engine| engine.keyword)
+        };
+        let refused = Err("The shortcut can't contain !.".to_owned());
+        for keyword in ["docs!", "!docs", "do!cs", "!"] {
+            assert_eq!(check(&built_in_engines(), keyword, None), refused);
+        }
+        let engines = all_engines(&[saved], &[], "");
+        assert_eq!(check(&engines, "docs!", Some("e1")), Ok("docs!".into()));
+        for keyword in ["rust!", "www.docs!", "docs!/"] {
+            assert_eq!(check(&engines, keyword, Some("e1")), refused);
+        }
+        assert_eq!(check(&engines, "docs", Some("e1")), Ok("docs".into()));
     }
 
     #[test]

@@ -171,7 +171,7 @@ function decodePaddedItem(padded: Uint8Array): unknown {
   try {
     return JSON.parse(fromUtf8(plain));
   } catch {
-    throw new VaultCryptoError("format", "the item isn't valid JSON");
+    throw new VaultCryptoError("format", "the item isn't valid UTF-8 JSON");
   } finally {
     wipe(plain);
   }

@@ -174,6 +174,10 @@ public final class ShellDeckSource: DeckSource {
       return true
     case .tidy(let tabIDs):
       return tidy(tabIDs)
+    case .arrange(let ids):
+      let current = snapshot.tabs.map(\.id)
+      order = DeckOrder.arranging(ids, in: current)
+      return order != current
     }
   }
 

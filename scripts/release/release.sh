@@ -146,21 +146,21 @@ if [ "$phase" = sign ]; then
   [ -n "$port_sha" ] || die "--phase sign checks the GPUI build against the port commit it was built from: set GPUI_PORT_SHA to that commit (fetched into this checkout), which it reads as data and never runs"
 else
   gpui_tree="$(cd "${GPUI_TREE:-$root}" && pwd -P)"
-  [ -x "$gpui_tree/scripts/build/macos.sh" ] && [ -x "$gpui_tree/engine/engine-key.sh" ] && [ -f "$gpui_tree/engine/patches/build/env.sh" ] \
+  [ -x "$gpui_tree/scripts/platform/macos.sh" ] && [ -x "$gpui_tree/engine/engine-key.sh" ] && [ -f "$gpui_tree/engine/patches/build/env.sh" ] \
     || die "$gpui_tree holds no GPUI port: set GPUI_TREE to its checkout"
 fi
 if [ "$phase" != sign ]; then
   if [ -z "${ARDIACORE_FRAMEWORK:-}" ]; then
-    framework_src="$(ARDIA_STRICT_ENGINE=1 "$gpui_tree/scripts/build/macos.sh" --release --print-framework)" \
+    framework_src="$(ARDIA_STRICT_ENGINE=1 "$gpui_tree/scripts/platform/macos.sh" --release --print-framework)" \
       || die "couldn't fetch the prebuilt engine for the GPUI port's engine key (above)"
     export ARDIACORE_FRAMEWORK="$framework_src"
     ARDIACORE_FRAMEWORK_ENGINE="$("$gpui_tree/engine/engine-key.sh" --platform macos)"
     export ARDIACORE_FRAMEWORK_ENGINE
   fi
   [ -n "${ARDIACORE_FRAMEWORK_ENGINE:-}" ] || die "the GPUI app is built against a prebuilt engine: set ARDIACORE_FRAMEWORK_ENGINE with ARDIACORE_FRAMEWORK, or neither"
-  bundler_help="$("$gpui_tree/scripts/build/macos.sh" --help 2>&1 || true)"
+  bundler_help="$("$gpui_tree/scripts/platform/macos.sh" --help 2>&1 || true)"
   for flag in --release --brand --framework --out --skip-build --print-framework ${arch_suffix:+--arch}; do
-    grep -q -- "$flag" <<<"$bundler_help" || die "the port's scripts/build/macos.sh has no $flag: $gpui_tree isn't a port this release path can build"
+    grep -q -- "$flag" <<<"$bundler_help" || die "the port's scripts/platform/macos.sh has no $flag: $gpui_tree isn't a port this release path can build"
   done
 fi
 macos_engine_key() {
@@ -223,7 +223,7 @@ else
   die "no release notes: write apps/site/src/content/release-notes/$version.md first"
 fi
 
-release_inputs=(version.env crates third_party Cargo.toml Cargo.lock rust-toolchain.toml engine spec/data packaging/macos/dmg scripts/build scripts/lib scripts/release LICENSE LICENSE.Apache-2.0 NOTICE)
+release_inputs=(version.env crates third_party Cargo.toml Cargo.lock rust-toolchain.toml engine spec/data packaging/macos/dmg scripts/platform scripts/lib scripts/release LICENSE LICENSE.Apache-2.0 NOTICE)
 dirty="$(git -C "$root" status --porcelain -- "${release_inputs[@]}" "$notes")" || die "git status failed, so the release inputs can't be shown to be committed"
 if [ -n "$dirty" ]; then
   [ "$rc" = 1 ] || { echo "$dirty" >&2; die "uncommitted changes in the release inputs (above): ${release_inputs[*]} and the release notes"; }
@@ -262,7 +262,7 @@ if [ "$phase" != build ]; then
   fi
   read -r engine_release engine_built <<<"$(awk -v t="$engine_tree" '$1 == t { print $2, ($4 == "" ? $1 : $4); exit }' "$engine_table")"
   [ -n "$engine_release" ] \
-    || die "$engine_table lists no published engine for this engine key (${engine_tree:0:12}): publish it with scripts/publish-engine.sh, commit the table line, then release"
+    || die "$engine_table lists no published engine for this engine key (${engine_tree:0:12}): publish it with scripts/check/publish-engine.sh, commit the table line, then release"
   case "$engine_release" in engine-*) engine_tag="$engine_release" ;; *) engine_tag="v$engine_release" ;; esac
   [ -n "$engine_release" ] \
     && engine_source="$REPO_URL/releases/download/$engine_tag/$(mac_engine_asset "$engine_built" "$arch" -source)"

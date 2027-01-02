@@ -124,7 +124,7 @@ jobs:
           sparse-checkout: |
             /.github/actions/android-core/
             /scripts/ci/
-            /scripts/build/linux/apt-install.sh
+            /scripts/platform/linux/apt-install.sh
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - timeout-minutes: 5

@@ -1,6 +1,6 @@
 import { BrowseError } from "../daemon-errors.ts";
 import { type HopGuard, hopGuard, type Resolver } from "./netguard.ts";
-import { collapseSpaces, extractHtml, llmsCandidates, llmsHrefs, llmsLinks, MARKDOWN_TYPES, postProcess, sameDocument } from "./readurl.ts";
+import { BLOCK, collapseSpaces, extractHtml, LIKE_DIV, llmsCandidates, llmsHrefs, llmsLinks, MARKDOWN_TYPES, postProcess, sameDocument } from "./readurl.ts";
 import { HTMLParser } from "../../util/html.ts";
 import { trimSpace } from "../../util/space.ts";
 import { urljoin, urlsplit, urlunsplit } from "../../util/url.ts";
@@ -16,7 +16,7 @@ export type Fetcher = (url: string, timeout: number, accept: string, binary: "re
 export type FastResult = { content: string; method: Method; source: string; finalUrl: string; title: string; tried: string[]; contentType: string };
 
 const RAW_SKIP = new Set(["script", "style", "noscript", "template", "svg", "head"]);
-const RAW_BLOCK = new Set(["p", "div", "section", "article", "main", "header", "footer", "nav", "aside", "ul", "ol", "li", "table", "tr", "td", "th", "blockquote", "pre", "br", "hr", "form", "dl", "dt", "dd", "h1", "h2", "h3", "h4", "h5", "h6"]);
+const RAW_BLOCK = new Set([...BLOCK, ...LIKE_DIV, "li", "td", "th", "h1", "h2", "h3", "h4", "h5", "h6"]);
 
 export function rawText(html: string): string {
   const lines: string[] = [];
@@ -30,11 +30,11 @@ export function rawText(html: string): string {
   const parser = new HTMLParser({
     starttag: (tag) => {
       if (RAW_SKIP.has(tag)) skip += 1;
-      else if (RAW_BLOCK.has(tag)) flush();
+      else if (!skip && RAW_BLOCK.has(tag)) flush();
     },
     endtag: (tag) => {
       if (RAW_SKIP.has(tag)) skip = Math.max(0, skip - 1);
-      else if (RAW_BLOCK.has(tag)) flush();
+      else if (!skip && RAW_BLOCK.has(tag)) flush();
     },
     data: (text) => {
       if (!skip) buffer.push(text);

@@ -437,7 +437,7 @@ jobs:
           if python3 -I scripts/ci/mobile-lock-hash.py --help | grep -F -e --ios-sources >/dev/null; then
             hash=$(python3 -I scripts/ci/mobile-lock-hash.py --ios-sources)
           else
-            hash=$(git ls-tree HEAD -- Cargo.toml rust-toolchain.toml scripts/mobile/build-core.sh scripts/lib/cargo-path.sh spec/data/tlds.ts spec/data/bangList.json crates | git hash-object --stdin)
+            hash=$(git ls-tree HEAD -- Cargo.toml rust-toolchain.toml scripts/platform/mobile/build-core.sh scripts/lib/cargo-path.sh spec/data/tlds.ts spec/data/bangList.json crates | git hash-object --stdin)
           fi
           echo "hash=$hash" >> "$GITHUB_OUTPUT"
       - id: prebuilt
@@ -771,7 +771,7 @@ jobs:
         run: |
           set -euo pipefail
           missing=""
-          needed="apps/android/scripts/android-version.ts apps/android/scripts/androidRelease.ts apps/android/scripts/sign-release-apk apps/android/scripts/sign-release-apk.test.sh apps/android/scripts/sign-release-aab apps/android/scripts/release-plan apps/android/scripts/release-plan.test.sh apps/android/scripts/build-release-apk apps/android/scripts/check-release-apk apps/android/scripts/check-release-apk.test.py scripts/mobile/phonon/phonon-check.py"
+          needed="apps/android/scripts/android-version.ts apps/android/scripts/androidRelease.ts apps/android/scripts/sign-release-apk apps/android/scripts/sign-release-apk.test.sh apps/android/scripts/sign-release-aab apps/android/scripts/release-plan apps/android/scripts/release-plan.test.sh apps/android/scripts/build-release-apk apps/android/scripts/check-release-apk apps/android/scripts/check-release-apk.test.py scripts/platform/mobile/phonon/phonon-check.py"
           for file in $needed; do
             [ -f "$file" ] || missing="$missing $file"
           done
@@ -857,7 +857,7 @@ jobs:
           if python3 -I scripts/ci/mobile-lock-hash.py --help | grep -F -e --android-sources >/dev/null; then
             hash=$(python3 -I scripts/ci/mobile-lock-hash.py --android-sources)
           else
-            hash=$(git ls-tree HEAD -- Cargo.toml rust-toolchain.toml scripts/mobile/build-android-core.sh scripts/lib/cargo-path.sh mobile/core/android/uniffi.toml mobile/core/android/core.properties spec/data/tlds.ts spec/data/bangList.json crates | git hash-object --stdin)
+            hash=$(git ls-tree HEAD -- Cargo.toml rust-toolchain.toml scripts/platform/mobile/build-android-core.sh scripts/lib/cargo-path.sh mobile/core/android/uniffi.toml mobile/core/android/core.properties spec/data/tlds.ts spec/data/bangList.json crates | git hash-object --stdin)
           fi
           echo "hash=$hash" >> "$GITHUB_OUTPUT"
       - id: prebuilt
@@ -911,7 +911,7 @@ jobs:
         uses: ./.github/actions/phonon-android
       - name: Build Android Rust release core
         if: true && steps.prebuilt.outputs.cache-hit != 'true'
-        run: scripts/mobile/build-android-core.sh --abi arm64-v8a --profile mobile
+        run: scripts/platform/mobile/build-android-core.sh --abi arm64-v8a --profile mobile
       - if: github.ref == 'refs/heads/main' && (success() && true && steps.prebuilt.outputs.cache-hit != 'true')
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:

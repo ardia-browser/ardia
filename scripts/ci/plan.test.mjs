@@ -26,12 +26,12 @@ for (const [files, expected] of [
   [[".config/sgconfig.yml", "crates/ui/src/lib.rs", "crates/shell-migration/src/lib.rs", "engine/desktop/a.cc", "packaging/cli/a.sh"], desktop],
   [["engine/linux/a.cc", "packaging/nix/packages.json"], ["linux"]],
   [["packaging/windows/a.ps1", "engine/windows/a.cc"], ["windows"]],
-  [["packaging/macos/build.sh", ".github/workflows/_os-macos.yml", "scripts/dev/agent/build-folders-lib.mjs", "scripts/perf/desktop/acmark.test.mjs", "scripts/native-popover.test.mjs", "tools/checks/invariants.test.mjs", "tools/checks/ux-invariants.test.mjs"], ["macos"]],
+  [["packaging/macos/build.sh", ".github/workflows/_os-macos.yml", "scripts/dev/agent/build-folders-lib.mjs", "scripts/perf/desktop/acmark.test.mjs", "scripts/check/page-scripts/native-popover.test.mjs", "tools/checks/invariants.test.mjs", "tools/checks/ux-invariants.test.mjs"], ["macos"]],
   [["apps/site/server/feedback.ts", "apps/docs/a", "apps/bot/a", "apps/dashboard/a", "apps/vault/a", "infra/lib.sh", "integrations/raycast/a"], ["web"]],
   [["spec/data/tlds.ts", "spec/data/bangList.json"], [...desktop, "mobile", "web"]],
   [["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"], [...desktop, "mobile"]],
   [["omnibox", "browsing", "content-rules", "crypto", "engine-ffi", "flight-recorder", "import-core", "mobile-store", "mobile-sync", "sync-core", "sync-merge", "sync-protocol", "theme"].map((name) => `crates/${name}/src/lib.rs`), [...desktop, "mobile"]],
-  [[".github/workflows/_mobile.yml", "scripts/mobile/build-core.sh", "crates/uniffi-bindgen/src/main.rs", "mobile/core/a", "mobile/shared/a", "crates/mobile-ux/src/lib.rs", "crates/import-ffi/src/lib.rs", "apps/android/a", "apps/ios/a"], ["mobile"]],
+  [[".github/workflows/_mobile.yml", "scripts/platform/mobile/build-core.sh", "crates/uniffi-bindgen/src/main.rs", "mobile/core/a", "mobile/shared/a", "crates/mobile-ux/src/lib.rs", "crates/import-ffi/src/lib.rs", "apps/android/a", "apps/ios/a"], ["mobile"]],
 ]) {
   for (const file of files) test(file, () => assert.deepEqual(lanes([file]), expected));
 }

@@ -15,7 +15,7 @@ const wrongBuilds = (jobs) =>
   });
 
 test("every packaged Windows app takes its build from ARDIA_BUILD, the number the Mac feed and preflight compare", () => {
-  const assemble = { run: "scripts/build/windows/assemble.ps1 -Build $build -Shippable" };
+  const assemble = { run: "scripts/platform/windows/assemble.ps1 -Build $build -Shippable" };
   assert.deepEqual(wrongBuilds({ package: { steps: [{ run: "$build = git rev-list --count HEAD" }, assemble] } }), ["package"]);
   assert.deepEqual(wrongBuilds({ package: { steps: [{ run: "$params = @{\n  Build = $env:BUILD\n}" }] } }), ["package"]);
   assert.deepEqual(wrongBuilds({ package: { steps: [{ run: "$build = $project.ARDIA_BUILD" }, assemble] } }), []);

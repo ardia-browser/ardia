@@ -94,7 +94,7 @@ These count migration outcomes and retries, so they do not measure unique phones
 - Password filling requires a compatible WebView, synced logins and device authentication.
 - Browse for Me and Pinch to Summarize can use a connected ChatGPT plan. Reader supports images, text
   sizes, typefaces and themes.
-- To enable Talk to Me, run `scripts/mobile/phonon/build-phonon-android --abi arm64-v8a --print-dir` from
+- To enable Talk to Me, run `scripts/platform/mobile/phonon/build-phonon-android --abi arm64-v8a --print-dir` from
   the repository root. Pass the printed directory as `-PardiaPhononDir=<directory>` and select the same
   ABI when building. The APK includes the engine and its third-party notices.
   Its choices live in the Rust settings. The old `talk_to_me` copies stay until a later launch finds them there,
@@ -144,6 +144,11 @@ A page counts as using the camera or microphone from the moment it is allowed to
 after a call is over, because WebView doesn't report when a page stops capturing (`PagesInUse`, #13855). Such a page, or one
 playing an audio or video element aloud, is also never unloaded for memory (#14406). Sound made only with Web Audio
 isn't heard (#13833).
+
+## Sorting tabs
+
+Sort Tabs saves the new order, which the grid keeps. The stacked view orders tabs by last use, so there a sort shows only
+until Tabs opens again (#20528).
 
 ## The last tab
 

@@ -1275,7 +1275,7 @@ Each form above sets `guessed_syntax` in telemetry, and the new flags are in the
 
 ### Batch
 
-`ardia browse batch [--bail] [--parallel] [--json]` runs commands one after another in one call and one daemon request. With `--parallel`, up to 6 read-only lines (`get`, `is`, `query`, `read`, `read-urls`) run concurrently while preserving input order for answers, notices, read-delta caching, and stale-ref recovery; `--parallel` rejects `--bail`, `close`, `read --scroll`/`--match`, and duplicate `--out` targets (telemetry: `batch_parallel`; watch `total_ms` on `batch` with `batch_parallel=true` against serial batches, which it should lower). With no
+`ardia browse batch [--bail | --parallel] [--json]` runs commands one after another in one call and one daemon request. With `--parallel`, up to 6 read-only lines (`get`, `is`, `query`, `read`, `read-urls`) run concurrently while preserving input order for answers, notices, read-delta caching, and stale-ref recovery; `--parallel` rejects `--bail`, `close`, `read --scroll`/`--match`, and duplicate `--out` targets (telemetry: `batch_parallel`; watch `total_ms` on `batch` with `batch_parallel=true` against serial batches, which it should lower). With no
 command arguments it reads them from stdin, one per line, so a heredoc works; blank lines and lines starting with `#`
 are skipped. A line is a command as you'd type it after `ardia browse` (shell quoting rules, through `shlex`), or a
 JSON array of strings. The session's flags (`--session`, `--port`, `--data-dir`, …) go on the `batch` command; a line

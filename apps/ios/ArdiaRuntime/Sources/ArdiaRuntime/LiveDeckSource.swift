@@ -269,6 +269,8 @@ public final class LiveDeckSource: DeckSource {
     case .tidy(let tabIDs):
       let now = wallClockMs()
       return changeGroups { try !$0.tidy(tabIds: tabIDs, nowMs: now).groupIds.isEmpty }
+    case .arrange(let ids):
+      return finish(run(.arrange(ids: ids)))
     }
   }
 
@@ -364,6 +366,17 @@ public final class LiveDeckSource: DeckSource {
     guard let change = try? runtime.changeTabs({ try $0.tabs.closeDuplicateTabs(inUse: inUse, nowMs: now) }) else { return [] }
     _ = finish(true)
     return change.endedPageIds
+  }
+
+  public func sortPlan(_ tabIDs: [String], by key: ArdiaShell.TabSortKey) -> TabSortPlan? {
+    let by: MobileTabSortKey = key == .site ? .site : .title
+    return runtime.client?.tabs.sortPlan(tabIds: tabIDs, by: by).map {
+      TabSortPlan(shown: $0.shown, order: $0.order, was: $0.was, stored: $0.stored, homes: $0.homes, count: Int($0.tabs))
+    }
+  }
+
+  public func sortUndo(_ plan: TabSortPlan) -> [String]? {
+    runtime.client?.tabs.sortUndo(sort: TabSort(shown: plan.shown, order: plan.order, was: plan.was, stored: plan.stored, homes: plan.homes, tabs: UInt32(clamping: plan.count)))
   }
 
   public func archiveInactiveTabs() -> Bool {

@@ -57,4 +57,46 @@ struct DeckGroupMenuRow: View {
     .accessibilityValue(count)
   }
 }
+
+struct DeckGroupMenuRows: View {
+  let deck: DeckModel
+
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  var body: some View {
+    let animation = Motion.layout.animation(reduceMotion: reduceMotion)
+    ForEach(deck.groups) { group in
+      DeckGroupMenuRow(
+        group: group,
+        onToggle: { withAnimation(animation) { deck.toggleCollapsed(group) } },
+        onRename: { deck.requestRename(group) },
+        onUngroup: { withAnimation(animation) { deck.ungroupTabGroup(id: group.id) } }
+      )
+    }
+  }
+}
+
+struct DeckClosedTabsMenu: View {
+  let deck: DeckModel
+  let symbol: String
+
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  var body: some View {
+    Menu {
+      if deck.recentlyClosed.isEmpty { Text(DeckCopy.nothingClosed) }
+      ForEach(deck.recentlyClosed) { tab in
+        Button {
+          withAnimation(Motion.layout.animation(reduceMotion: reduceMotion)) { deck.reopenClosed(tab) }
+        } label: {
+          Text(tab.displayTitle)
+          if !tab.host.isEmpty, tab.host != tab.displayTitle { Text(tab.host) }
+        }
+        .accessibilityHint("Reopens this tab.")
+      }
+    } label: {
+      Label("Recently Closed Tabs", systemImage: symbol)
+    }
+  }
+}
 #endif

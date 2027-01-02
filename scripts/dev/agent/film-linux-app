@@ -43,7 +43,7 @@ Run one pair per job: Agent check uploads only one build per side.
 A fix in the Linux engine: start a build of its branch by hand (scripts/dev/agent/start-workflow engine.yml --ref BRANCH, about 3 minutes, kept
 for 3 days), then add --engine and the number of that run to find here and to after on the runner. find checks that the run is
 one of those and prints its engine as another --download. after checks the engine against its checksum and against the engine
-sources of the filmed checkout, and unpacks it to DIR/engine, the folder scripts/build/linux/package.py takes as --out. An engine
+sources of the filmed checkout, and unpacks it to DIR/engine, the folder scripts/platform/linux/package.py takes as --out. An engine
 that doesn't fit is refused. The before side keeps the engine your film gives it, such as the one its commit pins:
 engine/scripts/fetch-engine.sh --arch linux-x86_64 --nearest --deepen
 
@@ -59,10 +59,10 @@ ROOT = _HERE.parents[3] if len(_HERE.parents) > 3 else _HERE.parent
 REPO = "ardia-browser/ardia"
 WORKFLOW = ".github/workflows/agent-check.yml"
 ENGINE_WORKFLOW = ".github/workflows/engine.yml"
-BUILD = ("scripts/build/linux/build.sh", "app-lib", "--cpu", "x64", "--native", "--profile", "ci-package")
+BUILD = ("app-lib", "--cpu", "x64", "--native", "--profile", "ci-package")
 BUILD_ENV = {"CARGO_INCREMENTAL": "0", "CARGO_PROFILE_CI_PACKAGE_OPT_LEVEL": "2"}
 AMBIENT = re.compile(r"RUSTFLAGS|RUSTC.*|FAST_CI|ARDIA(CORE)?_.*|GPUI_.*|MACOSX_DEPLOYMENT_TARGET|CARGO_(INCREMENTAL|ENCODED_RUSTFLAGS|BUILD_.*|PROFILE_.*|TARGET_.*_(RUSTFLAGS|LINKER))")
-PACKAGE = ROOT / "scripts/build/linux/package.py"
+PACKAGE = ROOT / "scripts/platform/linux/package.py"
 TIME_TO_START = datetime.timedelta(hours=2)
 DEADLINE = pathlib.Path(__file__).resolve().parent / "deadline"
 GIT_FETCH = (_HERE.parents[2] if len(_HERE.parents) > 2 else _HERE.parent) / "lib/git-fetch"
@@ -389,8 +389,12 @@ def beside(sha, name):
     yield tree
 
 
+def script(tree, path, before_move):
+    return path if (pathlib.Path(tree) / path).exists() else before_move
+
+
 def build_library(tree, target, env):
-    return pathlib.Path(output(*BUILD, "--target-dir", target, cwd=tree, env={**env, **BUILD_ENV}).splitlines()[-1])
+    return pathlib.Path(output(script(tree, "scripts/platform/linux/build.sh", "scripts/build/linux/build.sh"), *BUILD, "--target-dir", target, cwd=tree, env={**env, **BUILD_ENV}).splitlines()[-1])
 
 
 APP = App(

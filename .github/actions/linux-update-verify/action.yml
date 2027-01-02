@@ -1,5 +1,5 @@
 name: Linux update verifier toolchain
-description: Installs rustup when the runner lacks it, then the toolchain rust-toolchain.toml pins and its x86_64-unknown-linux-musl target, so scripts/build/linux/update-verify.sh can build lib/ardia/ardia-update-verify
+description: Installs rustup when the runner lacks it, then the toolchain rust-toolchain.toml pins and its x86_64-unknown-linux-musl target, so scripts/platform/linux/update-verify.sh can build lib/ardia/ardia-update-verify
 runs:
   using: composite
   steps:

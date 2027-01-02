@@ -580,3 +580,95 @@ test("changing the server while a sign-in is in flight never sends that sign-in'
   assert.equal(controller.api.server, "https://first.test");
   assert.equal(controller.vault?.state.server, "https://first.test");
 });
+
+test("a sync that stops on a damaged item still says another device's newer edit replaced one made here", async () => {
+  const server = new FakeServer();
+  const time = clock();
+  const a = (await signedUp(server, "replaced@example.com", { time })).controller;
+  const bank = (await a.save("login", SITE("Bank", "first")))!;
+  const mail = (await a.save("login", SITE("Mail", "first")))!;
+  const b = (await started(server, { time })).controller;
+  await b.signIn("replaced@example.com", PASSWORD);
+
+  server.offline = true;
+  time.advance(1000);
+  for (const item of [bank, mail]) await a.save("login", SITE("Mine", "mine"), item.id);
+  server.offline = false;
+  time.advance(1000);
+  await b.save("login", SITE("Mail", "theirs"), mail.id);
+  const user = server.user("replaced@example.com");
+  const held = user.items.get(bank.id)!;
+  user.items.set(bank.id, { ...held, version: held.version + 1, revision: ++user.cursor, data: "AAAA" });
+
+  await a.sync();
+  assert.match(a.error ?? "", /kept changing/);
+  assert.equal(a.notice, "1 newer edit from another device replaced changes made here");
+  assert.equal(a.view().pending, 1);
+  assert.equal((a.item(mail.id)?.data as Login).password, "theirs");
+  assert.equal((a.item(bank.id)?.data as Login).password, "mine");
+});
+
+test("a sync whose changes can't be written to disk never says an edit made here was replaced", async () => {
+  const server = new FakeServer();
+  const time = clock();
+  const { controller: a, disk } = await signedUp(server, "disk@example.com", { time });
+  const mail = (await a.save("login", SITE("Mail", "first")))!;
+  const b = (await started(server, { time })).controller;
+  await b.signIn("disk@example.com", PASSWORD);
+  server.offline = true;
+  await a.save("login", SITE("Mail", "mine"), mail.id);
+  server.offline = false;
+  time.advance(1000);
+  await b.save("login", SITE("Mail", "theirs"), mail.id);
+
+  const write = disk.storage.set;
+  disk.storage.set = async () => {
+    throw new Error("the disk is full");
+  };
+  await a.sync();
+  assert.match(a.error ?? "", /the disk is full/);
+  assert.equal(a.notice, null);
+  assert.equal((a.item(mail.id)?.data as Login).password, "mine");
+
+  disk.storage.set = write;
+  await a.sync();
+  assert.equal(a.error, null);
+  assert.equal(a.notice, "1 newer edit from another device replaced changes made here");
+  assert.equal((a.item(mail.id)?.data as Login).password, "theirs");
+});
+
+for (const fails of [false, true]) {
+  test(`filling a login during a sync that ${fails ? "fails" : "succeeds"} never hides that a newer edit replaced one made here`, async () => {
+    const server = new FakeServer();
+    const time = clock();
+    const during: { run: (() => Promise<void>) | null } = { run: null };
+    const fetch = async (request: Request) => {
+      const path = new URL(request.url).pathname;
+      const response = await server.fetch(request);
+      if (path !== "/api/v1/vault/sync" || !during.run) return response;
+      const run = during.run;
+      during.run = null;
+      await run();
+      if (fails) throw new Error("the network went away");
+      return response;
+    };
+    const { controller: a } = await signedUp(server, "fill@example.com", { time, fetch });
+    const mail = (await a.save("login", SITE("Mail", "first")))!;
+    const b = (await started(server, { time })).controller;
+    await b.signIn("fill@example.com", PASSWORD);
+    server.offline = true;
+    await a.save("login", SITE("Mail", "mine"), mail.id);
+    await a.save("login", SITE("Other", "new"));
+    server.offline = false;
+    time.advance(1000);
+    await b.save("login", SITE("Mail", "theirs"), mail.id);
+
+    during.run = () => a.markUsed(mail.id);
+    await a.sync();
+    assert.equal(during.run, null);
+    assert.equal(a.error, fails ? "the network went away" : null);
+    assert.equal(a.notice, "1 newer edit from another device replaced changes made here");
+    assert.equal((a.item(mail.id)?.data as Login).password, "theirs");
+    assert.ok((a.item(mail.id)?.data as Login).lastUsedAt);
+  });
+}

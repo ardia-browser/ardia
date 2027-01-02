@@ -210,8 +210,8 @@ test("Linux setup joins apt after Node setup and propagates package failures bef
   assert.match(steps[start].env.ARDIA_APT_CACHE_READ_ONLY, /steps\.apt-cache\.outputs\.cache-hit == 'true' \|\| github\.event_name == 'pull_request'/);
   const dir = mkdtempSync(join(tmpdir(), "linux-setup-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  mkdirSync(join(dir, "scripts/build/linux"), { recursive: true });
-  writeFileSync(join(dir, "scripts/build/linux/apt-install.sh"), '#!/bin/bash\necho "$@"\nexit "$APT_RC"\n', { mode: 0o755 });
+  mkdirSync(join(dir, "scripts/platform/linux"), { recursive: true });
+  writeFileSync(join(dir, "scripts/platform/linux/apt-install.sh"), '#!/bin/bash\necho "$@"\nexit "$APT_RC"\n', { mode: 0o755 });
   for (const installNode of ["true", "false"]) {
     for (const rc of [0, 42]) {
       const output = join(dir, "output");

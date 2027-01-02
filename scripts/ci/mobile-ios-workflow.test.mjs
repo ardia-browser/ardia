@@ -10,7 +10,7 @@ const { ios, "ios-ui": ui } = workflows._mobile.jobs;
 const MAIN_PUSH = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
 const SCRIPT_TESTS = "node --test apps/ios/scripts/*.test.mjs";
 const UI_TESTS = "swift test --disable-index-store --package-path apps/ios/ArdiaUI";
-const CORE_BUILD = "scripts/mobile/build-core.sh --force --sim-only --profile mobile-ci";
+const CORE_BUILD = "scripts/platform/mobile/build-core.sh --force --sim-only --profile mobile-ci";
 const SIMULATOR = [
   'timed "ArdiaMobileCore build" xcodebuild build-for-testing "${core[@]}"',
   'timed "ArdiaMobileCore tests" xcodebuild test-without-building "${core[@]}"',

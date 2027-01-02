@@ -23,7 +23,7 @@ on:
       - "crates/sync-vectors/**"
       - "scripts/perf/desktop/**"
       - "scripts/lib/scratch_git.py"
-      - "scripts/build/linux/runtime_files.py"
+      - "scripts/platform/linux/runtime_files.py"
       - ".github/workflows/engine*.yml"
       - ".github/vouch/engine*.cjs"
       - "scripts/ci/metal-toolchain.sh"

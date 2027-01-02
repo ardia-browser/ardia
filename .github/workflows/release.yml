@@ -308,7 +308,7 @@ jobs:
           ARDIA_BUILD=$(git show "$TAG_SHA:version.env" | sed -n 's/^ARDIA_BUILD=//p')
           [[ "$ARDIA_BUILD" =~ ^[0-9]+$ ]]
           file="Ardia-$VERSION-windows-source.tar.xz"
-          scripts/build/windows/engine-source.sh "$TAG_SHA" "$VERSION" "$ARDIA_BUILD" "$PWD/dist/$VERSION/windows/$file"
+          scripts/platform/windows/engine-source.sh "$TAG_SHA" "$VERSION" "$ARDIA_BUILD" "$PWD/dist/$VERSION/windows/$file"
           cd "dist/$VERSION/windows"
           sha256sum "$file" > "$file.sha256"
       - name: Verify release inputs before tagging
@@ -405,7 +405,7 @@ jobs:
         run: |
           docker pull "$ARCH_IMAGE"
           if [[ ! -f "$RUNNER_TEMP/release/existing" ]]; then
-            docker run --rm -v "$PWD/packaging/linux:/linux:ro" -v "$PWD/scripts/linux/linux-update.pem:/scripts/linux/linux-update.pem:ro" -v "$RUNNER_TEMP/release:/release" "$ARCH_IMAGE" \
+            docker run --rm -v "$PWD/packaging/linux:/linux:ro" -v "$PWD/scripts/platform/linux/linux-update.pem:/scripts/platform/linux/linux-update.pem:ro" -v "$RUNNER_TEMP/release:/release" "$ARCH_IMAGE" \
               bash -ec 'pacman -Syu --needed --noconfirm base-devel && /linux/arch/build-package.sh "$1" /release' _ "$VERSION"
           fi
         if: ${{ !inputs.dry_run }}

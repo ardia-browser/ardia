@@ -6,6 +6,7 @@ import com.ardia.mobile.OpenRequest
 import com.ardia.mobile.TabAction
 import com.ardia.mobile.TabGroup
 import com.ardia.mobile.TabOrigin
+import com.ardia.mobile.TabSortKey
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -72,6 +73,28 @@ class TabGroupLayoutTest {
         assertTrue(groups.removeTabs(listOf(ids[0], ids[2])))
         assertTrue(groups.list().isEmpty())
         assertEquals(4, tabs.snapshot().open.size)
+    }
+
+    @Test
+    fun sortingReordersTheStackForThisVisitAndTheStoredOrderAndUndoPutsBothBack() = runBlocking {
+        val tabs = Core.open(config(folder.root)).tabs()
+        val ids = listOf("https://zulu.example/", "https://alpha.example/", "https://mike.example/")
+            .mapIndexed { index, url -> checkNotNull(tabs.apply(open(url), index.toLong()).opened).id }
+        val order = StackOrder()
+        val live = { tabs.snapshot().open }
+        val stack = { visit: Int -> order.arrange(visit, live(), emptyList()).map { it.id } }
+        val shown = stack(1).reversed()
+        order.show(shown)
+        val sort = checkNotNull(tabs.sortPlan(shown, TabSortKey.SITE))
+        tabs.apply(TabAction.Arrange(sort.stored), 10L)
+        order.show(sort.order)
+        val bySite = listOf(ids[1], ids[2], ids[0])
+        assertEquals(bySite, live().map { it.id })
+        assertEquals(bySite, stack(1))
+        tabs.apply(TabAction.Arrange(checkNotNull(tabs.sortUndo(sort))), 11L)
+        order.show(sort.shown)
+        assertEquals(ids, live().map { it.id })
+        assertEquals(shown, stack(1))
     }
 
     @Test

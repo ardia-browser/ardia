@@ -420,6 +420,26 @@ fn an_unreadable_host_or_filter_id_hides_only_itself_and_survives_every_save() {
 }
 
 #[test]
+fn a_site_removed_from_a_list_over_the_limit_stays_gone_after_a_restart() {
+    let key = SettingKey::BlockingExemptHosts;
+    let sites: Vec<_> = (0..=10_000).map(|i| format!("s{i:05}.example")).collect();
+    let text = |sites: &[String]| SettingValue::Text(serde_json::to_string(sites).unwrap());
+    let mut stored = sites.clone();
+    stored.push(sites[0].clone());
+    let dir = tempfile::tempdir().unwrap();
+    let store = store_holding(dir.path(), key, &serde_json::to_string(&stored).unwrap());
+    assert_eq!(store.setting(key), text(&sites[..10_000]));
+
+    store.set_setting(key, &text(&sites[1..10_000])).unwrap();
+    assert_eq!(
+        SettingValue::Text(stored_text(&store, dir.path(), key)),
+        text(&sites[1..])
+    );
+    drop(store);
+    assert_eq!(watched_store(dir.path()).0.setting(key), text(&sites[1..]));
+}
+
+#[test]
 fn an_unreadable_dark_page_choice_hides_only_itself_and_survives_every_save() {
     let key = SettingKey::AdaptiveDarkSites;
     let dir = tempfile::tempdir().unwrap();

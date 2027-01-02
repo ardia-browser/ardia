@@ -365,7 +365,7 @@ impl Settings {
         };
         let value = if let Kind::Entries(list) = setting_key.kind() {
             let (readable, kept) = list
-                .read(raw)
+                .load(raw)
                 .map_or_else(|| (None, list.keep_whole(raw)), |(r, k)| (Some(r), k));
             self.kept.insert(setting_key, kept);
             readable.map(SettingValue::Text)

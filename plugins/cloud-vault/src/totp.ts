@@ -57,7 +57,7 @@ function algorithmOf(raw: string | null): HashName | null {
 
 function decodeComponent(text: string): string {
   try {
-    return decodeURIComponent(text.replace(/\+/g, " "));
+    return decodeURIComponent(text);
   } catch {
     return text;
   }
@@ -65,7 +65,7 @@ function decodeComponent(text: string): string {
 
 function queryOf(text: string): Map<string, string> {
   const out = new Map<string, string>();
-  for (const pair of text.split("&")) {
+  for (const pair of text.replace(/\+/g, " ").split("&")) {
     if (!pair) continue;
     const at = pair.indexOf("=");
     const key = decodeComponent(at < 0 ? pair : pair.slice(0, at)).toLowerCase();

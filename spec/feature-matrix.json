@@ -2334,8 +2334,8 @@
       "macos": "implemented",
       "windows": "implemented",
       "linux": "implemented",
-      "iphone": "tracked:#11987",
-      "android": "tracked:#11987"
+      "iphone": "implemented",
+      "android": "implemented"
     },
     "std:arrangeWindowsInFront:": {
       "macos": "implemented",

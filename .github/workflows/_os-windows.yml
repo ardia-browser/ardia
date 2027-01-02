@@ -86,8 +86,8 @@ jobs:
           mkdir bins
           cp "target/$TARGET/release/ardia_app_host."{dll,pdb} bins/
       - shell: pwsh
-        run: scripts/build/windows/update-verify.ps1 -Cpu $env:CPU -CoreDir . -Out bins
-      - run: node scripts/build/windows/app-symbols.mjs check bins/ardia_app_host.dll bins/ardia_app_host.pdb bins/ardia-update-verify.exe bins/ardia_update_verify.pdb
+        run: scripts/platform/windows/update-verify.ps1 -Cpu $env:CPU -CoreDir . -Out bins
+      - run: node scripts/platform/windows/app-symbols.mjs check bins/ardia_app_host.dll bins/ardia_app_host.pdb bins/ardia-update-verify.exe bins/ardia_update_verify.pdb
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: unsigned-windows-${{ matrix.cpu }}
@@ -138,10 +138,10 @@ jobs:
           target: x86_64-pc-windows-msvc
       - name: Test Authenticode verification
         shell: pwsh
-        run: scripts/build/windows/verify-authenticode.test.ps1
+        run: scripts/platform/windows/verify-authenticode.test.ps1
       - name: Test update verifier builds
         shell: pwsh
-        run: scripts/build/windows/update-verify.test.ps1
+        run: scripts/platform/windows/update-verify.test.ps1
       - name: Windows engine inputs
         shell: pwsh
         run: |
@@ -272,9 +272,9 @@ jobs:
         run: |-
           $fetch = [ordered]@{}
           foreach ($cpu in "x64","arm64") {
-            $fetch[$cpu] = { scripts/build/windows/fetch-engine.ps1 -Cpu $cpu -Out "engine-$cpu" }
+            $fetch[$cpu] = { scripts/platform/windows/fetch-engine.ps1 -Cpu $cpu -Out "engine-$cpu" }
           }
-          scripts/build/windows/side-by-side.ps1 -ByCpu $fetch
+          scripts/platform/windows/side-by-side.ps1 -ByCpu $fetch
       - uses: ./.github/actions/ubo-seed
         with:
           chrome: ${{ github.workspace }}/engine-x64/chrome.exe
@@ -288,11 +288,11 @@ jobs:
             $package[$cpu] = {
               $build = (Get-Content version.env | ConvertFrom-StringData).ARDIA_BUILD
               & (scripts/ci/windows-script.ps1 assemble) -Engine "engine-$cpu" -AppDll "$cpu/ardia_app_host.dll" -UpdateVerify "$cpu/ardia-update-verify.exe" -UboDir $env:UBO -Shippable -Version $env:VERSION -Build $build -Out "app-$cpu"
-              scripts/build/windows/make-installer.ps1 -Source "app-$cpu" -Out "installer-$cpu" -Cpu $cpu -Version $env:VERSION
-              scripts/build/windows/release-files.ps1 -Installer "installer-$cpu" -Identity "app-$cpu/Ardia.build.json" -Cpu $cpu -AppDll "$cpu/ardia_app_host.dll" -AppPdb "$cpu/ardia_app_host.pdb" -VerifierExe "$cpu/ardia-update-verify.exe" -VerifierPdb "$cpu/ardia_update_verify.pdb" -Out "release-$cpu"
+              scripts/platform/windows/make-installer.ps1 -Source "app-$cpu" -Out "installer-$cpu" -Cpu $cpu -Version $env:VERSION
+              scripts/platform/windows/release-files.ps1 -Installer "installer-$cpu" -Identity "app-$cpu/Ardia.build.json" -Cpu $cpu -AppDll "$cpu/ardia_app_host.dll" -AppPdb "$cpu/ardia_app_host.pdb" -VerifierExe "$cpu/ardia-update-verify.exe" -VerifierPdb "$cpu/ardia_update_verify.pdb" -Out "release-$cpu"
             }
           }
-          scripts/build/windows/side-by-side.ps1 -ByCpu $package
+          scripts/platform/windows/side-by-side.ps1 -ByCpu $package
           New-Item -ItemType Directory -Path windows | Out-Null
           foreach ($cpu in "x64","arm64") { Copy-Item -Path "release-$cpu/*" -Destination windows -Force }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -330,7 +330,7 @@ jobs:
           key="$RUNNER_TEMP/update.pem"
           trap 'rm -f "$key"' EXIT
           printf "%s" "$SIGNING_KEY" > "$key"
-          node scripts/build/windows/sign-update.mjs --release-dir windows --version "$VERSION" --key "$key"
+          node scripts/platform/windows/sign-update.mjs --release-dir windows --version "$VERSION" --key "$key"
       - name: Verify the signed Windows update and both installers
         shell: bash
         run: |
@@ -340,9 +340,9 @@ jobs:
             import { createHash, createPublicKey, verify } from "node:crypto";
             import { readFileSync, statSync } from "node:fs";
             import { basename, join } from "node:path";
-            import { openWindowsEnvelope } from "./scripts/build/windows/sign-update.mjs";
+            import { openWindowsEnvelope } from "./scripts/platform/windows/sign-update.mjs";
             const [dir, version] = process.argv.slice(2);
-            const pub = createPublicKey(readFileSync("scripts/build/windows/windows-update.pem"));
+            const pub = createPublicKey(readFileSync("scripts/platform/windows/windows-update.pem"));
             const { signature, manifest } = openWindowsEnvelope(readFileSync(join(dir, "windows-update.feed")));
             assert.equal(verify(null, manifest, pub, signature), true, "Ed25519 signature invalid");
             const parsed = JSON.parse(manifest.toString("utf8"));
@@ -407,7 +407,7 @@ jobs:
           "SYMBOLS=Ardia-$version-windows-$env:CPU-symbols.zip" >> $env:GITHUB_ENV
           "Ardia $version build $($project.ARDIA_BUILD) ($env:CPU, $env:POLICY) at $(git rev-parse HEAD)" >> $env:GITHUB_STEP_SUMMARY
       - name: Test Authenticode verification
-        run: scripts/build/windows/verify-authenticode.test.ps1
+        run: scripts/platform/windows/verify-authenticode.test.ps1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
@@ -429,12 +429,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Building app-host failed" }
           $hostDir = "target/$env:TARGET/$env:PROFILE"
           $verify = "$env:RUNNER_TEMP/verify"
-          scripts/build/windows/update-verify.ps1 -Cpu $env:CPU -Out $verify
-          node scripts/build/windows/app-symbols.mjs check "$hostDir/ardia_app_host.dll" "$hostDir/ardia_app_host.pdb" "$verify/ardia-update-verify.exe" "$verify/ardia_update_verify.pdb"
+          scripts/platform/windows/update-verify.ps1 -Cpu $env:CPU -Out $verify
+          node scripts/platform/windows/app-symbols.mjs check "$hostDir/ardia_app_host.dll" "$hostDir/ardia_app_host.pdb" "$verify/ardia-update-verify.exe" "$verify/ardia_update_verify.pdb"
       - name: Fetch and verify the pinned Windows engine
         env:
           GH_TOKEN: ${{ github.token }}
-        run: scripts/build/windows/fetch-engine.ps1 -Cpu $env:CPU -Out "$env:RUNNER_TEMP/engine"
+        run: scripts/platform/windows/fetch-engine.ps1 -Cpu $env:CPU -Out "$env:RUNNER_TEMP/engine"
       - name: Prepare pinned uBlock Origin
         shell: bash
         env:
@@ -454,10 +454,10 @@ jobs:
             Version = $env:ARDIA_RELEASE_VERSION
             Build = $env:BUILD
           }
-          scripts/build/windows/assemble.ps1 @params -Shippable
-          scripts/build/windows/dependency-check.ps1 -App $app
+          scripts/platform/windows/assemble.ps1 @params -Shippable
+          scripts/platform/windows/dependency-check.ps1 -App $app
           if ($LASTEXITCODE -ne 0) { throw "Windows dependency check failed" }
-          . scripts/build/windows/layout.ps1
+          . scripts/platform/windows/layout.ps1
           $stage = New-Item -ItemType Directory "$env:RUNNER_TEMP/unsigned-binaries"
           foreach ($name in $GpuiLayout.Launcher, $GpuiLayout.AppLibrary, $GpuiLayout.UpdateVerifier) {
             Copy-Item -LiteralPath "$app/$name" -Destination $stage.FullName
@@ -483,17 +483,17 @@ jobs:
           output-artifact-directory: ${{ runner.temp }}/signed-binaries
       - name: Verify the signed binaries and build the installer
         run: |
-          . scripts/build/windows/layout.ps1
+          . scripts/platform/windows/layout.ps1
           $app = "$env:RUNNER_TEMP/Ardia"
           foreach ($name in $GpuiLayout.Launcher, $GpuiLayout.AppLibrary, $GpuiLayout.UpdateVerifier) {
             Copy-Item -LiteralPath "$env:RUNNER_TEMP/signed-binaries/$name" -Destination "$app/$name" -Force
-            scripts/build/windows/verify-authenticode.ps1 -Path "$app/$name" -Policy $env:POLICY -ExpectedSubject $env:RELEASE_SUBJECT -ExpectedThumbprint $env:RELEASE_THUMBPRINT
+            scripts/platform/windows/verify-authenticode.ps1 -Path "$app/$name" -Policy $env:POLICY -ExpectedSubject $env:RELEASE_SUBJECT -ExpectedThumbprint $env:RELEASE_THUMBPRINT
           }
           $hostDir = "target/$env:TARGET/$env:PROFILE"
-          node scripts/build/windows/app-symbols.mjs pack "$app/ArdiaApp.dll" "$hostDir/ardia_app_host.pdb" "$app/ardia-update-verify.exe" "$env:RUNNER_TEMP/verify/ardia_update_verify.pdb" "$env:RUNNER_TEMP/$env:SYMBOLS"
+          node scripts/platform/windows/app-symbols.mjs pack "$app/ArdiaApp.dll" "$hostDir/ardia_app_host.pdb" "$app/ardia-update-verify.exe" "$env:RUNNER_TEMP/verify/ardia_update_verify.pdb" "$env:RUNNER_TEMP/$env:SYMBOLS"
           if ($LASTEXITCODE -ne 0) { throw "Packing symbols for the signed Windows binaries failed" }
           $out = "$env:RUNNER_TEMP/installer"
-          scripts/build/windows/make-installer.ps1 -Source $app -Out $out -Cpu $env:CPU -Version $env:ARDIA_RELEASE_VERSION
+          scripts/platform/windows/make-installer.ps1 -Source $app -Out $out -Cpu $env:CPU -Version $env:ARDIA_RELEASE_VERSION
           Rename-Item -LiteralPath "$out/Ardia-Setup-$env:CPU.exe" -NewName $env:SETUP
       - id: installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -521,7 +521,7 @@ jobs:
           INSTALLER_URL: ${{ steps.sign-installer.outputs.signing-request-web-url }}
         run: |
           $file = "$env:RUNNER_TEMP/signed-installer/$env:SETUP"
-          scripts/build/windows/verify-authenticode.ps1 -Path $file -Policy $env:POLICY -ExpectedSubject $env:RELEASE_SUBJECT -ExpectedThumbprint $env:RELEASE_THUMBPRINT
+          scripts/platform/windows/verify-authenticode.ps1 -Path $file -Policy $env:POLICY -ExpectedSubject $env:RELEASE_SUBJECT -ExpectedThumbprint $env:RELEASE_THUMBPRINT
           $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $env:SETUP" | Set-Content -LiteralPath "$file.sha256" -Encoding ascii
           "Verified [binaries]($env:BINARIES_URL) and [installer]($env:INSTALLER_URL). SHA-256 $hash" >> $env:GITHUB_STEP_SUMMARY
@@ -579,7 +579,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
-        run: scripts/build/windows/fetch-engine.ps1 -Cpu $env:CPU -Out runtime
+        run: scripts/platform/windows/fetch-engine.ps1 -Cpu $env:CPU -Out runtime
       - name: Windows smoke
         shell: pwsh
         if: inputs.mode == 'ci' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
@@ -602,4 +602,4 @@ jobs:
           $recorded = (Get-Content -Raw -LiteralPath "$setup.sha256").TrimEnd()
           $hash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($recorded -cne "$hash  $name") { throw "$name does not match its release hash" }
-          scripts/build/windows/installer-check.ps1 -Setup $setup -Shard ($env:CHECK_SHARD -split ",")
+          scripts/platform/windows/installer-check.ps1 -Setup $setup -Shard ($env:CHECK_SHARD -split ",")

@@ -62,6 +62,16 @@ impl EntryList {
         Some((readable.ok()?, kept))
     }
 
+    pub(super) fn load(self, raw: &str) -> Option<(String, KeptEntries)> {
+        let (shown, mut kept) = self.read(raw)?;
+        if let KeptEntries::Texts(kept) = &mut kept
+            && !kept.is_empty()
+        {
+            drop_repeated(kept, &shown).ok()?;
+        }
+        Some((shown, kept))
+    }
+
     pub(super) fn keep_whole(self, raw: &str) -> KeptEntries {
         match self {
             Self::Texts { .. } => KeptEntries::Texts(to_raw_value(&[raw]).into_iter().collect()),
@@ -93,11 +103,16 @@ impl KeptEntries {
     }
 }
 
-fn join_texts(kept: &mut Vec<Box<RawValue>>, saved: &str) -> serde_json::Result<String> {
-    let chosen: HashSet<String> = serde_json::from_str(saved)?;
+fn drop_repeated(kept: &mut Vec<Box<RawValue>>, shown: &str) -> serde_json::Result<()> {
+    let shown: HashSet<String> = serde_json::from_str(shown)?;
     kept.retain(|entry| {
-        serde_json::from_str::<String>(entry.get()).map_or(true, |text| !chosen.contains(&text))
+        serde_json::from_str::<String>(entry.get()).map_or(true, |text| !shown.contains(&text))
     });
+    Ok(())
+}
+
+fn join_texts(kept: &mut Vec<Box<RawValue>>, saved: &str) -> serde_json::Result<String> {
+    drop_repeated(kept, saved)?;
     let mut entries: Vec<&RawValue> = serde_json::from_str(saved)?;
     entries.extend(kept.iter().map(AsRef::as_ref));
     serde_json::to_string(&entries)

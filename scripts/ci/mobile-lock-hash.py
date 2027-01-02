@@ -33,7 +33,7 @@ MOBILE_ROOT_CRATES = (
 
 ANDROID_CORE_FILES = (
     "rust-toolchain.toml",
-    "scripts/mobile/build-android-core.sh",
+    "scripts/platform/mobile/build-android-core.sh",
     "scripts/lib/cargo-path.sh",
     "mobile/core/android/uniffi.toml",
     "mobile/core/android/core.properties",
@@ -43,7 +43,7 @@ ANDROID_CORE_FILES = (
 
 IOS_CORE_FILES = (
     "rust-toolchain.toml",
-    "scripts/mobile/build-core.sh",
+    "scripts/platform/mobile/build-core.sh",
     "scripts/lib/cargo-path.sh",
     "spec/data/tlds.ts",
     "spec/data/bangList.json",

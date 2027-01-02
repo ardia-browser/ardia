@@ -22,7 +22,9 @@ pub(in crate::platform::freeze) fn walk(
             out.push(address);
         }
     }
-    let last = stack.end.saturating_sub(FRAME_ALIGN);
+    let Some(last) = stack.end.checked_sub(FRAME_ALIGN) else {
+        return;
+    };
     let mut frame = registers.fp;
     while out.len() < MAX_FRAMES {
         if !frame.is_multiple_of(FRAME_ALIGN) || frame < stack.start || frame > last {
@@ -164,5 +166,35 @@ mod tests {
             out.addresses[MAX_FRAMES - 1],
             0x100 + (MAX_FRAMES as u64 - 2)
         );
+    }
+
+    #[test]
+    fn the_walk_only_reads_frame_records_that_fit_in_the_stack() {
+        for (start, end) in (0..=64).flat_map(|end| (0..=end).map(move |start| (start, end))) {
+            for fp in 0..=80 {
+                let mut out = RawStack::EMPTY;
+                let read = |at: usize| {
+                    assert!(
+                        at >= start && at + FRAME_ALIGN <= end,
+                        "read {at} of {start}..{end} from {fp}"
+                    );
+                    Some([(at + FRAME_ALIGN) as u64, 0xb2])
+                };
+                walk(
+                    &Registers {
+                        pc: 0xa1,
+                        lr: 0,
+                        fp,
+                    },
+                    start..end,
+                    read,
+                    &mut out,
+                );
+                let fits = fp.is_multiple_of(FRAME_ALIGN) && fp >= start && fp < end;
+                let records = if fits { (end - fp) / FRAME_ALIGN } else { 0 };
+                assert_eq!(out.len(), 1 + records, "{start}..{end} from {fp}");
+                assert_eq!(out.addresses[0], 0xa1);
+            }
+        }
     }
 }

@@ -8,7 +8,7 @@
 # line per compiler error. It links and runs nothing, so it doesn't replace clippy or the tests, and it checks macOS code
 # only. Crates that depend on a changed one aren't checked unless you name them.
 #   -p CRATE         check this crate; give it once per crate, or `-p all` for the workspace. Without it, the crates that
-#                    scripts/check.sh --print-touched finds.
+#                    scripts/check/check.sh --print-touched finds.
 #   --host HOST      use this Mac. Without it, the first of AC_REMOTE_CHECK_HOSTS (default "mini2 mini") that answers, has
 #                    AC_REMOTE_CHECK_MIN_FREE_GB (default 35) GB free, isn't held by its build gate or a timing run
 #                    (perflab), has a free cargo slot and isn't running another check; when all are busy, the first of them.
@@ -69,7 +69,7 @@ if ((in_slot == 1)); then
 fi
 
 if [[ ${#crates[@]} -eq 0 ]]; then
-  touched=$(scripts/check.sh --print-touched) && [[ -n "$touched" ]] || { say "couldn't tell which crates changed; name them with -p"; exit 1; }
+  touched=$(scripts/check/check.sh --print-touched) && [[ -n "$touched" ]] || { say "couldn't tell which crates changed; name them with -p"; exit 1; }
   [[ "$touched" != none ]] || { say "no crate changed since origin/main, so there is nothing to check"; exit 0; }
   IFS=, read -r -a crates <<<"$touched"
 fi
@@ -141,6 +141,6 @@ if [[ -n "$host" ]]; then
   status=$?
 fi
 if ((status == 75)); then
-  say "no build Mac finished this check, and nothing was compiled here. Try again later, name a Mac with --host, or let CI do it: scripts/dev/agent/run --ci --runner macos -- scripts/check.sh --touched clippy"
+  say "no build Mac finished this check, and nothing was compiled here. Try again later, name a Mac with --host, or let CI do it: scripts/dev/agent/run --ci --runner macos -- scripts/check/check.sh --touched clippy"
 fi
 exit "$status"

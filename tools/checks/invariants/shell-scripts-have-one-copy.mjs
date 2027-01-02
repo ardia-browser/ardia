@@ -31,5 +31,5 @@ test("the shell copy check finds a second ubo.sh even after small edits, and lea
   const ubo = read(UBO_SCRIPT);
   const copy = ubo.replace(/^vendor=.*$/m, 'vendor="$here/vendor"').replace(/^UBO_/gm, "BLOCKER_");
   assert.deepEqual(copies([[UBO_SCRIPT, ubo], ["engine/scripts/blocker.sh", copy]]), [`${UBO_SCRIPT} = engine/scripts/blocker.sh`]);
-  assert.deepEqual(copies([[UBO_SCRIPT, ubo], ["scripts/build/macos.sh", read("scripts/build/macos.sh")]]), []);
+  assert.deepEqual(copies([[UBO_SCRIPT, ubo], ["scripts/platform/macos.sh", read("scripts/platform/macos.sh")]]), []);
 });

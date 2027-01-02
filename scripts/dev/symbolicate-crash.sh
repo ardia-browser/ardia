@@ -7,7 +7,7 @@
 #
 # The UUID and the offsets are what the crash records for the image: "Chromium Framework + 0x2e2334" is the offset
 # 0x2e2334 of that image's UUID, "Ardia + 0x18828" is the offset 0x18828 of Ardia's, and a leading + is accepted.
-# scripts/publish-engine.sh uploads ArdiaCore-<tree:12>-uuids.txt (one "<uuid> <arch> <DWARF file>" row per image) and
+# scripts/check/publish-engine.sh uploads ArdiaCore-<tree:12>-uuids.txt (one "<uuid> <arch> <DWARF file>" row per image) and
 # ArdiaCore-<tree:12>-symbols.tar.xz (the build's dSYMs) to each engine-<tree:12> prerelease; every Mac release and
 # nightly v<version> carries Ardia-<version>-uuids.txt and Ardia-<version>-symbols.tar.xz, the app's own dSYM, packed
 # the same way. Intel builds have their own sidecars beside those (ArdiaCore-<tree:12>-mac-x64-uuids.txt and

@@ -11,7 +11,7 @@ import "../../lib/scratch-git.mjs";
 
 const script = fileURLToPath(new URL("./film-windows", import.meta.url));
 const driver = readFileSync(new URL("../film-windows.ps1", import.meta.url), "utf8");
-const secondDisplay = fileURLToPath(new URL("../../build/windows/second-display.ps1", import.meta.url));
+const secondDisplay = fileURLToPath(new URL("../../platform/windows/second-display.ps1", import.meta.url));
 const workflow = readFileSync(new URL("../../../.github/workflows/maintenance.yml", import.meta.url), "utf8").split("\n  film:")[1].split("\n  merged:")[0];
 const engineCi = readFileSync(new URL("../../../.github/workflows/engine.yml", import.meta.url), "utf8");
 const python = (body, ...args) => {
@@ -117,7 +117,7 @@ print(film.scratch_commit("wait 1\\n", {"before": {}, "after": {"engine": {}} if
 `, ...asked], clone);
   git(root, "init", "-q", "--bare", "-b", "main", origin);
   git(root, "init", "-q", "-b", "main", clone);
-  for (const folder of [".github/workflows", "scripts/build/windows", "scripts/dev/agent"]) mkdirSync(join(clone, folder), { recursive: true });
+  for (const folder of [".github/workflows", "scripts/platform/windows", "scripts/dev/agent"]) mkdirSync(join(clone, folder), { recursive: true });
   copyFileSync(script, join(clone, "scripts/dev/agent/film-windows"));
   mkdirSync(join(clone, "scripts/lib"), { recursive: true });
   copyFileSync(fileURLToPath(new URL("../../lib/git-fetch", import.meta.url)), join(clone, "scripts/lib/git-fetch"));
@@ -292,7 +292,7 @@ test("two displays are asked for by name, and nothing else is a number of displa
 });
 
 test("a second display is added before the driver measures the screen, and never outside GitHub's own machines", () => {
-  const order = [".displays -eq 2) { & (Join-Path $PSScriptRoot \"..\\build\\windows\\second-display.ps1\") }", "$screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds", "Start-Process $exe -RedirectStandardInput"].map((part) => driver.indexOf(part));
+  const order = [".displays -eq 2) { & (Join-Path $PSScriptRoot \"..\\platform\\windows\\second-display.ps1\") }", "$screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds", "Start-Process $exe -RedirectStandardInput"].map((part) => driver.indexOf(part));
   assert.ok(order.every((at, i) => at > (order[i - 1] ?? 0)), order.join());
   const source = readFileSync(secondDisplay, "utf8");
   const steps = ["github-hosted", "Invoke-WebRequest", "$found -ne $sha256", "Expand-Archive", '$signed.Status -ne "Valid"', "[RootDevice]::Install("].map((part) => source.indexOf(part));

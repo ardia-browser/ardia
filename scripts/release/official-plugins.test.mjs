@@ -322,7 +322,7 @@ test("a Windows plugin folder whose program Windows can't run, or that lacks it,
 
 function loadingElf({ align = 0x10000, machine = "EM_AARCH64" } = {}) {
   const make = `import sys; sys.path.insert(0, sys.argv[1]); import elf_fixture; sys.stdout.buffer.write(elf_fixture.elf_loading(align=int(sys.argv[2]), machine=getattr(elf_fixture, sys.argv[3])))`;
-  return execFileSync("python3", ["-I", "-c", make, join(root, "scripts/build/linux"), String(align), machine]);
+  return execFileSync("python3", ["-I", "-c", make, join(root, "scripts/platform/linux"), String(align), machine]);
 }
 
 function linuxRelease(artifacts, platform, files) {
@@ -371,7 +371,7 @@ test("a linux-arm64 plugin folder or command with an ELF built for 4K or 16K pag
   run([...args, "fetch", "cli", "macos-arm64", join(dir, "macos.tar.gz")]);
 });
 
-test("a macOS release checkout without scripts/build/linux still signs, verifies and fetches non-Linux artifacts, and a Linux check names the missing folder", () => {
+test("a macOS release checkout without scripts/platform/linux still signs, verifies and fetches non-Linux artifacts, and a Linux check names the missing folder", () => {
   const { dir, artifacts, pin } = scratch();
   run(["--pin", pin, "--from", artifacts, "pin", "cli", "0.3.0"]);
   const sparse = join(dir, "sparse");
@@ -402,7 +402,7 @@ test("a macOS release checkout without scripts/build/linux still signs, verifies
   sparseRun([...args, "fetch", "cli", "macos-arm64", join(dir, "macos.tar.gz")]);
   sparseRun([...args, "fetch", "cli", "installer", join(dir, "install.sh")]);
   sparseRun([...args, "fixtures", join(dir, "fixtures")]);
-  assert.match(sparseRun([...args, "fetch", "cli", "linux-x64", join(dir, "linux.tar.gz")], false), /needs .*scripts\/build\/linux\/runtime_files\.py, which this checkout lacks .*add scripts\/build\/linux to its sparse checkout/);
+  assert.match(sparseRun([...args, "fetch", "cli", "linux-x64", join(dir, "linux.tar.gz")], false), /needs .*scripts\/platform\/linux\/runtime_files\.py, which this checkout lacks .*add scripts\/platform\/linux to its sparse checkout/);
   assert.equal(existsSync(join(dir, "linux.tar.gz")), false);
 });
 

@@ -3,6 +3,10 @@ import("//build/config/android/rules.gni")
 import("//third_party/icu/config.gni")
 import("//third_party/jni_zero/jni_zero.gni")
 import("//tools/grit/repack.gni")
+import("//v8/gni/v8.gni")
+
+assert(!v8_use_external_startup_data,
+       "The Android preview must link the matching V8 snapshot into its engine.")
 
 ardia_manifest = "$target_gen_dir/ardia_chromium_manifest/AndroidManifest.xml"
 
@@ -46,7 +50,6 @@ android_assets("ardia_chromium_assets") {
   disable_compression = true
   deps = [
     ":ardia_chromium_pak",
-    "//gin:v8_snapshot_assets",
     "//third_party/icu:icu_assets",
   ]
 }

@@ -26,19 +26,20 @@ export function fromUtf8(bytes: Uint8Array): string {
   let index = 0;
   while (index < bytes.length) {
     const first = bytes[index];
-    let code = 0xfffd;
-    let width = 1;
-    if (first < 0x80) code = first;
-    else if (first >= 0xc2 && first < 0xe0 && index + 1 < bytes.length) {
-      code = ((first & 31) << 6) | (bytes[index + 1] & 63);
-      width = 2;
-    } else if (first >= 0xe0 && first < 0xf0 && index + 2 < bytes.length) {
-      code = ((first & 15) << 12) | ((bytes[index + 1] & 63) << 6) | (bytes[index + 2] & 63);
-      width = 3;
-    } else if (first >= 0xf0 && first < 0xf5 && index + 3 < bytes.length) {
-      code = ((first & 7) << 18) | ((bytes[index + 1] & 63) << 12) | ((bytes[index + 2] & 63) << 6) | (bytes[index + 3] & 63);
-      width = 4;
+    if (first < 0x80) {
+      out += String.fromCharCode(first);
+      index++;
+      continue;
     }
+    const width = first >= 0xf0 ? 4 : first >= 0xe0 ? 3 : 2;
+    if (first < 0xc2 || first > 0xf4 || index + width > bytes.length) throw new Error("not UTF-8");
+    let code = first & (0x7f >> width);
+    for (let at = index + 1; at < index + width; at++) {
+      if ((bytes[at] & 0xc0) !== 0x80) throw new Error("not UTF-8");
+      code = (code << 6) | (bytes[at] & 63);
+    }
+    const least = width === 2 ? 0x80 : width === 3 ? 0x800 : 0x10000;
+    if (code < least || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) throw new Error("not UTF-8");
     out += String.fromCodePoint(code);
     index += width;
   }

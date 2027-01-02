@@ -280,7 +280,7 @@ ardia browse find <role|text|label|placeholder|alt|title|testid|first|last|nth> 
 Clicks an element and prints what changed. Fails with `covered by <…>` when something sits on top of it. A disabled target is waited for up to 1.5 seconds.
 
 ```text
-ardia browse click <sel> [--position x,y] [--new-tab] [--button left|right|middle] [--touch] [--humanize] [--no-changes] [--no-text]
+ardia browse click <sel> [--position x,y | [--new-tab] [--touch]] [--button left|right|middle] [--humanize] [--no-changes] [--no-text]
 ```
 
 | Argument or option | Description |
@@ -326,7 +326,7 @@ ardia browse type <sel> <text> [--no-humanize]
 Picks options in a `<select>`, or in a typeahead, chip input or custom dropdown: types each value, waits for suggestions and clicks the match. Two matches or none fail and list the suggestions. Use `--index` for zero-based option positions in a native select.
 
 ```text
-ardia browse select <sel> <value...> [--index n,...] [--humanize] [--no-changes]
+ardia browse select <sel> (<value...> | --index n,...) [--humanize] [--no-changes]
 ```
 
 ### ardia browse check
@@ -630,7 +630,7 @@ ardia browse eval <js> | -b <base64> | --stdin [--timeout 2m] [--out <file>] [--
 Registers a script that runs in the page before its own scripts, and prints its id.
 
 ```text
-ardia browse addinitscript <js> [--stdin]
+ardia browse addinitscript <js> | --stdin
 ```
 
 | Argument or option | Description |
@@ -650,7 +650,7 @@ ardia browse removeinitscript <id>
 Runs commands in order in one call, from arguments or one per stdin line (blank and `#` lines skipped). Each line may carry its own flags.
 
 ```text
-ardia browse batch [--bail] [--parallel] [--out <file>] ["cmd args" | '["cmd","arg"]' ...]
+ardia browse batch [--bail | --parallel] [--out <file>] ["cmd args" | '["cmd","arg"]' ...]
 ```
 
 | Argument or option | Description |

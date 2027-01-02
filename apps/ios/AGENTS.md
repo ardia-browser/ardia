@@ -75,7 +75,7 @@ Rust and packaging
 - `crates/omnibox`: omnibox ranking and the single URL and input safety gate. `state` re-exports it.
 - `crates/content-rules`: compiles filter lists into WKContentRuleList chunks.
 - `crates/uniffi-bindgen`: the bindgen binary, built from the same pinned UniFFI.
-- `scripts/mobile/build-core.sh`: builds the xcframework (`aarch64-apple-ios` and `aarch64-apple-ios-sim`, cargo
+- `scripts/platform/mobile/build-core.sh`: builds the xcframework (`aarch64-apple-ios` and `aarch64-apple-ios-sim`, cargo
   profile `mobile`) and generates the Swift. It hashes its inputs and skips the build when nothing changed.
   `--force` rebuilds, `--device-only` skips the simulator slice, and `--check` builds nothing and fails when the
   framework is stale.
@@ -89,7 +89,7 @@ Rust and packaging
 Run these from the repo root. Keep `CARGO_TARGET_DIR`, `TMPDIR` and `-derivedDataPath` somewhere you own.
 
 ```sh
-scripts/mobile/build-core.sh
+scripts/platform/mobile/build-core.sh
 xcodebuild build -project apps/ios/Ardia.xcodeproj -scheme Ardia \
   -destination 'generic/platform=iOS Simulator' ARCHS=arm64 -derivedDataPath <dd>
 cd apps/ios/ArdiaUI && swift test
@@ -307,7 +307,8 @@ UI
 - Stack puts the tab you used last on top, and bar swipes follow the same order, ignoring tab groups (`stack_order` in
   the shared core). `DeckModel` reads that order each time Tabs opens and keeps it until the next time, so picking a tab
   never reshuffles the cards on screen (#12910). Closing the current tab there makes the card under it current. Grid,
-  keyboard tab switching and the Duo sidebar use the fixed tab order (#13307).
+  keyboard tab switching and the Duo sidebar use the fixed tab order (#13307). Sort Tabs changes that fixed order for
+  good, but the stack shows it only until Tabs opens again (#20528).
 - With no tabs left, Start is the home screen: closing the last tab, by any route, leaves Tabs for it, and a relaunch
   doesn't reopen an empty Tabs. Start opens search by itself only when Ardia starts with no tabs, so closing the last
   one shows the icon and not the keyboard (#3235).

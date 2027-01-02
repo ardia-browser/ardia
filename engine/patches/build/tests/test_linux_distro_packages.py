@@ -20,7 +20,7 @@ from unittest import mock
 import xml.etree.ElementTree as ElementTree
 
 REPO = pathlib.Path(__file__).resolve().parents[4]
-LINUX = REPO / 'scripts/build/linux'
+LINUX = REPO / 'scripts/platform/linux'
 PACKAGING = REPO / 'packaging/linux'
 ARCH = PACKAGING / 'arch'
 ELF = pathlib.Path(shutil.which('true') or '/usr/bin/true')

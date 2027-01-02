@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 fn script() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/build/macos.sh")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/platform/macos.sh")
 }
 
 fn target_dir_from_exe(exe: &Path) -> Option<PathBuf> {

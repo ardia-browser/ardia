@@ -23,7 +23,7 @@ test("hosted startup saves the installation path before opening the profile (#18
 });
 
 test("xdg-settings can resolve the AppImage guide's executable as a plain first word (#18112)", () => {
-  const guide = read("scripts/build/linux/linux-port.md");
+  const guide = read("scripts/platform/linux/linux-port.md");
   assert.match(guide, /^Exec=\/[^\s"']+\.AppImage %U$/m);
 });
 

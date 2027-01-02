@@ -262,10 +262,10 @@ case "$cmd" in
     mkdir -p "$dest"
     "$repo/engine/engine-key.sh" --platform "$key_platform" >"$dest/engine-key"
     case "$os" in
-      mac) "$repo/scripts/publish-engine.sh" --dry-run --cpu "$cpu" --out "$dest/publish" "$CHROMIUM_SRC/$out/Chromium Framework.framework"
+      mac) "$repo/scripts/check/publish-engine.sh" --dry-run --cpu "$cpu" --out "$dest/publish" "$CHROMIUM_SRC/$out/Chromium Framework.framework"
         find "$dest/publish" -maxdepth 1 -type f \( -name '*.tar.xz' -o -name '*.sha256' -o -name '*.txt' \) -exec mv {} "$dest/" \;
         rm -rf "$dest/publish" ;;
-      linux) "$repo/scripts/build/linux/publish-engine.sh" --out "$CHROMIUM_SRC/$out" --source "$repo" --cpu "$cpu" --dest "$dest/publish"
+      linux) "$repo/scripts/platform/linux/publish-engine.sh" --out "$CHROMIUM_SRC/$out" --source "$repo" --cpu "$cpu" --dest "$dest/publish"
         find "$dest/publish" -maxdepth 1 -type f -exec mv {} "$dest/" \;
         rm -rf "$dest/publish" ;;
       win)

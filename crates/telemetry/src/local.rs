@@ -94,12 +94,16 @@ fn newlines(bytes: &[u8]) -> u64 {
 
 fn line_time(line: &[u8]) -> Option<i64> {
     let rest = line.strip_prefix(b"{\"at\":")?;
-    let digits: Vec<u8> = rest
+    let start = usize::from(rest.first() == Some(&b'-'));
+    let end = rest[start..]
         .iter()
-        .copied()
-        .take_while(u8::is_ascii_digit)
-        .collect();
-    std::str::from_utf8(&digits).ok()?.parse().ok()
+        .take_while(|b| b.is_ascii_digit())
+        .count()
+        + start;
+    if end == start {
+        return None;
+    }
+    std::str::from_utf8(&rest[..end]).ok()?.parse().ok()
 }
 
 fn app_files(dir: &Path) -> Vec<(String, PathBuf, u64)> {
@@ -390,5 +394,14 @@ mod tests {
         assert!(store.buffer.is_empty());
         assert_eq!(store.buffer_chars, 0);
         assert!(store.due().is_none());
+    }
+
+    #[test]
+    fn line_time_parses_negative_timestamps() {
+        assert_eq!(line_time(br#"{"at":-1000,"kind":"event"}"#), Some(-1000));
+        assert_eq!(line_time(br#"{"at":0,"kind":"event"}"#), Some(0));
+        assert_eq!(line_time(br#"{"at":42,"kind":"event"}"#), Some(42));
+        assert_eq!(line_time(br#"{"at":-,"kind":"event"}"#), None);
+        assert_eq!(line_time(br#"{"at":,"kind":"event"}"#), None);
     }
 }

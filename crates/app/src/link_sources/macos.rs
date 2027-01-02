@@ -35,9 +35,10 @@ pub fn current_sender() -> LinkSource {
             let data: *mut AnyObject = msg_send![token, data];
             if !data.is_null() {
                 let length: usize = msg_send![data, length];
-                let bytes: *const u32 = msg_send![data, bytes];
-                if length == 32 && !bytes.is_null() {
-                    pid = *bytes.add(5) as i32;
+                let bytes: *const std::ffi::c_void = msg_send![data, bytes];
+                if !bytes.is_null() {
+                    let token = std::slice::from_raw_parts(bytes.cast::<u8>(), length);
+                    pid = audit_token_pid(token).unwrap_or_default();
                 }
             }
         }
@@ -70,10 +71,37 @@ pub fn current_sender() -> LinkSource {
     }
 }
 
+fn audit_token_pid(token: &[u8]) -> Option<i32> {
+    let token: &[u8; 32] = token.try_into().ok()?;
+    let (words, _) = token.as_chunks::<4>();
+    Some(i32::from_ne_bytes(words[5]))
+}
+
 fn process_name(pid: i32) -> Option<String> {
     let mut buffer = [0u8; 64];
     let written = unsafe { libc::proc_name(pid, buffer.as_mut_ptr().cast(), buffer.len() as u32) };
     (written > 0)
         .then(|| String::from_utf8_lossy(&buffer[..written as usize]).into_owned())
         .filter(|n| !n.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::audit_token_pid;
+
+    #[test]
+    fn the_sender_is_the_sixth_word_of_a_token_at_any_address() {
+        for offset in 0..align_of::<u32>() {
+            let mut bytes = vec![0xff; offset];
+            bytes.extend((100i32..108).flat_map(i32::to_ne_bytes));
+            assert_eq!(audit_token_pid(&bytes[offset..]), Some(105));
+        }
+    }
+
+    #[test]
+    fn a_token_of_another_size_names_no_sender() {
+        for size in [0, 24, 31, 33, 36] {
+            assert_eq!(audit_token_pid(&vec![1; size]), None);
+        }
+    }
 }

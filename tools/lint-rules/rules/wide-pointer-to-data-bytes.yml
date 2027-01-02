@@ -1,0 +1,30 @@
+id: wide-pointer-to-data-bytes
+language: rust
+severity: error
+message: "NSData promises no alignment for its bytes, so reading them through a pointer to a wider type is undefined behavior"
+note: "Take the pointer as *const c_void, make a &[u8] of the data's length and read numbers with from_ne_bytes, or use read_unaligned (#15944). Only the type of the let that receives the pointer is checked, not a later cast."
+files:
+  - crates/**/*.rs
+  - third_party/gpui/**/*.rs
+rule:
+  kind: let_declaration
+  all:
+    - has:
+        field: type
+        kind: pointer_type
+        not:
+          has:
+            field: type
+            regex: '^((\w+::)*(c_void|c_char|c_schar|c_uchar|u8|i8)|\[u8;.*\])$'
+    - has:
+        field: value
+        any:
+          - matches: data-bytes
+          - has:
+              stopBy:
+                kind: let_declaration
+              matches: data-bytes
+utils:
+  data-bytes:
+    kind: macro_invocation
+    regex: '^(\w+::)*msg_send!\s*\[[\s\S]*,\s*(bytes|mutableBytes)\s*,?\s*\]$'

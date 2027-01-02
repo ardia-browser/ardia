@@ -1454,6 +1454,7 @@ pub fn diff(
 }
 
 mod bookmarks;
+mod history;
 mod outbox;
 
 pub use bookmarks::bookmark_changes;
@@ -2159,7 +2160,7 @@ pub(crate) mod tests {
         with_book(|book| book.commits.get(tab).map(|commit| commit.url.clone()))
     }
 
-    struct Lines(Arc<Mutex<Vec<u8>>>);
+    pub(super) struct Lines(pub(super) Arc<Mutex<Vec<u8>>>);
 
     impl Write for Lines {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
@@ -2179,7 +2180,7 @@ pub(crate) mod tests {
             .collect()
     }
 
-    fn wait_for(
+    pub(super) fn wait_for(
         buffer: &Arc<Mutex<Vec<u8>>>,
         app: &AppCoordinator,
         found: impl Fn(&[Value]) -> bool,

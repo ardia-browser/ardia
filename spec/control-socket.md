@@ -420,8 +420,8 @@ Each area is its own file in `control_ops`: `pins.rs`, `favicons.rs`, `shared_fo
 `subscribe` sends tab, window, split, peek, pin, profile and settings events (`EVENTS` in `control_events.rs`). Writes
 here change the store, so those events fire for them as for a click. `bookmarks.changed` (`control_events/bookmarks.rs`),
 `download.changed` and `profile.changed` compare the store before and after a change, and only while a connection asks for
-them; their fields are in `spec/automation.md` › Events. `subscribe` accepts `history.removed`, but nothing in the app
-sends it. No protocol change: an older command never names them.
+them; their fields are in `spec/automation.md` › Events. `history.removed` (`control_events/history.rs`) passes on what
+the engine reports deleted. No protocol change: an older command never names them.
 
 Every URL an event carries is cut to origin and path for a socket connection without `fullUrls` (`redacted` in
 `control_events.rs`). The 1 MiB line limit, the output queue and the `dropped` marker are the socket's own, the same for

@@ -6366,6 +6366,8 @@ test("history changes coalesce before publication and queries decode on workers"
   const changes = block(sync, /fn engine_history_changed\([^{]*\{([\s\S]*?)\n    \}/, "history events");
   assert.doesNotMatch(changes, /dispatch_quietly|\.dispatch\(/);
   assert.match(changes, /\.dispatch_batch\(/);
+  const parser = block(sync, /fn of\(event: &'a ServiceEvent\)[^{]*\{([\s\S]*?)\n    \}/, "history deletion parser");
+  for (const reader of [changes, production(read("crates/app/src/control_events/history.rs"))]) assert.match(reader, /EngineDeletions::of\(event\)/);
   assert.match(sync, /history_worker\(app, move \|\| prepare\(base.as_deref\(\)\)\)/);
   for (const path of rust(app)) {
     const source = production(read(path));
@@ -6391,7 +6393,7 @@ test("history changes coalesce before publication and queries decode on workers"
   assert.match(deletions, /if \(info\.IsAllHistory\(\)\) \{\s*Add\([^;]+Set\("all", true\)/);
   for (const bound of ["since", "before"]) {
     assert.ok(deletions.includes(`Set("${bound}",`), bound);
-    assert.ok(changes.includes(`get("${bound}")`), bound);
+    assert.ok(parser.includes(`change["${bound}"]`), bound);
   }
   assert.match(watcher, /AddRows\(changed,/);
 });

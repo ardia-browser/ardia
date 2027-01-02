@@ -1460,7 +1460,10 @@ impl AppCoordinator {
                 engine::ServiceTopic::ExtensionGrants => {
                     self.extension_grants_changed(&service.payload)
                 }
-                engine::ServiceTopic::HistoryChanged => self.engine_history_changed(&service),
+                engine::ServiceTopic::HistoryChanged => {
+                    self.engine_history_changed(&service);
+                    self.note_history_removed(&service);
+                }
                 engine::ServiceTopic::BookmarksChanged => {
                     self.refresh_engine_bookmarks(Some(&service))
                 }

@@ -9,7 +9,7 @@ use serde_json::Value;
 use state::actions::Action;
 use state::history::{History, MAX_ENTRIES, MAX_VISIT_TIMES, same_entry};
 use state::store::ReplaceLibraryOutcome;
-use state::{BrowserState, ProfileId};
+use state::{BrowserState, Millis, ProfileId};
 
 use crate::coordinator::AppCoordinator;
 
@@ -37,7 +37,7 @@ pub(crate) fn event_profile_folder(event: &ServiceEvent) -> &str {
     if folder.is_empty() { "Default" } else { folder }
 }
 
-fn owners_of(state: &BrowserState, event_folder: &str) -> Vec<ProfileId> {
+pub(crate) fn owners_of(state: &BrowserState, event_folder: &str) -> Vec<ProfileId> {
     let canonical = crate::reconcile::chromium_profile_folder(event_folder);
     state
         .profile_order
@@ -48,6 +48,34 @@ fn owners_of(state: &BrowserState, event_folder: &str) -> Vec<ProfileId> {
         })
         .cloned()
         .collect()
+}
+
+#[derive(Default)]
+pub(crate) struct EngineDeletions<'a> {
+    pub(crate) all: bool,
+    pub(crate) ranges: Vec<(Millis, Option<Millis>)>,
+    pub(crate) urls: Vec<&'a str>,
+}
+
+impl<'a> EngineDeletions<'a> {
+    pub(crate) fn of(event: &'a ServiceEvent) -> Option<Self> {
+        let changes = event.payload.get("changes")?.as_array()?;
+        let mut deletions = Self::default();
+        let mut seen = HashSet::new();
+        for change in changes.iter().filter(|change| change["kind"] == "deleted") {
+            if change["all"] == true {
+                deletions.all = true;
+            } else if let Some(since) = change["since"].as_f64() {
+                let before = change["before"].as_f64().map(|end| end as Millis);
+                deletions.ranges.push((since as Millis, before));
+            } else if let Some(urls) = change["urls"].as_array() {
+                let urls = urls.iter().filter_map(Value::as_str);
+                deletions.urls.extend(urls.filter(|url| seen.insert(*url)));
+            }
+        }
+        (deletions.all || !deletions.ranges.is_empty() || !deletions.urls.is_empty())
+            .then_some(deletions)
+    }
 }
 
 #[cfg(test)]
@@ -501,29 +529,10 @@ impl AppCoordinator {
     }
 
     pub(crate) fn engine_history_changed(&self, event: &ServiceEvent) {
-        let Some(changes) = event.payload.get("changes").and_then(Value::as_array) else {
+        let Some(EngineDeletions { all, ranges, urls }) = EngineDeletions::of(event) else {
             return;
         };
-        let mut all = false;
-        let mut reports = Vec::new();
-        let mut urls = HashSet::<&str>::new();
-        for change in changes {
-            if change.get("kind").and_then(Value::as_str) != Some("deleted") {
-                continue;
-            }
-            if change.get("all").and_then(Value::as_bool) == Some(true) {
-                all = true;
-            } else if let Some(since) = change.get("since").and_then(Value::as_f64) {
-                let before = change.get("before").and_then(Value::as_f64);
-                reports.push((since as i64, before.map(|end| end as i64)));
-            } else if let Some(rows) = change.get("urls").and_then(Value::as_array) {
-                urls.extend(rows.iter().filter_map(Value::as_str));
-            }
-        }
-        let reload = all || !reports.is_empty();
-        if !reload && urls.is_empty() {
-            return;
-        }
+        let reload = all || !ranges.is_empty();
         let state = self.store.snapshot();
         let owners = owners_of(&state, event_profile_folder(event));
         if owners.is_empty() {
@@ -542,7 +551,7 @@ impl AppCoordinator {
             for profile in owners {
                 let engine = state.engine_profile(&profile);
                 let ranges = engines.entry(engine.clone()).or_insert_with(|| {
-                    let (ranges, external) = bridge.range_clears.resolve(&engine, &reports, now);
+                    let (ranges, external) = bridge.range_clears.resolve(&engine, &ranges, now);
                     if all || !ranges.is_empty() {
                         actions.push(Action::DropHistoryRanges {
                             profile: profile.clone(),

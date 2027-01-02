@@ -9,6 +9,7 @@ import { agentPlistText, serviceUnit } from "../src/hooks/agent.ts";
 import { minimizedUrl, parseAnswer } from "../src/hooks/decide.ts";
 import { formatDuration, hookFrom, makeHook, parseDuration, parseHooks, HooksError, HookValueError } from "../src/hooks/model.ts";
 import { hookEnv, envValue } from "../src/hooks/runner.ts";
+import { minimizedEvent } from "../src/hooks/service.ts";
 import { nextAt, occurrence } from "../src/hooks/schedule.ts";
 import { knownZone } from "../src/hooks/zones.ts";
 import { decodeJson, JsonDecodeError, JsonValueError, parseConfigJson } from "../src/util/json-decode.ts";
@@ -115,6 +116,14 @@ test("decide answers parse strictly and URLs lose their query and fragment", () 
     else assert.deepEqual(answer === undefined ? undefined : plain(answer), expected, text);
   }
   assert.deepEqual(["https://a/b?c#d", "https://a/b#d?c", "https://a/b"].map(minimizedUrl), python.minimized);
+});
+
+test("a hook without fullUrls gets every address in an event cut", () => {
+  const event = object({ event: "history.removed", data: { all: false, urls: ["https://a/b?secret", "https://a/c#part", "https://a/d"] } });
+  const before = plain(event);
+  assert.deepEqual(plain(minimizedEvent(event)), { event: "history.removed", data: { all: false, urls: ["https://a/b", "https://a/c", "https://a/d"] } });
+  assert.deepEqual(plain(event), before);
+  assert.deepEqual(plain(minimizedEvent(object({ event: "tab.opened", data: { url: "https://a/b?secret" } }))), { event: "tab.opened", data: { url: "https://a/b" } });
 });
 
 test("schedules land where Python's do, across zones and DST", () => {

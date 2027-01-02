@@ -8,7 +8,7 @@ UBO_VERSION="1.77.4-5"
 UBO_ASSET_ID="850907705"
 UBO_SHA256="68c7014112b227071e2c754e3fe840d6f6c224b487584227abd6e2a4aba749da"
 UBO_KEY="MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyqQYDhKkM6NlQjOgb11DpHQHsqvK4IMPDIDhvmR47JDGOrf/UyI6+wmx9MfMuqzUBFigip+57UUr+mWoWtI4eNga1zKb8wEphTDmm0Oo0NHInSlN5t8FmUEPjJ0WVf+CiwA3ucf32OAe+1akOLtMAgHqe4jax7k/b69miKDz3gvi7lEPmP+H4XDoQ3dOSgEHyjyP4Nf7QgPPrvK2zkB+8q17T0w2bTApETDDkr45K563pxBqb7i9JmYPP+sXQEB8qDevA5BlPAYBAINFZPOO+SOPpMUguOSA/eb1mjNcfLMGwJs1Zn5ejxqT3RgceqjrN86AgpQvCVeqFtcal/LZFwIDAQAB"
-UBO_PATCH="59"
+UBO_PATCH="60"
 ubo="$vendor/ubo"
 stamp="$UBO_VERSION-$UBO_PATCH"
 py="$(command -v python3 || command -v python)"
@@ -1412,6 +1412,110 @@ patch("js/storage.js",
       "            ubolog(reason);\n"
       "        }\n"
       "        ubolog('Filtering engine selfie not available');\n")
+patch("js/static-net-filtering.js",
+      "const bidiTrieMatchExtra = (l, r, ix) => {\n",
+      r"""const ARDIA_TRIE_LIMIT = 0x01000000;
+const ARDIA_TRIE_SAMPLES = 1024;
+let ardiaUsesTrie = true;
+let ardiaTrieCheckLength = 0;
+let ardiaTrieSample = { every: 1, seen: 0, kept: [], furthest: undefined };
+
+const ardiaSampleTrie = (itrie, { i, n, itok }) => {
+    const sample = ardiaTrieSample;
+    if ( sample.furthest === undefined || i > sample.furthest.i ) {
+        sample.furthest = { itrie, i, n, itok };
+    }
+    if ( sample.seen++ % sample.every !== 0 ) { return; }
+    sample.kept.push([ itrie, bidiTrie.extractString(i, n), itok ]);
+    if ( sample.kept.length < ARDIA_TRIE_SAMPLES ) { return; }
+    sample.kept = sample.kept.filter((_, at) => at % 2 === 0);
+    sample.every *= 2;
+};
+
+const ardiaTrieSamples = ( ) => {
+    const { kept, furthest } = ardiaTrieSample;
+    if ( furthest === undefined ) { return kept; }
+    const { itrie, i, n, itok } = furthest;
+    return [ ...kept, [ itrie, bidiTrie.extractString(i, n), itok ] ];
+};
+
+const ardiaTrieHasAll = samples => {
+    try {
+        return samples.every(([ itrie, text, itok ]) => {
+            if ( /[^\x00-\x7f]/.test(text) ) { return true; }
+            const n = bidiTrie.setHaystackLen(text.length);
+            for ( let i = 0; i < n; i++ ) {
+                bidiTrie.haystack[i] = text.charCodeAt(i);
+            }
+            ardiaTrieCheckLength = n;
+            return bidiTrie.matches(itrie, itok) !== 0;
+        });
+    } finally {
+        ardiaTrieCheckLength = 0;
+        urlTokenizer.setURL('');
+    }
+};
+
+const bidiTrieMatchExtra = (l, r, ix) => {
+    if ( ardiaTrieCheckLength !== 0 ) {
+        return l === 0 && r === ardiaTrieCheckLength ? 1 : 0;
+    }
+""")
+patch("js/static-net-filtering.js",
+      "        return filterData[idata+2] <= 255;\n",
+      r"""        const n = filterData[idata+2];
+        return ardiaUsesTrie && n <= 255 &&
+            filterData[idata+1] + n <= ARDIA_TRIE_LIMIT;
+""")
+patch("js/static-net-filtering.js",
+      "            trieDetails.itok\n        );\n",
+      "            trieDetails.itok\n        );\n        ardiaSampleTrie(itrie, trieDetails);\n")
+patch("js/static-net-filtering.js",
+      "    static optimizePatternTests(idata) {\n",
+      r"""    static optimizePatternTests(idata) {
+        const mostWords = 3 + 2 * filterData[idata+2];
+        if ( filterDataWritePtr + mostWords > ARDIA_TRIE_LIMIT ) { return 0; }
+""")
+patch("js/static-net-filtering.js",
+      "    bidiTrie.reset();\n    filterArgsToUnit.clear();\n",
+      r"""    bidiTrie.reset();
+    ardiaTrieSample = { every: 1, seen: 0, kept: [], furthest: undefined };
+    filterArgsToUnit.clear();
+""")
+patch("js/static-net-filtering.js",
+      "        filterRefs: structuredClone(filterRefsToSelfie()),\n",
+      r"""        filterRefs: structuredClone(filterRefsToSelfie()),
+        ardiaTrieSamples: ardiaTrieSamples(),
+""")
+patch("js/static-net-filtering.js",
+      "    if ( validFilterBuckets(this.bitsToBucket) === false ) { return false; }\n",
+      r"""    if ( validFilterBuckets(this.bitsToBucket) === false ) { return false; }
+    const { ardiaTrieSamples: samples } = selfie;
+    if ( Array.isArray(samples) === false || ardiaTrieHasAll(samples) === false ) { return false; }
+    ardiaTrieSample.kept = samples;
+""")
+patch("js/static-net-filtering.js",
+      "StaticNetFilteringEngine.prototype.toSelfie =",
+      r"""StaticNetFilteringEngine.prototype.ardiaKeepsEveryRule = function() {
+    this.optimize(0);
+    return ardiaTrieHasAll(ardiaTrieSamples());
+};
+
+StaticNetFilteringEngine.prototype.ardiaStopUsingTrie = function() {
+    ardiaUsesTrie = false;
+};
+
+StaticNetFilteringEngine.prototype.toSelfie =""")
+patch("js/storage.js",
+      "        if ( Object.keys(µb.availableFilterLists).length === 0 ) { return; }\n        await Promise.all([\n",
+      r"""        if ( Object.keys(µb.availableFilterLists).length === 0 ) { return; }
+        if ( staticNetFilteringEngine.ardiaKeepsEveryRule() === false ) {
+            ubolog('The network filtering engine lost rules, so it is built again');
+            staticNetFilteringEngine.ardiaStopUsingTrie();
+            return µb.loadFilterLists();
+        }
+        await Promise.all([
+""")
 PY
   "$py" -I - "$ubo/ext.new" <<'PY'
 import os, posixpath, re, sys

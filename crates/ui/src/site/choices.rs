@@ -5,11 +5,12 @@ const ASK_ALLOW_BLOCK: &[SettingValue] =
     &[SettingValue::Ask, SettingValue::Allow, SettingValue::Block];
 const ALLOW_BLOCK: &[SettingValue] = &[SettingValue::Allow, SettingValue::Block];
 
-const NEVER_ASKS: [&str; 6] = [
+const NEVER_ASKS: [&str; 7] = [
     "popups",
     "sound",
     "autoplay",
     "javascript",
+    "javascriptOptimizer",
     "images",
     "cookies",
 ];

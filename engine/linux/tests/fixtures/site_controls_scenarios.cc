@@ -206,6 +206,7 @@ void SitePermissionRoundTrip() {
   assert(!before.Find("futureType"));
   assert(RoundTrip(engine, "sites.setSetting", base::DictValue().Set("origin", origin).Set("type", "camera").Set("value", "allow").Set("engine", "chromium")).is_none());
   assert(RoundTrip(engine, "sites.setSetting", base::DictValue().Set("origin", origin).Set("type", "location").Set("value", "block")).is_none());
+  assert(RoundTrip(engine, "sites.setSetting", base::DictValue().Set("origin", origin).Set("type", "javascriptOptimizer").Set("value", "block")).is_none());
   base::Value granted = RoundTrip(engine, "sites.settings", base::DictValue().Set("origin", origin));
   assert(Text(*granted.GetDict().FindDict("camera"), "value") == "allow");
   assert(!BoolOf(*granted.GetDict().FindDict("camera"), "isDefault"));

@@ -14,9 +14,9 @@ namespace {
 
 constexpr std::string_view kSettingTypes[] = {
     "popups", "camera", "microphone", "location", "notifications", "sound", "autoplay", "javascript",
-    "images", "clipboard", "automaticDownloads", "cookies", "midi", "sensors", "windowManagement",
-    "localFonts", "idleDetection", "storageAccess", "fileSystem", "keyboardLock", "pointerLock",
-    "cameraPanTiltZoom",
+    "javascriptOptimizer", "images", "clipboard", "automaticDownloads", "cookies", "midi", "sensors",
+    "windowManagement", "localFonts", "idleDetection", "storageAccess", "fileSystem", "keyboardLock",
+    "pointerLock", "cameraPanTiltZoom",
 };
 
 constexpr std::string_view kSettingValues[] = {"allow", "block", "ask", "default"};

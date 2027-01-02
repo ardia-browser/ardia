@@ -1,5 +1,6 @@
 mod queries;
 mod secret;
+mod site_settings;
 
 use serde_json::Value;
 use state::ProfileId;
@@ -7,6 +8,9 @@ use state::extension_rules::{ExtensionInstallSource, is_extension_id, web_store_
 
 pub use queries::SettingsQuery;
 pub use secret::Secret;
+pub use site_settings::{
+    SITE_SETTINGS, SITE_VALUES, SiteSetting, effective_site_value, site_label, site_settings_of,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum DnsRequest {
@@ -523,76 +527,6 @@ pub fn card_input(id: Option<&str>, name: &str, month: Option<u32>, year: Option
     input
 }
 
-pub const SITE_SETTINGS: [(&str, &str); 18] = [
-    ("popups", "Pop-ups and redirects"),
-    ("camera", "Camera"),
-    ("microphone", "Microphone"),
-    ("location", "Location"),
-    ("notifications", "Notifications"),
-    ("sound", "Sound"),
-    ("autoplay", "Autoplay"),
-    ("autoPictureInPicture", "Automatic Picture in Picture"),
-    ("javascript", "JavaScript"),
-    ("images", "Images"),
-    ("clipboard", "Clipboard"),
-    ("automaticDownloads", "Automatic downloads"),
-    ("cookies", "Cookies"),
-    ("midi", "MIDI devices"),
-    ("windowManagement", "Window management"),
-    ("localFonts", "Fonts"),
-    ("storageAccess", "Embedded content"),
-    ("fileSystem", "File editing"),
-];
-
-pub const SITE_VALUES: [(&str, &str); 4] = [
-    ("default", "Default"),
-    ("allow", "Allow"),
-    ("block", "Block"),
-    ("ask", "Ask"),
-];
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SiteSetting {
-    pub kind: &'static str,
-    pub label: &'static str,
-    pub value: String,
-    pub is_default: bool,
-}
-
-pub fn site_settings_of(value: &Value) -> Vec<SiteSetting> {
-    SITE_SETTINGS
-        .iter()
-        .filter_map(|(kind, label)| {
-            let entry = value.get(*kind)?;
-            let value = text(entry, "value");
-            if value.is_empty() {
-                return None;
-            }
-            Some(SiteSetting {
-                kind,
-                label,
-                value,
-                is_default: flag(entry, "isDefault"),
-            })
-        })
-        .collect()
-}
-
-pub fn site_label(origin: &str) -> String {
-    origin
-        .strip_prefix("https://")
-        .or_else(|| origin.strip_prefix("http://"))
-        .unwrap_or(origin)
-        .to_owned()
-}
-
-pub fn effective_site_value(kind: &str, value: &str, block_autoplay_everywhere: bool) -> String {
-    if kind == "autoplay" && block_autoplay_everywhere {
-        return "block".to_owned();
-    }
-    value.to_owned()
-}
-
 pub fn zooms_of(value: &Value) -> Vec<(String, f64)> {
     let mut levels: Vec<(String, f64)> = value
         .as_object()
@@ -1089,6 +1023,7 @@ mod tests {
             "camera": {"value": "allow", "isDefault": false},
             "popups": {"value": "block", "isDefault": true},
             "sensors": {"value": "allow", "isDefault": true},
+            "javascriptOptimizer": {"value": "block", "isDefault": false},
             "autoPictureInPicture": {"value": "block", "isDefault": false}
         }));
         assert_eq!(
@@ -1096,7 +1031,8 @@ mod tests {
             vec![
                 "Pop-ups and redirects",
                 "Camera",
-                "Automatic Picture in Picture"
+                "Automatic Picture in Picture",
+                "JavaScript optimization"
             ]
         );
         assert_eq!(site_label("https://a.com"), "a.com");

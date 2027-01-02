@@ -382,6 +382,27 @@ void GetTellsWhatChromiumBlocksByItself() {
   Expect(ResetSite(f.profile, origin).ok && AutoBlocked(f.profile, origin).empty(), scenario, "a reset ends every block");
 }
 
+void OneSiteCanTurnOffJavaScriptOptimization() {
+  const std::string scenario = "optimization off for one site";
+  const std::string origin = "https://meet.google.com";
+  const auto optimizer = ContentSettingsType::JAVASCRIPT_OPTIMIZER;
+  Fixture f;
+  content_settings::ContentSettingsInfo info;
+  info.SetValid({CONTENT_SETTING_ALLOW, CONTENT_SETTING_BLOCK});
+  content_settings::ContentSettingsRegistry::GetInstance()->Register(optimizer, std::move(info));
+  Expect(SetSetting(f.profile, origin, "javascriptOptimizer", "block").ok, scenario, "block succeeds");
+  const auto rules = f.map->GetSettingsForOneType(optimizer);
+  Expect(rules.size() == 1, scenario, "only that site has a rule");
+  Expect(!SetSetting(f.profile, origin, "javascriptOptimizer", "ask").ok, scenario, "there is nothing to ask");
+  ardia::Outcome outcome;
+  ardia::Call call(&f.profile, base::DictValue().Set("origin", origin), &outcome);
+  ac_site_settings_get(call);
+  const base::DictValue* settings = outcome.ok ? outcome.result.FindDict("settings") : nullptr;
+  const base::DictValue* setting = settings ? settings->FindDict("javascriptOptimizer") : nullptr;
+  Expect(setting && *setting->FindString("value") == "block" && setting->FindBool("isDefault") == false, scenario, "get reads it back");
+  Expect(ResetSite(f.profile, origin).ok && f.map->GetSettingsForOneType(optimizer).empty(), scenario, "a reset turns it back on");
+}
+
 void NullAutoBlockerDoesNotCrash() {
   const std::string scenario = "null auto blocker";
   Fixture f;
@@ -402,6 +423,7 @@ int main() {
   SetDefaultAskAllowClearOnlyTargetEmbargo();
   SetBlockAndErrorsKeepEmbargo();
   GetTellsWhatChromiumBlocksByItself();
+  OneSiteCanTurnOffJavaScriptOptimization();
   NullAutoBlockerDoesNotCrash();
   if (failures != 0) {
     std::printf("%d failures\n", failures);

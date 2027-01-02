@@ -718,7 +718,9 @@ function parseArgs(argv: string[]): { check: boolean; version: string | null; su
   let summaryOut: string | null = null;
   let repoRoot = resolve(import.meta.dir, "../../../..");
   for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
+    const arg = argv[i] as string;
+    const value = argv[i + 1];
+    if (["--version", "--summary-out", "--repo-root"].includes(arg) && (!value || value.startsWith("--"))) throw new Error(`${arg} needs a value`);
     if (arg === "--check") check = true;
     else if (arg === "--version") version = argv[++i] ?? null;
     else if (arg === "--summary-out") summaryOut = argv[++i] ?? null;

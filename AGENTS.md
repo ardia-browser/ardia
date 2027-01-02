@@ -54,7 +54,7 @@ These rules are for changes after 0.2.53-nightly.5. What that nightly already do
 - **Stateful logic**: verify concurrency, scheduling, pacing, input/gesture/overlay, storage, sync, security, and crypto invariants with Kani, Verus, or exhaustive state-space tests (`.agents/guides/formal-verification.md`).
 - **Tests**: confirm fail-on-revert locally; perf changes must beat run-to-run variance via interleaved controls.
 - **UI & video**: frequent interactions stay instant (no bounce/overshoot); soft springs/glass only for rare transitions. User-noticeable changes require a real before/after video before review/landing (push first, film while CI runs; `.agents/guides/git-and-prs.md`).
-- **UI sign-off**: new/moved visible desktop chrome or Settings controls need `ui-approved` or current-head approval from `.github/UI_APPROVERS.td` (`node .github/land/ui-surface.cjs --diff origin/main...HEAD`). Review proof first; agents never add `ui-approved` unprompted. **Exception:** Golden Rules 3–5 require the owner's own approval ([The Owner's Golden Rules](#the-owners-golden-rules)).
+- **UI sign-off**: new/moved visible desktop chrome or Settings controls need `ui-approved` or current-head approval from anyone in `.github/UI_APPROVERS.td` (@mantrakp04, @shivamhwp, @araeyn) (`node .github/land/ui-surface.cjs --diff origin/main...HEAD`). Review proof first; agents never add `ui-approved` unprompted. **Exception:** Golden Rules 3–5 require the owner's own approval ([The Owner's Golden Rules](#the-owners-golden-rules)).
 - **Untrusted input & telemetry**: add a row in `tools/checks/security/boundaries.json` for untrusted input. `crates/telemetry` is consent-gated counts/timings/errors only (no URLs, titles, free text).
 
 ## Pull Requests

@@ -2193,6 +2193,39 @@ fn bundled_extension_permissions_are_reviewed_and_page_access_is_revocable() {
 }
 
 #[test]
+fn a_plugins_page_lists_every_site_that_turning_it_on_sums_up() {
+    let world = World::new();
+    let sites: Vec<String> = (0..8).map(|n| format!("https://site{n}.com/*")).collect();
+    let extension = json!({
+        "manifest_version": 3, "name": "Companion", "version": "1",
+        "host_permissions": sites
+    })
+    .to_string();
+    world.plugin(
+        "many-sites",
+        json!({
+            "manifest": 3, "id": "many-sites", "name": "Many Sites", "main": "main.ts",
+            "capabilities": { "extensions": true },
+            "contributes": { "extensions": [{ "name": "companion", "path": "extension" }] }
+        }),
+        &[("main.ts", ""), ("extension/manifest.json", &extension)],
+    );
+    let route = super::settings_route::Route {
+        v3: Some(&world.manager),
+    };
+    let detail = route.detail("many-sites").expect("a page for your plugin");
+    let has = |lines: &[ui::host::PluginLine], text: &str| {
+        lines.iter().any(|line| line.text.contains(text))
+    };
+    for site in &sites {
+        assert!(has(&detail.consent, site), "{site}: {:?}", detail.consent);
+    }
+    let summary = detail.turn_on.expect("a shorter list for the sheet");
+    assert!(has(&summary, "https://site5.com/* and 2 more"));
+    assert!(!has(&summary, "https://site6.com/*"));
+}
+
+#[test]
 fn full_access_exposes_state_engine_storage_workers_data_dir_and_live_audit() {
     let world = World::new();
     world

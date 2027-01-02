@@ -1887,6 +1887,7 @@ pub struct PluginDetail {
     pub programs: Vec<String>,
     pub full_control: bool,
     pub consent: Vec<PluginLine>,
+    pub turn_on: Option<Vec<PluginLine>>,
     pub problems: Vec<String>,
     pub password_manager: bool,
     pub plugins_folder: String,

@@ -58,8 +58,10 @@ Settings › Plugins lists every installed plugin (official and your own) as one
 switch. Its page's **What it gets** lists everything it declares, grouped by blast radius
 (Subprocesses, Filesystem, Network, CDP DevTools, Engine & Browser State, Browser & Tabs, Chrome &
 Window Overrides, Extensions & Page Scripts, WebView Origins, Secrets & Clipboard, plus Private
-Windows and, for Command Line, Ardia control), and is never empty: a plugin that declares nothing
-says it has no special access. Installing an official plugin turns it on.
+Windows and, for Command Line, Ardia control), and always explains full access. Settings lists every
+site a bundled extension requests. The Turn on sheet shows up to six named sites per extension
+permission list and counts the rest. API permissions and patterns without a plain domain, such as
+`<all_urls>` and `*://*.com/*`, always appear in full. Installing an official plugin turns it on.
 
 Official plugins follow Ardia's pinned catalog (`spec/data/official-plugins.json`). When Ardia
 launches with a newer pin for an official plugin you installed, it updates it in the background:

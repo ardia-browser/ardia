@@ -14,6 +14,7 @@ mod batch;
 mod open_tabs;
 mod top_level;
 use crate::control_methods::{eligible_kind, eligible_tab, last_focused_eligible};
+use crate::control_ops::shared_folders::FolderGuard;
 use crate::control_ops::{NO_GROUP_ICON, NO_ROW_ICON, Op, result_ref};
 use crate::control_workspace::{
     group_fields, group_label, icon_name, is_eligible_group, tab_node, window_active,
@@ -315,7 +316,7 @@ pub struct Runner<'a> {
     stand_ins: Vec<(TabId, TabId, Places)>,
     pub results: Vec<OpResult>,
     more_to_come: bool,
-    folders: Option<Arc<crate::shared_folders::SharedFolders>>,
+    folders: FolderGuard,
 }
 
 impl<'a> Runner<'a> {
@@ -325,7 +326,7 @@ impl<'a> Runner<'a> {
             stand_ins: Vec::new(),
             results: Vec::new(),
             more_to_come: false,
-            folders: crate::sync_engine::ui_bridge::shared_folders(c),
+            folders: FolderGuard::new(c),
         }
     }
 
@@ -334,7 +335,7 @@ impl<'a> Runner<'a> {
     }
 
     fn act(&self, action: Action) -> Option<Outcome> {
-        if self.folders.is_none()
+        if !matches!(self.folders, FolderGuard::Ready(_))
             && crate::sync_engine::ui_bridge::can_build(self.c)
             && crate::shared_folders::removed_group(&action, &self.s()).is_some()
         {
@@ -345,30 +346,14 @@ impl<'a> Runner<'a> {
             .ok()
     }
 
-    fn kept_open(&self, state: &BrowserState, group: &GroupId) -> bool {
-        self.folders.as_ref().is_some_and(|folders| {
-            crate::shared_folders::shared_group_of(state, folders, group).is_some()
-        })
-    }
-
-    fn shared_root(&self, state: &BrowserState, group: &str) -> Option<GroupId> {
-        let root = groups::root(&state.groups, group)?;
-        self.kept_open(state, &root).then_some(root)
-    }
-
-    fn shared_root_of_tab(&self, state: &BrowserState, tab: &str) -> Option<GroupId> {
-        let inner = groups::innermost_group_of(&state.groups, tab)?;
-        self.shared_root(state, inner.as_str())
-    }
-
     fn refuse_kept_open(&self, g: &TabGroup, what: &str) -> Done<()> {
-        if self.kept_open(&self.s(), &g.id) {
+        if self.folders.protects(&self.s(), &g.id) {
             return Err(err(
                 "refused",
-                format!(
+                self.folders.message(format!(
                     "Group {} is a shared folder; {what} it in the sidebar.",
                     g.id
-                ),
+                )),
             ));
         }
         Ok(())
@@ -381,7 +366,7 @@ impl<'a> Runner<'a> {
         let state = self.s();
         for g in state.groups.values() {
             if staying.contains(&g.id)
-                || !self.kept_open(&state, &g.id)
+                || !self.folders.protects(&state, &g.id)
                 || g.tab_ids.is_empty()
                 || !g.tab_ids.iter().all(|t| leaving.contains(t))
             {
@@ -389,10 +374,10 @@ impl<'a> Runner<'a> {
             }
             return Err(err(
                 "refused",
-                format!(
+                self.folders.message(format!(
                     "That would empty shared folder {}; change it in the sidebar.",
                     g.id
-                ),
+                )),
             ));
         }
         Ok(())
@@ -2296,16 +2281,17 @@ impl<'a> Runner<'a> {
         };
         found
             .ok()
-            .and_then(|g| self.shared_root(&self.s(), g.id.as_str()))
+            .and_then(|g| self.folders.root(&self.s(), g.id.as_str()))
     }
 
     fn inside_anchor(&self, r: Option<&str>) -> Option<GroupId> {
         let anchor = self.anchor_ref(r?).ok()?;
         let state = self.s();
         match anchor.kind {
-            AnchorKind::Tab => self.shared_root_of_tab(&state, &anchor.id),
+            AnchorKind::Tab => self.folders.tab_root(&state, &anchor.id),
             AnchorKind::Group => self
-                .shared_root(&state, &anchor.id)
+                .folders
+                .root(&state, &anchor.id)
                 .filter(|root| root.as_str() != anchor.id),
         }
     }
@@ -2319,7 +2305,7 @@ impl<'a> Runner<'a> {
         let ids = self.tab_refs(&refs).ok()?;
         let state = self.s();
         ids.iter()
-            .find_map(|id| self.shared_root_of_tab(&state, id.as_str()))
+            .find_map(|id| self.folders.tab_root(&state, id.as_str()))
     }
 
     fn shared_touched(&self, op: &Op) -> Option<GroupId> {
@@ -2395,12 +2381,14 @@ impl<'a> Runner<'a> {
                 op.fields.insert("profile".into(), json!(profile.as_str()));
             }
         }
-        if self.folders.is_some()
+        if !matches!(self.folders, FolderGuard::Unavailable)
             && let Some(hit) = self.shared_touched(op)
         {
             return Err(err(
                 "refused",
-                format!("Group {hit} is a shared folder; {SHARED_GROUPS_SIDEBAR_ONLY}."),
+                self.folders.message(format!(
+                    "Group {hit} is a shared folder; {SHARED_GROUPS_SIDEBAR_ONLY}."
+                )),
             ));
         }
         match op.name {

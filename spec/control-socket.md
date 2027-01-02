@@ -391,6 +391,12 @@ Each area is its own file in `control_ops`: `pins.rs`, `favicons.rs`, `shared_fo
   - `airTraffic.addRule`, `updateRule` and `setFallback` for a group in a shared folder's tree
     (`control_ops/air_traffic.rs`).
 
+  At startup, until Ardia knows which pinned folders are shared, these writes to a possible shared folder
+  return `refused` and ask the caller to try again. Ardia never queues the refused write. In an `apply` batch,
+  earlier successful operations still count. Profile deletion and Air Traffic also check pinned groups saved
+  for profiles with no open window. If the profile gains a shared folder while the deletion prompt is open,
+  confirming returns `refused` and cancelling returns `{"deleted": false}`. Both keep the profile.
+
   There is no check after the fact: a new method that can change a group's links needs its own refusal here. Deleting
   the group itself, from anywhere, still asks the person first (`guard_shared_removal` in `shared_folders/actions.rs`).
 - **Live folders** (`control_ops/live.rs`, `live/`). `create` refuses a source that isn't connected (connecting asks for tokens and a

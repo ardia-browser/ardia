@@ -209,6 +209,10 @@ fn glide(visual: &mut VisualTestContext, from: Point<Pixels>, to: Point<Pixels>)
 
 fn leave_behind(visual: &mut VisualTestContext, header: Point<Pixels>) {
     visual.simulate_mouse_move(point(px(1.), header.y), None, Modifiers::none());
+    visual
+        .executor()
+        .advance_clock(Duration::from_millis(crate::sidebar::hover_card::LEAVE_MS));
+    visual.run_until_parked();
 }
 
 #[gpui::test]

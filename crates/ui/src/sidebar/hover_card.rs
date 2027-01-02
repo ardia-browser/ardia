@@ -26,7 +26,7 @@ pub const GAP: f32 = theme::tokens::space::M;
 pub const PAD: f32 = theme::tokens::space::ML;
 pub const HEADER: f32 = 18.0;
 pub const WINDOW_MARGIN: f32 = theme::tokens::space::M;
-pub const LEAVE_TOWARD_MS: u64 = theme::motion::HOVER_CARD_LEAVE_TOWARD_MS;
+pub const LEAVE_MS: u64 = theme::motion::HOVER_CARD_LEAVE_MS;
 pub const ACTION_HEIGHT: f32 = crate::primitives::controls::ActionTileSize::Stacked.height();
 pub const ACTION_GAP: f32 = theme::tokens::space::XS;
 
@@ -92,12 +92,21 @@ pub struct CardState {
     pub leaving: Option<Shown>,
     fade: Option<Fade>,
     pub card_hovered: bool,
+    pub row_hovered: bool,
     pub anchors: HashMap<TabId, Bounds<Pixels>>,
     pub card: Option<Bounds<Pixels>>,
     pub exit: Option<Point<Pixels>>,
     pub aim_generation: u64,
     pub aiming: bool,
     pub aim_row: Option<TabId>,
+}
+
+impl CardState {
+    fn end_aim(&mut self) {
+        self.aim_generation += 1;
+        self.aiming = false;
+        self.aim_row = None;
+    }
 }
 
 pub type LeaveHook = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
@@ -274,6 +283,7 @@ fn interrupt_state(window_key: &str) -> (bool, Option<LeaveHook>) {
         s.leaving = None;
         s.fade = None;
         s.card_hovered = false;
+        s.row_hovered = false;
         s.card = None;
         s.exit = None;
         s.aiming = false;
@@ -341,10 +351,9 @@ pub fn dismiss(window_key: &str, window: &mut Window, cx: &mut App) {
     let leaving = with_state(window_key, |s| {
         s.pending = None;
         s.card_hovered = false;
+        s.row_hovered = false;
         s.generation += 1;
-        s.aim_generation += 1;
-        s.aiming = false;
-        s.aim_row = None;
+        s.end_aim();
         let shown = s.shown.take()?;
         let tab = shown.tab.clone();
         let alpha = current_alpha(s, now, still);
@@ -406,9 +415,7 @@ pub fn clear_tab(window_key: &str, key: &TabId, window: &mut Window, cx: &mut Ap
             s.card_hovered = false;
             s.card = None;
             s.exit = None;
-            s.aim_generation += 1;
-            s.aiming = false;
-            s.aim_row = None;
+            s.end_aim();
         }
         if leaving {
             s.leaving = None;
@@ -460,12 +467,24 @@ fn row_hovered(
         }
         let now = crate::sidebar::motion_clock::now_in(cx);
         let still = crate::sidebar::motion_clock::still();
+        let came_back = with_state(window_key, |s| {
+            if s.shown.as_ref().is_none_or(|shown| &shown.tab != tab) {
+                return false;
+            }
+            s.row_hovered = true;
+            s.exit = None;
+            s.end_aim();
+            true
+        });
+        if came_back {
+            return;
+        }
         let resumed = with_state(window_key, |s| {
             let same_leaving = s
                 .leaving
                 .as_ref()
                 .is_some_and(|leaving| &leaving.tab == tab);
-            if !same_leaving || s.shown.is_some() {
+            if !same_leaving {
                 return false;
             }
             let Some(leaving) = s.leaving.take() else {
@@ -482,9 +501,10 @@ fn row_hovered(
             s.shown = Some(Shown {
                 tab: leaving.tab,
                 anchor: s.anchors.get(tab).copied().unwrap_or(leaving.anchor),
-                generation: s.generation,
+                generation: leaving.generation,
                 calendar_preview,
             });
+            s.row_hovered = true;
             true
         });
         if resumed {
@@ -510,9 +530,7 @@ fn row_hovered(
             return;
         }
         let showing_other = with_state(window_key, |s| {
-            s.aim_generation += 1;
-            s.aiming = false;
-            s.aim_row = None;
+            s.end_aim();
             s.shown.as_ref().is_some_and(|shown| &shown.tab != tab)
         });
         if showing_other {
@@ -562,6 +580,7 @@ fn row_hovered(
                         generation,
                         calendar_preview,
                     });
+                    s.row_hovered = true;
                     if !crate::sidebar::group_list::is_group_panel_key(&target) {
                         crate::press_telemetry::note_hover_card_shown();
                     }
@@ -585,30 +604,35 @@ fn row_hovered(
         return;
     };
     let mouse = window.mouse_position();
-    let card = with_state(window_key, |s| {
+    with_state(window_key, |s| {
+        s.row_hovered = false;
         s.exit = Some(mouse);
-        s.card
     });
-    let crossing = calendar_crossing(&shown, mouse, side);
-    if !crossing && left_away_from_card(shown.anchor, card, mouse, side) {
-        dismiss(window_key, window, cx);
-        return;
-    }
-    let key = window_key.to_owned();
-    let generation = shown.generation;
-    let wait = Duration::from_millis(if crossing {
+    let wait = if calendar_crossing(&shown, mouse, side) {
         CALENDAR_CROSSING_DEBOUNCE_MS
     } else {
-        LEAVE_TOWARD_MS
+        LEAVE_MS
+    };
+    dismiss_unless_back(window_key, wait, window, cx);
+}
+
+fn dismiss_unless_back(window_key: &str, wait: u64, window: &mut Window, cx: &mut App) {
+    let leave = with_state(window_key, |s| {
+        s.leave_generation += 1;
+        s.leave_generation
     });
+    let key = window_key.to_owned();
+    let wait = Duration::from_millis(wait);
     window
         .spawn(cx, async move |cx| {
             cx.background_executor().timer(wait).await;
             let _ = cx.update(|window, cx| {
                 let stale = with_state(&key, |s| {
-                    !pointer_in_card(s, window.mouse_position())
+                    s.leave_generation == leave
+                        && s.shown.is_some()
+                        && !s.row_hovered
                         && !s.aiming
-                        && s.shown.as_ref().is_some_and(|x| x.generation == generation)
+                        && !s.card_hovered
                 }) && !mini_held(&key);
                 if stale {
                     dismiss(&key, window, cx);
@@ -620,7 +644,6 @@ fn row_hovered(
 
 pub const AIM_HOLD_DEBOUNCE_MS: u64 = 200;
 const CALENDAR_CROSSING_DEBOUNCE_MS: u64 = 300;
-const EXIT_SLOP: f32 = 1.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CardReach {
@@ -661,24 +684,6 @@ pub fn card_reach(card: Bounds<Pixels>, from: Point<Pixels>, p: Point<Pixels>) -
     }
 }
 
-pub fn left_away_from_card(
-    anchor: Bounds<Pixels>,
-    card: Option<Bounds<Pixels>>,
-    exit: Point<Pixels>,
-    side: SidebarSide,
-) -> bool {
-    let card_on_right = card.map_or(side == SidebarSide::Left, |card| {
-        card.origin.x >= anchor.right()
-    });
-    let slop = crate::scale::px(EXIT_SLOP);
-    let behind = if card_on_right {
-        exit.x <= anchor.origin.x + slop
-    } else {
-        exit.x >= anchor.right() - slop
-    };
-    behind || exit.y <= anchor.origin.y + slop
-}
-
 fn calendar_crossing(shown: &Shown, pointer: Point<Pixels>, side: SidebarSide) -> bool {
     shown.calendar_preview
         && pointer.y >= shown.anchor.origin.y
@@ -717,14 +722,14 @@ fn hold_for_aim(
                 .timer(Duration::from_millis(hold))
                 .await;
             let _ = cx.update(|window, cx| {
-                let (current, on_card) = with_state(&key, |s| {
+                let current = with_state(&key, |s| {
                     let current = s.aim_generation == aim;
                     if current {
                         s.aiming = false;
                     }
-                    (current, pointer_in_card(s, window.mouse_position()))
+                    current
                 });
-                if !current || on_card || mini_held(&key) {
+                if !current || mini_held(&key) {
                     return;
                 }
                 telemetry::counts::count("hover_card_aim_holds_ended");
@@ -757,11 +762,14 @@ fn card_hover(key: String, generation: u64) -> impl Fn(&bool, &mut Window, &mut 
             {
                 return false;
             }
+            if *hovered {
+                s.end_aim();
+            }
             let was_hovered = std::mem::replace(&mut s.card_hovered, *hovered);
             was_hovered && !*hovered
         }) && !mini_held(&key);
         if left {
-            dismiss(&key, window, cx);
+            dismiss_unless_back(&key, LEAVE_MS, window, cx);
         }
     }
 }

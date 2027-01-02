@@ -1,10 +1,9 @@
 use std::time::Duration;
 
 use gpui::{Bounds, Modifiers, TestAppContext, point, px, size};
-use state::model::SidebarSide;
 
 use super::support::Browser;
-use crate::sidebar::hover_card::{CardReach, card_reach, left_away_from_card, shown_tab};
+use crate::sidebar::hover_card::{CardReach, card_reach, shown_tab};
 
 #[test]
 fn the_safe_triangle_runs_from_the_exit_to_the_cards_near_edge() {
@@ -31,32 +30,6 @@ fn the_safe_triangle_runs_from_the_exit_to_the_cards_near_edge() {
         card_reach(card, exit, point(px(160.), px(60.))),
         CardReach::Away,
         "above the card"
-    );
-}
-
-#[test]
-fn only_an_exit_behind_or_above_the_row_dismisses_at_once() {
-    let anchor = Bounds::new(point(px(10.), px(100.)), size(px(170.), px(34.)));
-    let card = Some(Bounds::new(
-        point(px(188.), px(100.)),
-        size(px(264.), px(160.)),
-    ));
-    let left = SidebarSide::Left;
-    assert!(
-        left_away_from_card(anchor, card, point(px(10.), px(115.)), left),
-        "behind"
-    );
-    assert!(
-        left_away_from_card(anchor, card, point(px(90.), px(100.)), left),
-        "above"
-    );
-    assert!(
-        !left_away_from_card(anchor, card, point(px(120.), px(134.)), left),
-        "below"
-    );
-    assert!(
-        !left_away_from_card(anchor, card, point(px(180.), px(120.)), left),
-        "toward"
     );
 }
 

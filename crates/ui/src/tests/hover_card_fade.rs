@@ -367,3 +367,165 @@ fn the_hover_card_is_one_native_glass_surface_above_the_page_through_the_whole_f
         "fade out: the card leaves as native glass over several frames: {fading_out:?}"
     );
 }
+
+struct OpenCard {
+    browser: Browser,
+    tab: state::TabId,
+    row: Bounds<Pixels>,
+    card: Bounds<Pixels>,
+}
+
+impl OpenCard {
+    fn new(cx: &mut TestAppContext) -> Self {
+        let browser = Browser::open(cx);
+        let tab = browser.new_tab(cx, "https://example.org/");
+        browser.new_tab(cx, "https://example.net/");
+        browser.settle_rows(cx);
+        let selector: &'static str =
+            Box::leak(format!("tab-row:{}", tab.as_str()).into_boxed_str());
+        let row = browser.drawn(cx, selector);
+        let mut visual = browser.visual(cx);
+        for x in [0., 2.] {
+            visual.simulate_mouse_move(
+                row.center() + point(px(x), px(0.)),
+                None,
+                Modifiers::none(),
+            );
+            visual.run_until_parked();
+        }
+        let mut waited = 0;
+        let card = loop {
+            visual.executor().advance_clock(Duration::from_millis(10));
+            visual.run_until_parked();
+            waited += 10;
+            if let Some(card) = visual.debug_bounds("tab-hover-card") {
+                break card;
+            }
+            assert!(waited < 2000, "the card shows once the pointer rests");
+        };
+        step(cx, &browser, 400);
+        Self {
+            browser,
+            tab,
+            row,
+            card,
+        }
+    }
+
+    fn move_to(&self, cx: &mut TestAppContext, to: gpui::Point<Pixels>) {
+        let mut visual = self.browser.visual(cx);
+        visual.simulate_mouse_move(to, None, Modifiers::none());
+        visual.run_until_parked();
+    }
+
+    fn stays_solid(&self, cx: &mut TestAppContext, millis: u64, phase: &str) {
+        for at in (10..=millis).step_by(10) {
+            step(cx, &self.browser, 10);
+            assert_eq!(
+                crate::sidebar::hover_card::shown_tab(self.browser.window.as_str()),
+                Some(self.tab.clone()),
+                "{phase}: the card is still open after {at} ms"
+            );
+            let paint = card_paint(&self.browser, cx, self.card);
+            assert_eq!(
+                (paint.group_alpha, paint.plate_fill.is_some()),
+                (None, true),
+                "{phase}: the card is solid after {at} ms"
+            );
+        }
+    }
+
+    fn closes(&self, cx: &mut TestAppContext, phase: &str) {
+        step(cx, &self.browser, 400);
+        assert_eq!(
+            crate::sidebar::hover_card::shown_tab(self.browser.window.as_str()),
+            None,
+            "{phase}: the card closes once the pointer stays away"
+        );
+        let mut visual = self.browser.visual(cx);
+        assert!(visual.debug_bounds("tab-hover-card").is_none(), "{phase}");
+    }
+}
+
+#[gpui::test]
+fn a_pointer_that_slips_off_the_tab_and_back_leaves_the_card_alone(cx: &mut TestAppContext) {
+    let open = OpenCard::new(cx);
+    let row = open.row;
+    let inside = point(row.left() + px(3.), row.center().y);
+    for (edge, outside) in [
+        ("the tip", point(row.left() - px(4.), row.center().y)),
+        ("the top", point(row.center().x, row.top() - px(1.))),
+        ("the bottom", point(row.center().x, row.bottom() + px(1.))),
+        (
+            "the card's side",
+            point(row.right() + px(2.), row.center().y),
+        ),
+    ] {
+        for _ in 0..3 {
+            open.move_to(cx, outside);
+            open.stays_solid(cx, 80, edge);
+            open.move_to(cx, inside);
+            open.stays_solid(cx, 100, edge);
+        }
+        open.stays_solid(cx, 1200, edge);
+    }
+    open.move_to(cx, point(row.left() - px(4.), row.center().y));
+    open.closes(cx, "the tip");
+}
+
+#[gpui::test]
+fn a_pointer_that_slips_off_the_card_and_back_leaves_it_alone(cx: &mut TestAppContext) {
+    let open = OpenCard::new(cx);
+    let card = open.card;
+    open.move_to(cx, card.center());
+    open.stays_solid(cx, 300, "on the card");
+    let outside = point(card.center().x, card.bottom() + px(6.));
+    open.move_to(cx, outside);
+    open.stays_solid(cx, 80, "below the card");
+    open.move_to(cx, card.center());
+    open.stays_solid(cx, 300, "back on the card");
+    open.move_to(cx, point(card.left() - px(2.), open.row.center().y));
+    open.stays_solid(cx, 40, "between the card and the tab");
+    open.move_to(cx, open.row.center());
+    open.stays_solid(cx, 1200, "back on the tab");
+    open.move_to(cx, outside);
+    open.closes(cx, "below the card");
+}
+
+#[gpui::test]
+fn a_pointer_that_leaves_the_window_from_the_card_closes_it(cx: &mut TestAppContext) {
+    let open = OpenCard::new(cx);
+    open.move_to(cx, open.card.center());
+    open.stays_solid(cx, 300, "on the card");
+    let mut visual = open.browser.visual(cx);
+    visual.simulate_event(gpui::MouseExitEvent {
+        position: point(open.card.center().x, px(-5.)),
+        pressed_button: None,
+        modifiers: Modifiers::none(),
+    });
+    visual.run_until_parked();
+    open.closes(cx, "out of the window");
+}
+
+#[gpui::test]
+fn a_key_pressed_with_the_pointer_on_the_card_closes_it(cx: &mut TestAppContext) {
+    let open = OpenCard::new(cx);
+    open.move_to(cx, open.card.center());
+    open.stays_solid(cx, 300, "on the card");
+    open.browser.visual(cx).simulate_keystrokes("a");
+    open.closes(cx, "a key press");
+}
+
+#[gpui::test]
+fn crossing_the_next_tab_on_the_way_to_the_card_never_cuts_its_wait_short(cx: &mut TestAppContext) {
+    let open = OpenCard::new(cx);
+    let (row, card) = (open.row, open.card);
+    open.move_to(cx, point(row.center().x + px(12.), row.bottom() + px(4.)));
+    open.stays_solid(cx, 100, "on the next tab");
+    open.move_to(cx, card.center());
+    open.stays_solid(cx, 80, "on the card");
+    let below = point(card.center().x, card.bottom() + px(6.));
+    open.move_to(cx, below);
+    open.stays_solid(cx, 80, "below the card");
+    open.closes(cx, "below the card");
+}

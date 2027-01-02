@@ -1,9 +1,43 @@
-use std::{task::Poll, time::Duration};
+use std::{
+    task::Poll,
+    time::{Duration, Instant},
+};
 
 pub(super) const PRESENT_RETRIES: u32 = 3;
 pub(super) const FRAME_DRAWABLE_WAIT: Duration = Duration::from_micros(1500);
+pub(super) const GLASS_HOLD: Duration = Duration::from_millis(100);
+const GLASS_REPAIR_HOLDS: u32 = 50;
 const COLD_DRAWABLE_WAIT: Duration = Duration::from_millis(17);
 const MAX_STARTUP_DRAWS: u8 = 16;
+
+#[derive(Clone, Copy)]
+pub(super) struct GlassDue {
+    group: u64,
+    hold_until: Instant,
+    repair_until: Instant,
+}
+
+impl GlassDue {
+    pub(super) fn owed(earlier: Option<Self>, group: u64, hold: Duration) -> Self {
+        let now = Instant::now();
+        match earlier {
+            Some(due) if due.group == group || now < due.hold_until => Self { group, ..due },
+            _ => Self {
+                group,
+                hold_until: now + hold,
+                repair_until: now + hold * GLASS_REPAIR_HOLDS,
+            },
+        }
+    }
+
+    pub(super) fn holds_the_frame(&self) -> bool {
+        Instant::now() < self.hold_until
+    }
+
+    pub(super) fn wants_another_frame(&self) -> bool {
+        Instant::now() < self.repair_until
+    }
+}
 
 pub(super) fn frame_drawable_wait(in_live_resize: bool, has_frame_driver: bool) -> Duration {
     if in_live_resize && has_frame_driver {

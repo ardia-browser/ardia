@@ -115,7 +115,7 @@ mod underlay;
 mod visual_effect;
 
 pub(crate) const WINDOW_STATE_IVAR: &CStr = c"windowState";
-use drawable_budget::PRESENT_RETRIES;
+use drawable_budget::{GLASS_HOLD, GlassDue, PRESENT_RETRIES};
 
 static RESTORES_WORKSPACE_AT_LAUNCH_DEFAULT: Once = Once::new();
 
@@ -875,9 +875,14 @@ pub(crate) struct MacWindowState {
     #[cfg(feature = "test-support")]
     frame_fallback_served: u32,
     unpresented_frames: u32,
+    glass_due: Option<GlassDue>,
+    glass_hold: std::time::Duration,
+    held_drawable: Option<frame_drawable::Drawable>,
+    frames_without_glass: u64,
     unavailable_drawables: u64,
     layouts_held_for_present: u64,
     pending_drawable_size: Option<Size<DevicePixels>>,
+    shown_drawable_size: Option<Size<DevicePixels>>,
     zoom_drawable_size: Option<Size<DevicePixels>>,
     link_frames_deferred_for_groups: u64,
     stall_recoveries: u64,
@@ -1561,6 +1566,18 @@ impl MacWindowState {
         }
     }
 
+    fn wants_glass(&self) -> bool {
+        self.glass_due.is_some_and(|due| due.wants_another_frame())
+    }
+
+    fn matches_layer(&self, drawable: &frame_drawable::Drawable) -> bool {
+        let texture = objc2_quartz_core::CAMetalDrawable::texture(&**drawable);
+        self.renderer.layer().is_some_and(|layer| {
+            layer.pixelFormat() == objc2_metal::MTLTexture::pixelFormat(&*texture)
+        }) && self.current_drawable_size(drawable)
+            == drawable_parking::layer_drawable_size(&self.renderer)
+    }
+
     fn is_occlusion_visible(&self) -> bool {
         counts_as_occlusion_visible(
             self.native_window()
@@ -1572,6 +1589,7 @@ impl MacWindowState {
 
     fn park_drawables(&mut self) {
         self.idle_park_task.take();
+        self.held_drawable.take();
         drawable_parking::park_layer(
             &mut self.drawable_parking,
             &mut self.renderer,
@@ -2220,9 +2238,14 @@ impl MacWindow {
                 #[cfg(feature = "test-support")]
                 frame_fallback_served: 0,
                 unpresented_frames: 0,
+                glass_due: None,
+                glass_hold: GLASS_HOLD,
+                held_drawable: None,
+                frames_without_glass: 0,
                 unavailable_drawables: 0,
                 layouts_held_for_present: 0,
                 pending_drawable_size: None,
+                shown_drawable_size: None,
                 zoom_drawable_size: None,
                 link_frames_deferred_for_groups: 0,
                 stall_recoveries: 0,
@@ -2468,6 +2491,7 @@ impl MacWindow {
         let mut this = self.0.lock();
         if this.keeps_drawables_parked() {
             this.unpresented_frames = 0;
+            this.glass_due = None;
             self.place_native_views_unseen(this, scene);
             return false;
         }
@@ -2551,26 +2575,61 @@ impl MacWindow {
             this.pending_material_motion = onset;
             this.renderer.set_presents_with_transaction(true);
         }
+        let held = this
+            .held_drawable
+            .take()
+            .filter(|held| !link_callback && this.matches_layer(held));
         drop(this);
-        let drawable = self.usable_drawable(frame_drawable::next_drawable(&self.0));
+        let drawable = held.map_or_else(
+            || frame_drawable::next_drawable(&self.0),
+            |held| {
+                frame_drawable::FrameDrawable::Acquired(frame_drawable::FrameTarget::Drawable(held))
+            },
+        );
+        let drawable = self.usable_drawable(drawable);
         let composited = if onset && !chrome_transaction {
             composited_groups::Prepared::none()
         } else {
             self.prepare_composited(&groups, &drawable)
         };
         let mut this = self.0.lock();
-        if composited.groups.len() < groups.len()
-            && this.in_frame_callback
-            && this.unpresented_frames < PRESENT_RETRIES
-            && !this.renderer.records_frames()
-            && let Some(size) = this.renderer.supplied_drawable_size()
-            && composited.missing_visible_glass(&groups, size)
-        {
-            this.renderer.set_chrome_transaction(false);
-            this.renderer.set_frame_drawable(None);
-            this.frame_drawable_discarded = true;
-            this.unpresented_frames += 1;
-            return false;
+        let has_drawable = !matches!(drawable, frame_drawable::FrameDrawable::Unavailable);
+        if has_drawable {
+            let missing = this
+                .renderer
+                .supplied_drawable_size()
+                .or_else(|| drawable_parking::layer_drawable_size(&this.renderer))
+                .filter(|_| {
+                    composited.groups.len() < groups.len() && !this.renderer.records_frames()
+                })
+                .and_then(|size| composited.missing_visible_glass(&groups, size));
+            this.glass_due =
+                missing.map(|group| GlassDue::owed(this.glass_due, group, this.glass_hold));
+            let resizes = this
+                .pending_drawable_size
+                .is_some_and(|size| this.shown_drawable_size != Some(size))
+                || this.native_window().inLiveResize();
+            let retries = this.in_frame_callback || (this.draws_a_frame() && !resizes);
+            if retries && this.glass_due.is_some_and(|due| due.holds_the_frame()) {
+                this.renderer.set_chrome_transaction(false);
+                this.renderer.set_frame_drawable(None);
+                this.frame_drawable_discarded |= this.in_frame_callback;
+                this.unpresented_frames = this.unpresented_frames.max(1);
+                if let frame_drawable::FrameDrawable::Acquired(
+                    frame_drawable::FrameTarget::Drawable(acquired),
+                ) = drawable
+                {
+                    this.held_drawable = Some(acquired);
+                }
+                if presents_material_changes && !onset {
+                    this.renderer.set_presents_with_transaction(false);
+                    if restart_link {
+                        this.start_display_link(&self.0);
+                    }
+                }
+                return false;
+            }
+            this.frames_without_glass += u64::from(missing.is_some());
         }
         let draws_into_link_drawable =
             link_callback && matches!(drawable, frame_drawable::FrameDrawable::Supplied);
@@ -2760,7 +2819,9 @@ impl MacWindow {
             this.debug_stall.presented();
             this.fetch_service.presented();
             this.commit_frame_drew |= this.in_commit_frame;
-            this.pending_drawable_size = None;
+            if let Some(size) = this.pending_drawable_size.take() {
+                this.shown_drawable_size = Some(size);
+            }
             crate::fast::anchored_popup::drawn(&this);
             this.unpresented_frames = 0;
             let needs_idle_park = this.note_idle_park_activity();
@@ -4104,11 +4165,13 @@ impl PlatformWindow for MacWindow {
     }
 
     fn awaits_presentation(&self) -> bool {
-        (1..=PRESENT_RETRIES).contains(&self.0.lock().unpresented_frames)
+        let lock = self.0.lock();
+        (1..=PRESENT_RETRIES).contains(&lock.unpresented_frames) || lock.wants_glass()
     }
 
     fn presented_stale_format(&self) -> bool {
-        self.0.lock().renderer.presented_stale_format()
+        let lock = self.0.lock();
+        lock.wants_glass() || lock.renderer.presented_stale_format()
     }
 
     fn films_while_hidden(&self) -> bool {
@@ -4224,6 +4287,7 @@ impl PlatformWindow for MacWindow {
                 "material_change_presents": state.material_change_presents,
                 "transaction_presents_handed_off": state.renderer.transaction_presents_handed_off(),
                 "unpresented_frames": state.unpresented_frames,
+                "frames_without_glass": state.frames_without_glass,
                 "unavailable_drawables": state.unavailable_drawables,
                 "drawable_acquisition_pending": state.drawable_acquisition.is_pending(),
                 "presentation_required": state.commit_request.requested(),
@@ -5037,6 +5101,24 @@ pub(crate) fn hold_drawable_fetches(window: &dyn PlatformWindow) -> Result<Drawa
         test_window_state(window)?
             .lock()
             .drawable_acquisition
+            .hold_fetches(),
+    ))
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn set_glass_hold(window: &dyn PlatformWindow, hold: std::time::Duration) -> Result<()> {
+    test_window_state(window)?.lock().glass_hold = hold;
+    Ok(())
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn hold_group_drawable_fetches(
+    window: &dyn PlatformWindow,
+) -> Result<DrawableFetchHold> {
+    Ok(DrawableFetchHold(
+        test_window_state(window)?
+            .lock()
+            .composited_groups
             .hold_fetches(),
     ))
 }

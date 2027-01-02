@@ -329,13 +329,17 @@ fn present_ready(window_state: &Rc<Mutex<MacWindowState>>) {
         super::after_window_callbacks(window_state, |state| {
             let mut lock = state.lock();
             if let Some(mut callback) = lock.request_frame_callback.take() {
+                lock.in_link_step = true;
                 drop(lock);
                 callback(gpui::RequestFrameOptions {
                     require_presentation: true,
                     signal_source: gpui::FrameRequestSource::NativeCallback,
                     ..Default::default()
                 });
-                state.lock().request_frame_callback = Some(callback);
+                let mut lock = state.lock();
+                lock.in_link_step = false;
+                lock.request_frame_callback = Some(callback);
+                drop(lock);
                 native_views::check_pointer_after_frame(state);
             }
         });

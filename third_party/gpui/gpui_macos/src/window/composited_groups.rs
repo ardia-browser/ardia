@@ -115,15 +115,18 @@ impl Prepared {
         &self,
         groups: &[CompositedGroup],
         window: Size<DevicePixels>,
-    ) -> bool {
-        groups.iter().any(|group| {
-            group.glass.is_some()
-                && PixelRect::covering(group.bounds, window).is_some()
-                && !self
-                    .groups
-                    .iter()
-                    .any(|ready| ready.group.index == group.index)
-        })
+    ) -> Option<u64> {
+        groups
+            .iter()
+            .rfind(|group| {
+                group.glass.is_some()
+                    && PixelRect::covering(group.bounds, window).is_some()
+                    && !self
+                        .groups
+                        .iter()
+                        .any(|ready| ready.group.index == group.index)
+            })
+            .map(|group| group.key)
     }
 
     fn keep_paint_order(&mut self, groups: &[CompositedGroup]) {
@@ -974,9 +977,18 @@ pub(super) struct CompositedHost {
     preparations: u64,
     shown: u64,
     torn_down: u64,
+    #[cfg(feature = "test-support")]
+    gate: super::frame_drawable::FetchGate,
 }
 
 impl CompositedHost {
+    #[cfg(feature = "test-support")]
+    pub(super) fn hold_fetches(&self) -> super::frame_drawable::FetchGate {
+        self.cancel_prefetch();
+        self.gate.hold();
+        self.gate.clone()
+    }
+
     pub(super) fn set_deadline(&self, deadline: Instant) {
         self.deadline.set(Some(deadline));
     }
@@ -1069,6 +1081,12 @@ impl CompositedHost {
                 Some(index) => &incoming[index],
                 None => {
                     incoming.push(CompositedLayer::new(group.key, main, group.glass.is_some()));
+                    #[cfg(feature = "test-support")]
+                    incoming
+                        .last_mut()
+                        .unwrap()
+                        .acquisition
+                        .share_gate(&self.gate);
                     incoming.last().unwrap()
                 }
             };
@@ -1181,6 +1199,8 @@ impl CompositedHost {
                     }
                 };
                 self.layers[index].prepared = preparation;
+                #[cfg(feature = "test-support")]
+                self.layers[index].acquisition.share_gate(&self.gate);
                 let surface = &self.layers[index];
                 let layer = &surface.layer;
                 if layer.presentsWithTransaction() != like.presentsWithTransaction() {
@@ -1419,17 +1439,33 @@ mod tests {
         let mut plain = group.clone();
         plain.glass = None;
         plain.index = 1;
-        assert!(!prepared.missing_visible_glass(std::slice::from_ref(&plain), window));
-        assert!(!prepared.missing_visible_glass(
-            std::slice::from_ref(&group),
-            size(DevicePixels(10), DevicePixels(10))
-        ));
-        assert!(prepared.missing_visible_glass(std::slice::from_ref(&group), window));
+        assert!(
+            prepared
+                .missing_visible_glass(std::slice::from_ref(&plain), window)
+                .is_none()
+        );
+        assert!(
+            prepared
+                .missing_visible_glass(
+                    std::slice::from_ref(&group),
+                    size(DevicePixels(10), DevicePixels(10))
+                )
+                .is_none()
+        );
+        assert!(
+            prepared
+                .missing_visible_glass(std::slice::from_ref(&group), window)
+                .is_some()
+        );
         prepared.groups.push(PreparedGroup {
             group: group.clone(),
             pixels: PixelRect::covering(group.bounds, window).unwrap(),
         });
-        assert!(!prepared.missing_visible_glass(&[group, plain], window));
+        assert!(
+            prepared
+                .missing_visible_glass(&[group, plain], window)
+                .is_none()
+        );
     }
 
     #[test]
@@ -1678,12 +1714,15 @@ mod tests {
         both.groups.extend([ready(&glass), ready(&page)]);
         both.keep_paint_order(&groups);
         assert_eq!(both.groups.len(), 2);
-        assert!(!both.missing_visible_glass(&groups, window));
+        assert_eq!(both.missing_visible_glass(&groups, window), None);
         let mut without_page = Prepared::none();
         without_page.groups.push(ready(&glass));
         without_page.keep_paint_order(&groups);
         assert!(without_page.groups.is_empty(), "glass would cover the page");
-        assert!(without_page.missing_visible_glass(&groups, window));
+        assert_eq!(
+            without_page.missing_visible_glass(&groups, window),
+            Some(glass.key)
+        );
     }
 
     #[test]

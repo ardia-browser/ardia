@@ -175,7 +175,7 @@ fn a_hover_timer_that_fires_after_close_leaves_nothing_behind(cx: &mut TestAppCo
     let wait = std::time::Duration::from_millis(
         theme::motion::HOVER_CARD_DELAY_MS
             + theme::motion::HOVER_CARD_FADE_MS
-            + theme::motion::HOVER_CARD_LEAVE_TOWARD_MS
+            + theme::motion::HOVER_CARD_LEAVE_MS
             + 500,
     );
     cx.executor().advance_clock(wait);

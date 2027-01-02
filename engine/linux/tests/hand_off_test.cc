@@ -41,8 +41,12 @@ class ScriptedPacer final : public hand_off::Pacer {
   Strings events;
   std::function<void()> on_sleep;
   std::function<void()> on_poll;
+  std::function<void()> on_now;
 
-  int64_t Now() override { return now; }
+  int64_t Now() override {
+    if (on_now) on_now();
+    return now;
+  }
 
   void Sleep(int64_t milliseconds) override {
     events.push_back("sleep");
@@ -231,6 +235,14 @@ hand_off::Holder Me() {
   return [] { return std::optional<pid_t>(getpid()); };
 }
 
+std::string Lost(const std::string& directory,
+                 const std::string& sent,
+                 const std::string& why,
+                 const std::string& effect) {
+  return "Ardia hand-off: Another Ardia (pid " + std::to_string(getpid()) + ") using " + directory + " " + sent +
+         (StartsWith(sent, "was asked") ? ", but " : ", because ") + why + ", so " + effect + " before trying again.";
+}
+
 void EngineLock(const std::string& directory) {
   const std::string folder = directory + "/new/data";
   ScriptedPacer pacer;
@@ -369,7 +381,9 @@ void WebLinksOnly(const std::string& directory) {
     clock.on_poll = [&] { receiver.Pump(); };
     const auto unconfirmed = hand_off::HandOffWebLinksOnly(folder, valid, {}, clock);
     assert(unconfirmed.verdict == hand_off::Verdict::kFailed);
-    assert(Has(unconfirmed.err, hang_up ? "hung up" : "didn't answer"));
+    assert(unconfirmed.err == Lost(folder, "didn't confirm 2 links", hang_up ? "it hung up before it answered"
+                                                                       : "it didn't answer within 15 seconds",
+                                   "those links may have opened. Check which links opened"));
     assert((receiver.lines == Strings{hand_off::OpenUrlsRequest(1, {"HTTPS://a/", "hTtP://b/Two"})}));
   }
 }
@@ -768,7 +782,8 @@ void Invalid(const std::string& directory) {
     Running running(folder, Mine());
     running.server.answer = [reply](const std::string&, size_t) { return reply; };
     const hand_off::Outcome outcome = running.HandOff({"https://a/", "https://b/"});
-    assert(outcome.err == Refusal(folder, "it sent an invalid reply"));
+    assert(outcome.err == Lost(folder, "didn't confirm 2 links", "it sent an invalid reply",
+                               "those links may have opened. Check which links opened"));
     assert(running.server.lines.size() == 1);
   }
   Running deepest(directory + "/deepest", Mine());
@@ -783,7 +798,8 @@ void HungUp(const std::string& directory) {
   Running running(directory, Mine());
   running.server.hang_up = true;
   const hand_off::Outcome outcome = running.HandOff({"https://a/", "https://b/"});
-  assert(outcome.err == Refusal(directory, "it hung up before it answered"));
+  assert(outcome.err == Lost(directory, "didn't confirm 2 links", "it hung up before it answered",
+                             "those links may have opened. Check which links opened"));
   assert(running.server.lines.size() == 1);
 }
 
@@ -821,7 +837,8 @@ void NeverAnswers(const std::string& directory) {
   Running running(directory, Mine());
   running.server.answer = nullptr;
   const hand_off::Outcome outcome = running.HandOff({"https://a/", "https://b/"});
-  assert(outcome.err == Refusal(directory, "it didn't answer within 15 seconds"));
+  assert(outcome.err == Lost(directory, "didn't confirm 2 links", "it didn't answer within 15 seconds",
+                             "those links may have opened. Check which links opened"));
   assert(running.pacer.now == kStart + hand_off::kGraceMilliseconds + hand_off::kWaitMilliseconds);
   assert(running.pacer.sleeps == 0);
   assert(running.server.lines.size() == 1);
@@ -844,7 +861,8 @@ void Fragments(const std::string& directory, int64_t step, bool in_time) {
     assert(outcome.verdict == hand_off::Verdict::kHandedOff);
     assert(next == fragments.size());
   } else {
-    assert(outcome.err == Refusal(directory, "it didn't answer within 15 seconds"));
+    assert(outcome.err == Lost(directory, "didn't confirm the link", "it didn't answer within 15 seconds",
+                               "the link may have opened. Check whether it opened"));
     assert(next == 3);
     assert(running.pacer.now == kStart + 3 * step);
   }
@@ -878,6 +896,278 @@ void SecondLinkDeadline(const std::string& directory) {
                                      "within 15 seconds.");
     }
   }
+}
+
+void NothingOpened(const std::string& directory) {
+  const std::vector<std::pair<std::string, bool>> replies = {
+      {"", true}, {",\"links\":0", true}, {",\"links\":2", false}, {",\"links\":-1", false}, {",\"links\":\"0\"", false}};
+  for (size_t index = 0; index < replies.size(); ++index) {
+    const auto& [links, settled] = replies[index];
+    const std::string folder = directory + "/" + std::to_string(index);
+    Running running(folder, Mine());
+    running.server.answer = [&links](const std::string&, size_t) {
+      return "{\"id\":1,\"result\":{\"opened\":false" + links + "}}\n";
+    };
+    assert(running.HandOff({"https://a/", "mailto:a@b.c"}).err ==
+           (settled ? Refusal(folder, "it sent an invalid reply")
+                    : Lost(folder, "didn't confirm 2 links for a new window", "it sent an invalid reply",
+                           "those links may have opened. Check which links opened")));
+  }
+}
+
+void ShrinkSendBuffers() {
+  const int small_buffer = 4096;
+  for (int fd = 3; fd < 64; ++fd) setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &small_buffer, sizeof(small_buffer));
+}
+
+void PartlyWritten(const std::string& directory) {
+  const Strings urls(30, "https://a/" + std::string(32700, 'a'));
+  Strings web_links = {"ardia", "--ardia-hand-off-only"};
+  web_links.insert(web_links.end(), urls.begin(), urls.end());
+  const size_t whole = hand_off::OpenUrlsRequest(1, urls).size();
+  assert(whole < hand_off::kLineLimit);
+  for (const bool only : {false, true}) {
+    for (const bool hang_up : {false, true}) {
+      const std::string folder = Made(directory + (only ? "/only" : "/launch") + (hang_up ? "-hung-up" : "-timeout"));
+      std::string received;
+      hand_off::Descriptor peer;
+      const auto take = [&](int listener) {
+        if (!peer.valid()) peer = hand_off::Descriptor(accept4(listener, nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK));
+        assert(peer.valid());
+        char chunk[4096];
+        for (ssize_t count; (count = recv(peer.get(), chunk, sizeof(chunk), 0)) > 0;) {
+          received.append(chunk, static_cast<size_t>(count));
+        }
+      };
+      hand_off::Outcome outcome;
+      if (only) {
+        const hand_off::Descriptor owner = HoldExclusive(folder + "/ardia.lock", Mine());
+        Server server(folder + "/ArdiaControl.sock", 8);
+        ScriptedPacer pacer;
+        pacer.on_now = ShrinkSendBuffers;
+        if (hang_up) {
+          pacer.on_poll = [&] {
+            take(server.listener());
+            peer = hand_off::Descriptor();
+          };
+        }
+        outcome = hand_off::HandOffWebLinksOnly(folder, web_links, {}, pacer);
+        if (!hang_up) take(server.listener());
+      } else {
+        Running running(folder, Mine());
+        running.pacer.on_now = ShrinkSendBuffers;
+        running.pacer.on_poll = [&] {
+          if (!hang_up) return;
+          take(running.server.listener());
+          peer = hand_off::Descriptor();
+        };
+        outcome = running.HandOff(urls);
+        if (!hang_up) take(running.server.listener());
+      }
+      assert(!received.empty() && received.size() < whole && !Has(received, "\n"));
+      assert(outcome.verdict == hand_off::Verdict::kFailed);
+      assert(outcome.err == Refusal(folder, hang_up ? "it hung up before it answered"
+                                            : only  ? "it didn't take the links within 15 seconds"
+                                                    : "it didn't take the links within 3 seconds"));
+    }
+  }
+}
+
+enum class Ending { kHungUp, kSilent, kInvalid, kTooLong, kLate, kRefused, kClosed, kNotOpened };
+
+void Unconfirmed(const std::string& directory) {
+  struct Route {
+    std::string name;
+    Strings urls;
+    Strings argv;
+    size_t answered;
+    std::string sent;
+    std::string effect;
+  };
+  const std::string one = "the link may have opened. Check whether it opened";
+  const std::string that = "that link may have opened. Check which links opened";
+  const std::string those = "those links may have opened. Check which links opened";
+  const std::string window = "the window may have opened. Check for it";
+  const Strings huge(3, "https://a/" + std::string(ardia::linux_open_urls::kUrlBytes - 20, 'a'));
+  Strings long_batch;
+  for (int copies = 0; copies < 12; ++copies) long_batch.insert(long_batch.end(), huge.begin(), huge.end());
+  const std::vector<Route> routes = {
+      {"one", {"https://a/"}, {"ardia"}, 0, "didn't confirm the link", one},
+      {"batch", {"https://a/", "https://b/"}, {"ardia"}, 0, "didn't confirm 2 links", those},
+      {"capped", Strings(70, "https://a/"), {"ardia"}, 0, "didn't confirm 64 of 70 links", those},
+      {"unread", {"https://a/", ""}, {"ardia"}, 0, "didn't confirm 1 of 2 links", that},
+      {"long", long_batch, {"ardia"}, 0, "didn't confirm 1 of 36 links", that},
+      {"older-first", {"https://a/", "https://b/", "https://c/"}, {"ardia"}, 1, "didn't confirm 1 of 3 links", that},
+      {"older-second", {"https://a/", "https://b/", "https://c/"}, {"ardia"}, 2,
+       "accepted 1 of 3 links but didn't confirm 1 more", "that link may have opened too. Check which links opened"},
+      {"bare", {}, {"ardia"}, 0, "was asked for a new window", window},
+      {"private", {}, {"ardia", "--incognito"}, 0, "was asked for a new private window", window},
+      {"unread-window", {""}, {"ardia", "--new-window"}, 0, "was asked for a new window", window},
+      {"private-link", {"https://a/"}, {"ardia", "--incognito"}, 0,
+       "didn't confirm the link for a new private window", one},
+      {"window-links", {"https://a/", "mailto:a@b.c"}, {"ardia"}, 0, "didn't confirm 2 links for a new window", those},
+      {"window-some", {"mailto:a@b.c", ""}, {"ardia"}, 0, "didn't confirm 1 of 2 links for a new window", that},
+      {"older-window", {"https://a/", "mailto:a@b.c"}, {"ardia"}, 1, "didn't confirm 1 of 2 links", that},
+  };
+  const std::vector<std::pair<Ending, std::string>> endings = {
+      {Ending::kHungUp, "it hung up before it answered"},
+      {Ending::kSilent, "it didn't answer within 15 seconds"},
+      {Ending::kInvalid, "it sent an invalid reply"},
+      {Ending::kTooLong, "it sent a reply longer than 1 MiB"},
+      {Ending::kLate, "it didn't answer in time"},
+      {Ending::kRefused, ""},
+      {Ending::kClosed, ""},
+      {Ending::kNotOpened, ""},
+  };
+  for (const Route& route : routes) {
+    for (const auto& [ending, why] : endings) {
+      if (ending == Ending::kLate && route.name.starts_with("older-") && route.urls.size() > 2) continue;
+      if (ending == Ending::kLate && route.name == "long") continue;
+      const std::string folder = directory + "/" + route.name + "-" + std::to_string(static_cast<int>(ending));
+      Running running(folder, Mine());
+      size_t flooded = 0;
+      running.pacer.on_poll = [&] {
+        if (ending == Ending::kHungUp && running.server.lines.size() == route.answered) running.server.hang_up = true;
+        running.server.Pump();
+        if (ending == Ending::kTooLong && running.server.lines.size() > route.answered &&
+            flooded <= hand_off::kLineLimit) {
+          running.server.Send(std::string(4096, 'x'));
+          flooded += 4096;
+        }
+      };
+      running.server.answer = [&](const std::string& line, size_t index) -> std::string {
+        if (index <= route.answered) return BeforeBatches(line, index);
+        const std::string id = std::to_string(index);
+        switch (ending) {
+          case Ending::kHungUp:
+          case Ending::kSilent:
+          case Ending::kTooLong:
+            return "";
+          case Ending::kInvalid:
+            return "not json\n";
+          case Ending::kLate:
+            return "{\"id\":" + id + ",\"error\":{\"code\":\"failed\",\"message\":\"" +
+                   "Ardia didn't answer in time; the request may still run.\"}}\n";
+          case Ending::kRefused:
+            return "{\"id\":" + id + ",\"error\":{\"code\":\"failed\",\"message\":\"Not now.\"}}\n";
+          case Ending::kClosed:
+            return "{\"id\":null,\"error\":{\"code\":\"refused\",\"message\":\"Too many programs\"}}\n";
+          case Ending::kNotOpened:
+            return BatchSize(line) > 0 ? OpenedCount(index, 0) : "{\"id\":" + id + ",\"result\":{\"opened\":false}}\n";
+        }
+        return "";
+      };
+      const hand_off::Outcome outcome = running.HandOff(route.urls, route.argv);
+      assert(outcome.verdict == hand_off::Verdict::kFailed && outcome.out.empty());
+      assert(!Has(outcome.err, "\n"));
+      if (why.empty()) {
+        assert(!Has(outcome.err, "may have opened") && !Has(outcome.err, "trying again"));
+      } else {
+        assert(outcome.err == Lost(folder, route.sent, why, route.effect));
+        assert(running.server.lines.size() == route.answered + 1);
+      }
+    }
+  }
+  const std::string folder = directory + "/late-one-by-one";
+  Running running(folder, Mine());
+  running.server.answer = [](const std::string& line, size_t index) {
+    if (index == 2 || index == 4) {
+      return "{\"id\":" + std::to_string(index) + ",\"error\":{\"code\":\"failed\",\"message\":\"" +
+             std::string(hand_off::kNoAnswerInTime) + "\"}}\n";
+    }
+    return BeforeBatches(line, index);
+  };
+  assert(running.HandOff({"https://a/", "https://b/", "https://c/"}).err ==
+         Lost(folder, "accepted 1 of 3 links but didn't confirm 2 more", "it didn't answer in time",
+              "those links may have opened too. Check which links opened"));
+  assert(running.server.lines.size() == 4);
+  for (const std::string& id : {"3"s, "null"s}) {
+    const std::string refusing = directory + "/late-then-refused-" + id;
+    Running later(refusing, Mine());
+    later.server.answer = [&id](const std::string& line, size_t index) {
+      if (index == 2) {
+        return "{\"id\":2,\"error\":{\"code\":\"failed\",\"message\":\"" +
+               std::string(hand_off::kNoAnswerInTime) + "\"}}\n";
+      }
+      if (index == 3) return "{\"id\":" + id + ",\"error\":{\"code\":\"refused\",\"message\":\"Not now.\"}}\n";
+      return BeforeBatches(line, index);
+    };
+    assert(later.HandOff({"https://a/", "https://b/"}).err ==
+           Lost(refusing, "didn't confirm 1 of 2 links", "it didn't answer in time",
+                "that link may have opened. Check which links opened"));
+    assert(later.server.lines.size() == 3);
+  }
+  const std::string mixed = directory + "/late-then-lost";
+  Running lost(mixed, Mine());
+  lost.server.answer = [&lost](const std::string& line, size_t index) {
+    if (index != 2) return BeforeBatches(line, index);
+    lost.server.hang_up = true;
+    return "{\"id\":2,\"error\":{\"code\":\"failed\",\"message\":\"" + std::string(hand_off::kNoAnswerInTime) + "\"}}\n";
+  };
+  assert(lost.HandOff({"https://a/", "https://b/", "https://c/"}).err ==
+         Lost(mixed, "didn't confirm 2 of 3 links", "it didn't answer in time, then it hung up before it answered",
+              "those links may have opened. Check which links opened"));
+  assert(lost.server.lines.size() == 3);
+}
+
+void UnconfirmedInGrace(const std::string& directory) {
+  for (const bool earlier : {false, true}) {
+    for (const bool hang_up : {true, false}) {
+      const std::string data = Made(directory + (earlier ? "/earlier" : "/engine") + (hang_up ? "-hung-up" : "-silent"));
+      const std::string path = data + (earlier ? "/ardia.lock" : "/ardia-engine.lock");
+      hand_off::Descriptor held = HoldExclusive(path, Mine());
+      Server server(data + "/ArdiaControl.sock", 8);
+      server.hang_up = hang_up;
+      hand_off::EngineLock lock;
+      if (!earlier) assert(hand_off::ClaimEngine(data, &lock).verdict == hand_off::Verdict::kContinue);
+      ScriptedPacer pacer;
+      bool broken = false;
+      pacer.on_poll = [&] {
+        server.Pump();
+        if (server.lines.empty() || broken) return;
+        broken = true;
+        struct stat wanted = {};
+        assert(stat(path.c_str(), &wanted) == 0);
+        const hand_off::Descriptor unlockable(open(path.c_str(), O_PATH | O_CLOEXEC));
+        for (int fd = 3; fd < 256; ++fd) {
+          struct stat info = {};
+          if (fd == held.get() || fd == unlockable.get() || fstat(fd, &info) != 0) continue;
+          if (info.st_dev == wanted.st_dev && info.st_ino == wanted.st_ino) {
+            assert(dup3(unlockable.get(), fd, O_CLOEXEC) == fd);
+          }
+        }
+      };
+      const hand_off::Launch launch = LaunchFor(data, {"https://a/"});
+      const hand_off::Outcome outcome = earlier
+                                            ? hand_off::HandOffToEarlier(launch, pacer, [] {}, true)
+                                            : hand_off::HandOffAfterSingleton(launch, pacer, &lock, [] {});
+      assert(outcome.verdict == hand_off::Verdict::kFailed);
+      assert(StartsWith(outcome.err, "Ardia hand-off: Ardia didn't start because it couldn't lock " + path));
+      assert(outcome.err.ends_with(" using " + data + " didn't confirm the link, because " +
+                                   (hang_up ? "it hung up before it answered" : "this launch stopped before it answered") +
+                                   ", so the link may have opened. Check whether it opened before trying again."));
+      assert(server.lines.size() == 1);
+    }
+  }
+  const std::string data = Made(directory + "/profile");
+  std::optional<hand_off::Descriptor> engine(HoldExclusive(data + "/ardia-engine.lock", Mine()));
+  hand_off::Descriptor profile = HoldExclusive(data + "/ardia-profile.lock", Mine());
+  Server server(data + "/ArdiaControl.sock", 8);
+  server.hang_up = true;
+  hand_off::EngineLock lock;
+  assert(hand_off::ClaimLocks(data, data, &lock).verdict == hand_off::Verdict::kContinue);
+  assert(lock.profile.fd.valid() && !lock.profile.ours && !lock.ours);
+  ScriptedPacer pacer;
+  pacer.on_poll = [&] { server.Pump(); };
+  pacer.on_sleep = [&] {
+    if (pacer.sleeps == 2) engine.reset();
+  };
+  const hand_off::Outcome outcome =
+      hand_off::HandOffAfterSingleton(LaunchFor(data, {"https://a/"}), pacer, &lock, [] {});
+  assert(outcome.verdict == hand_off::Verdict::kFailed);
+  assert(outcome.err == Lost(data, "didn't confirm the link", "it hung up before it answered",
+                             "the link may have opened. Check whether it opened"));
+  assert(server.lines.size() == 1);
 }
 
 enum class BlockedWrite { kUnsent, kPartial, kPollError };
@@ -2552,6 +2842,14 @@ int main(int argc, char** argv) {
     HungUp(directory);
   } else if (scenario == "saturated") {
     Saturated(directory);
+  } else if (scenario == "nothing-opened") {
+    NothingOpened(directory);
+  } else if (scenario == "partly-written") {
+    PartlyWritten(directory);
+  } else if (scenario == "unconfirmed") {
+    Unconfirmed(directory);
+  } else if (scenario == "unconfirmed-in-grace") {
+    UnconfirmedInGrace(directory);
   } else if (scenario == "never-answers") {
     NeverAnswers(directory);
   } else if (scenario == "slow-fragments") {

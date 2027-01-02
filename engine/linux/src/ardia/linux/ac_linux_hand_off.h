@@ -27,6 +27,8 @@ inline constexpr std::string_view kProfileOwnerName = "ardia-profile-owner";
 inline constexpr std::string_view kChromiumBrowserName = "chrome";
 inline constexpr std::string_view kBrowserName = "ardia";
 inline constexpr std::string_view kLaunchOnlyRefusal = "This connection can only open links.";
+inline constexpr std::string_view kNoAnswerInTime =
+    "Ardia didn't answer in time; the request may still run.";
 inline constexpr size_t kLineLimit = 1024 * 1024;
 inline constexpr size_t kJsonDepth = 32;
 inline constexpr int64_t kWaitMilliseconds = 15000;
@@ -138,6 +140,8 @@ Reach ReachSocket(const std::string& socket_path,
 
 struct Sent {
   size_t opened = 0;
+  size_t unconfirmed = 0;
+  std::string unsettled;
   std::string problem;
 };
 

@@ -387,6 +387,10 @@ impl AppCoordinator {
             BridgeCommand::App(Command::ReturnToPinnedUrl) => {
                 act(Action::ReturnToPinnedUrl { tab: need_tab()? })
             }
+            BridgeCommand::App(Command::ReplacePinnedUrl) => act(Action::SetPinnedUrl {
+                tab: need_tab()?,
+                url: None,
+            }),
             BridgeCommand::App(cmd @ (Command::MoveTabDown | Command::MoveTabUp)) => {
                 let window = need_window()?;
                 let tab = need_tab()?;

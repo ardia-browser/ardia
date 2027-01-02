@@ -1171,6 +1171,17 @@ impl WaylandClientState {
         self.keyboard_left();
     }
 
+    fn activation_context(&self) -> Option<ActivationContext> {
+        self.serial_tracker.activation_context([
+            self.keyboard_focused_window
+                .as_ref()
+                .map(WaylandWindowStatePtr::surface_id),
+            self.mouse_focused_window
+                .as_ref()
+                .map(WaylandWindowStatePtr::surface_id),
+        ])
+    }
+
     fn keyboard_left(&mut self) {
         let left = self.keyboard_focused_window.take();
         self.enter_token.take();
@@ -1412,11 +1423,7 @@ impl WaylandClientStatePtr {
     }
 
     pub fn activation_context(&self) -> Option<ActivationContext> {
-        self.0
-            .upgrade()?
-            .borrow()
-            .serial_tracker
-            .activation_context()
+        self.0.upgrade()?.borrow().activation_context()
     }
 
     pub fn start_tab_drag(
@@ -2927,10 +2934,9 @@ impl WaylandConnection {
 
     pub(crate) fn open_uri(&self, uri: &str) {
         let state = self.0.borrow();
-        if let (Some(activation), Some(context)) = (
-            state.globals.activation.clone(),
-            state.serial_tracker.activation_context(),
-        ) {
+        if let (Some(activation), Some(context)) =
+            (state.globals.activation.clone(), state.activation_context())
+        {
             let token = activation
                 .get_activation_token(&state.globals.qh, PendingActivation::Uri(uri.to_string()));
             if let Some(seat) = state.globals.seat.get() {
@@ -2946,10 +2952,9 @@ impl WaylandConnection {
 
     pub(crate) fn reveal_path(&self, path: PathBuf) {
         let state = self.0.borrow();
-        if let (Some(activation), Some(context)) = (
-            state.globals.activation.clone(),
-            state.serial_tracker.activation_context(),
-        ) {
+        if let (Some(activation), Some(context)) =
+            (state.globals.activation.clone(), state.activation_context())
+        {
             let token =
                 activation.get_activation_token(&state.globals.qh, PendingActivation::Path(path));
             if let Some(seat) = state.globals.seat.get() {
@@ -5136,6 +5141,51 @@ mod tests {
         connection.flush().unwrap();
         assert!(!scale.is_alive());
         assert_eq!(requests_sent(&mut server), destroyed);
+    }
+
+    #[test]
+    fn activation_uses_only_a_press_on_a_still_focused_surface() {
+        let (client, _server) = UnixStream::pair().unwrap();
+        let connection = Connection::from_socket(client).unwrap();
+        let queue = connection.new_event_queue::<SeatProbe>();
+        let qh = queue.handle();
+        let registry = connection.display().get_registry(&qh, ());
+        let compositor: wl_compositor::WlCompositor = registry.bind(1, 1, &qh, ());
+        let first = compositor.create_surface(&qh, ());
+        let second = compositor.create_surface(&qh, ());
+        let surfaces = [None, Some(&first), Some(&second)];
+
+        for kind in [SerialKind::KeyPress, SerialKind::MousePress] {
+            let mut tracker = SerialTracker::new();
+            tracker.update_with_focused_surface(kind, 42, Some(first.clone()));
+            for keyboard in surfaces {
+                for pointer in surfaces {
+                    let context = tracker.activation_context(
+                        [keyboard, pointer].map(|surface| surface.map(Proxy::id)),
+                    );
+                    let focused = keyboard == Some(&first) || pointer == Some(&first);
+                    assert_eq!(context.is_some(), focused, "{keyboard:?} {pointer:?}");
+                    if let Some(context) = context {
+                        assert_eq!(context.serial.as_raw(), 42);
+                        assert_eq!(context.requesting_surface, first);
+                    }
+                    assert_eq!(tracker.selection_serial().unwrap().as_raw(), 42);
+                }
+            }
+            tracker.update_with_focused_surface(SerialKind::KeyPress, 43, Some(second.clone()));
+            assert!(
+                tracker
+                    .activation_context([Some(first.id()), None])
+                    .is_none()
+            );
+            assert_eq!(tracker.selection_serial().unwrap().as_raw(), 43);
+        }
+
+        let mut tracker = SerialTracker::new();
+        tracker.update_with_focused_surface(SerialKind::MousePress, 44, Some(first.clone()));
+        let focused = [None, Some(first.id())];
+        first.destroy();
+        assert!(tracker.activation_context(focused).is_none());
     }
 
     #[test]

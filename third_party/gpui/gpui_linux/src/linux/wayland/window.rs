@@ -1768,6 +1768,10 @@ impl WaylandWindowStatePtr {
         self.state.borrow().handle
     }
 
+    pub(super) fn surface_id(&self) -> ObjectId {
+        self.native_views.parent_surface()
+    }
+
     pub fn surface(&self) -> wl_surface::WlSurface {
         self.state.borrow().surface.clone()
     }

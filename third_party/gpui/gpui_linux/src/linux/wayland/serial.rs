@@ -1,4 +1,5 @@
 use collections::HashMap;
+use wayland_backend::client::ObjectId;
 use wayland_client::{Proxy, protocol::wl_surface};
 
 #[derive(Debug, Hash, PartialEq, Eq)]
@@ -93,13 +94,12 @@ impl SerialTracker {
             .map(|press| SelectionSerial(press.serial))
     }
 
-    /// Returns the latest press if a still-alive surface had focus when it arrived.
-    pub fn activation_context(&self) -> Option<ActivationContext> {
+    pub fn activation_context(&self, focused: [Option<ObjectId>; 2]) -> Option<ActivationContext> {
         let press = self.latest_press.as_ref()?;
         let surface = press
             .focused_surface
             .as_ref()
-            .filter(|surface| surface.is_alive())?;
+            .filter(|surface| surface.is_alive() && focused.contains(&Some(surface.id())))?;
         Some(ActivationContext {
             serial: press.serial,
             requesting_surface: surface.clone(),

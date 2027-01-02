@@ -12,6 +12,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const repoFile = (path) => readFileSync(join(root, path), "utf8");
 const MAIN = "a".repeat(40);
 const OLD = "b".repeat(40);
+const REBASED = "c".repeat(40);
 const V4 = "0.2.53-nightly.4";
 const V5 = "0.2.53-nightly.5";
 const NOTES = `apps/site/src/content/release-notes/${V5}.md`;
@@ -29,7 +30,7 @@ function world(changes = {}) {
   const w = {
     main: MAIN, head: MAIN, mainVersion: V5, mainBuild: 171, published: [V4], pulls: [], runs: [], gpui: { id: 5, status: "completed", conclusion: "success", sha: MAIN },
     keys: "published", artifacts: [{ id: 900, expired: false }], jobs: [{ name: "build", conclusion: "success" }], plan: [{ status: 0, stdout: "", stderr: "" }],
-    cask: V5, pins: V5, feed: V5, page: 200, bench: { user: "barreloflube", builds: 0, free: 66, load: 1.2, minutes: 500 }, bumpBody: "Closes #3", notesBody: "", writers: {}, onMain: "", items: {}, queued: 3, issue: "open", shallow: "false", hidden: [], deploys: [{ id: 70, status: "completed", conclusion: "success", sha: MAIN }], siteJob: "success", feeds: {},
+    cask: V5, pins: V5, feed: V5, page: 200, bench: { user: "barreloflube", builds: 0, free: 66, load: 1.2, minutes: 500 }, bumpBody: "Closes #3", notesBody: "", writers: {}, onMain: "", items: {}, commitPulls: {}, queued: 3, issue: "open", shallow: "false", hidden: [], deploys: [{ id: 70, status: "completed", conclusion: "success", sha: MAIN }], siteJob: "success", feeds: {},
     assets: { [V4]: filesOf(V4), [V5]: filesOf(V5) }, dirty: "", changedFiles: "", preflight: { status: 0, stderr: "" }, exits: {}, github: () => null, lane: { mode: "normal" }, ...changes,
     files: { "version.env": versionEnv(V5, 171), [NOTES]: "---\ndate: 2026-12-22\nheadline: Fine.\n---\n\n## Fixed\n\n- **It works.**\n", ...changes.files },
   };
@@ -49,7 +50,10 @@ function world(changes = {}) {
     if (line.includes("/pulls?state=open")) return lines(w.pulls.map((pull) => ({ title: "", ...pull })));
     if (line.includes("/pulls/12 ")) return lines([{ body: w.bumpBody }]);
     if (line.includes("/pulls/13 ")) return lines([{ body: w.notesBody }]);
+    const [, sha] = /\/commits\/(\w+)\/pulls /.exec(line) ?? [];
+    if (sha) return lines(w.commitPulls[sha] ?? []);
     const [, pull, commits] = /\/pulls\/(\d+)(\/commits\S*)? /.exec(line) ?? [];
+    if (pull && line.includes("merge_commit_sha")) return w.items[pull] && w.items[pull].pull !== false ? lines([{ title: "A fix", state: "open", merged: false, commit: null, ...w.items[pull] }]) : { status: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" };
     if (pull) return commits ? lines([]) : w.writers[pull] ? lines([{ title: "A fix", body: "", ...w.writers[pull] }]) : { status: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" };
     if (/\/issues\/\d+ --jq \{state\}$/.test(line)) return lines([{ state: w.issue }]);
     if (line.includes("/actions/runs?status=queued")) return lines([w.queued]);
@@ -57,8 +61,6 @@ function world(changes = {}) {
     if (line.includes('select(.name == "site / deploy"')) return lines(w.siteJob ? [{ conclusion: w.siteJob }] : []);
     const status = /release\.yml\/runs\?status=(\w+)/.exec(line)?.[1];
     if (status) return lines([...w.runs, ...w.hidden].filter((run) => run.status === status));
-    const item = /\/issues\/(\d+) /.exec(line)?.[1];
-    if (item) return w.items[item] ? lines([{ title: "A fix", state: "open", pull: true, merged: false, ...w.items[item] }]) : { status: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" };
     if (line.includes("workflows/release.yml/runs")) return lines(w.runs);
     if (line.includes("workflows/ci.yml/runs")) return lines(w.gpui ? [w.gpui] : []);
     if (line.includes("/artifacts?name=macos-arm64")) return lines(w.artifacts);
@@ -80,7 +82,7 @@ function world(changes = {}) {
       reads.push(line);
       const reply = argv[0] === "gh" ? answer(line) : null;
       if (reply) return reply;
-      if (w.log && line.startsWith("git log ") && argv.includes("--format=%s")) return ok(w.log(argv.slice(1)));
+      if (w.log && line.startsWith("git log ") && argv.some((arg) => /^--format=%H(?:%n| )%s$/.test(arg))) return ok(w.log(argv.slice(1)));
       if (line === `git cat-file -e ${w.main}^{commit}`) return ok();
       if (line === "git rev-parse HEAD") return ok(w.head);
       if (line === "git rev-parse --is-shallow-repository") return ok(w.shallow);
@@ -88,8 +90,8 @@ function world(changes = {}) {
       if (line.startsWith(`git merge-base --is-ancestor ${MAIN} `)) return { status: line.endsWith(MAIN) ? 0 : 1, stdout: "", stderr: "" };
       if (argv[0] === "ssh") return w.bench ? ok(`${Object.values(w.bench).join("\n")}\n`) : { status: 255, stdout: "", stderr: "timed out" };
       if (line === `git show ${MAIN}:${NOTES}`) return ok(w.files[NOTES]);
-      if (line === `git log -r --full-history --diff-merges=first-parent --diff-filter=d --no-patch --format=%s ${MAIN} -- ${NOTES}`) return ok(`Final notes (#13)\nNightly ${V5} (#12)`);
-      if (line === `git log --format=%s ${MAIN}`) return ok(`Nightly ${V5} (#12)\n${w.onMain}`);
+      if (line === `git log -r --full-history --diff-merges=first-parent --diff-filter=d --no-patch --format=%H %s ${MAIN} -- ${NOTES}`) return ok(`${OLD} Final notes (#13)\n${MAIN} Nightly ${V5} (#12)`);
+      if (line === `git log --format=%H%n%s ${MAIN}`) return ok([`Nightly ${V5} (#12)`, ...w.onMain.split("\n")].map((subject, at) => `${at === 1 ? REBASED : OLD}\n${subject}`).join("\n"));
       if (line === `git show ${MAIN}:version.env`) return ok(versionEnv(w.mainVersion, w.mainBuild));
       if (line === `git show ${OLD}:version.env`) return ok(versionEnv(w.oldVersion ?? V5, 171));
       if (line === `git show ${MAIN}:.github/TEAM.td`) return ok("maintainer\nowner\n");
@@ -159,6 +161,9 @@ const STATES = {
   "the bench Mac isn't ready at the gate": [{ runs: [dryRun()], ...bench({ builds: 3, free: 9, load: 7.5, minutes: 4 }) }, 1, /blocked +speed gate +3 compilers are running, only 9 GB is free, its load is 7\.5, it started 4 minutes ago\./],
   "the bump PR names a fix that isn't on main": [{ bumpBody: "The notes include #40 and #41.\n\nCloses #3\n\n<!-- bot -->\n#99", onMain: "Shared tabs (#40)", items: { 41: {}, 99: {} } }, 1, /blocked +notes +they describe work that isn't on main: #41 \(A fix\)\. Merge it/],
   "the notes name PRs that landed as merge commits": [{ bumpBody: "See #60 and #6.", onMain: "Merge pull request #60 from someone/fix\nExplain Merge pull request #6 from upstream (#61)", items: { 60: { state: "closed", merged: true }, 6: { state: "closed", merged: true } } }, 1, /blocked +notes +they describe work that isn't on main: #6 \(A fix\)\. Merge it/],
+  "the notes name a PR that was rebased onto main": [{ bumpBody: "See #40 and #41.", onMain: "Keep both tabs\nShared tabs (#40)", items: { 41: { state: "closed", merged: true, commit: REBASED } } }, 0, /done +notes +no PR .* missing from main \(2 named/],
+  "the notes name a PR that was rebased onto another branch": [{ bumpBody: "See #40 and #41.", onMain: "Keep both tabs\nShared tabs (#40)", items: { 41: { state: "closed", merged: true, commit: "d".repeat(40) } } }, 1, /blocked +notes +they describe work that isn't on main: #41 \(A fix\)\. Merge it/],
+  "the notes name an open PR whose trial merge GitHub reports": [{ bumpBody: "See #41.", onMain: "Keep both tabs", items: { 41: { commit: REBASED } } }, 1, /blocked +notes .*#41 \(A fix\)/],
   "the notes credit a PR that merged elsewhere": [{ files: { [NOTES]: "- **It works.** Thanks, [@a](https://github.com/ardia-browser/ardia/pull/50).\n" }, items: { 50: { state: "closed", merged: true } } }, 1, /blocked +notes .*#50/],
   "the notes name an issue, a taken over PR and a merged one": [{ bumpBody: "See #60, #61 and #62.", onMain: "Done (#62)", items: { 60: { pull: false }, 61: { state: "closed" } } }, 0, /done +notes +no PR .* missing from main \(3 named, 1 items: check the others by hand\)[\s\S]*next +dry run/],
   "the notes thank the person who carried a PR over": [{ files: { [NOTES]: "- **It works.** Thanks, [@maintainer](https://github.com/ardia-browser/ardia/pull/70).\n" }, onMain: "A fix (#70)", writers: { 70: { login: "maintainer", body: "Continues #71." }, 71: { login: "newcomer" } } }, 1, /blocked +notes +they leave out who wrote a change: #70 thanks @maintainer, but it continues #71: thank @newcomer/],
@@ -254,6 +259,7 @@ test("--go writes the bump, a plugin row and a notes skeleton on a new branch, t
 });
 
 function notesHistory(build) {
+  const pulls = {};
   const dir = testFolder("nightly-notes-");
   const git = (...args) => {
     const result = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: dir, encoding: "utf8" });
@@ -279,8 +285,18 @@ function notesHistory(build) {
   const merge = (name, subject) => git("merge", "-q", "--no-ff", name, "-m", subject);
   git("init", "-q", "-b", "main");
   commit("Start the notes");
-  build({ commit, drop, branch, merge });
-  return (args) => git(...args.map((arg) => (arg === MAIN ? "main" : arg)));
+  const rebase = (name, number) => {
+    const onto = git("branch", "--show-current");
+    git("switch", "-q", name);
+    git("rebase", "-q", "--force-rebase", onto);
+    const moved = git("rev-list", `${onto}..${name}`).split("\n");
+    git("switch", "-q", onto);
+    git("merge", "-q", "--ff-only", name);
+    for (const sha of moved) pulls[sha] = [number];
+    return moved[0];
+  };
+  const tips = build({ commit, drop, branch, merge, rebase });
+  return { log: (args) => git(...args.map((arg) => (arg === MAIN ? "main" : arg))), pulls, tips };
 }
 
 const NOTES_HISTORIES = {
@@ -342,13 +358,35 @@ const NOTES_HISTORIES = {
     code: 1,
     says: /blocked +notes +they describe work that isn't on main: #902 \(A fix\)\. Merge it/,
   },
+  "rebased PRs, whose commits carry no number or an issue's": {
+    build({ commit, branch, rebase }) {
+      commit("Squashed notes (#20)");
+      branch("words", () => {
+        commit("Reword the notes");
+        commit("Reword them again");
+      });
+      commit("Code on main meanwhile", "code.rs");
+      rebase("words", 21);
+      branch("issue", () => commit("Say what the shared tab keeps (#98)"));
+      commit("More code on main", "code.rs");
+      rebase("issue", 22);
+      commit("Pushed without a PR (#99)");
+    },
+    read: [20, 21, 22, 99],
+    mentions: { 21: 901, 22: 902 },
+    gone: [99],
+    code: 1,
+    says: /blocked +notes +they describe work that isn't on main: (?=.*#901 \(A fix\))(?=.*#902 \(A fix\))/,
+  },
 };
 
-for (const [name, { build, read, mentions, code, says }] of Object.entries(NOTES_HISTORIES)) {
+for (const [name, { build, read, mentions, gone = [], code, says }] of Object.entries(NOTES_HISTORIES)) {
   test(`the PRs that wrote the notes are read from a real history: ${name}`, async () => {
+    const { log, pulls } = notesHistory(build);
     const { run, reads } = world({
-      log: notesHistory(build),
-      writers: Object.fromEntries([...read, ...Object.keys(mentions)].map((number) => [number, { body: mentions[number] ? `Adds #${mentions[number]}.` : "" }])),
+      log,
+      commitPulls: pulls,
+      writers: Object.fromEntries([...read.filter((number) => !gone.includes(number)), ...Object.keys(mentions)].map((number) => [number, { body: mentions[number] ? `Adds #${mentions[number]}.` : "" }])),
       items: Object.fromEntries(Object.values(mentions).map((number) => [number, {}])),
     });
     const result = await run();
@@ -357,6 +395,30 @@ for (const [name, { build, read, mentions, code, says }] of Object.entries(NOTES
     assert.equal(result.code, code, result.text);
   });
 }
+
+test("a real history tells PRs rebased onto main from ones rebased onto a branch", async () => {
+  const { log, pulls, tips } = notesHistory(({ commit, branch, rebase }) => {
+    commit("Nightly notes (#20)");
+    branch("two-commits", () => {
+      commit("Keep both tabs", "tabs.rs");
+      commit("Cover both tabs", "tabs.rs");
+    });
+    branch("stacked", () => commit("Keep the stacked tab", "stack.rs"));
+    commit("Code on main meanwhile", "code.rs");
+    const onMain = rebase("two-commits", 30);
+    let elsewhere;
+    branch("release-branch", () => (elsewhere = rebase("stacked", 31)));
+    return { onMain, elsewhere };
+  });
+  const named = (body, items) => world({ log, commitPulls: pulls, writers: { 20: { body } }, items }).run();
+  const merged = (commit) => ({ state: "closed", merged: true, commit });
+  const landed = await named("See #30.", { 30: merged(tips.onMain) });
+  assert.match(landed.text, /done +notes +no PR .* missing from main \(1 named/);
+  assert.equal(landed.code, 0, landed.text);
+  const both = await named("See #30 and #31.", { 30: merged(tips.onMain), 31: merged(tips.elsewhere) });
+  assert.match(both.text, /blocked +notes +they describe work that isn't on main: #31 \(A fix\)\. Merge it/);
+  assert.equal(both.code, 1, both.text);
+});
 
 test("thanks a person has checked no longer stop a nightly, and the output names them", async () => {
   const carried = (number) => `Thanks, [@maintainer](https://github.com/ardia-browser/ardia/pull/${number}).`;

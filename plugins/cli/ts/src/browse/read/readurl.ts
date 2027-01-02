@@ -10,6 +10,7 @@ const LINK = new RegExp(`\\[([^\\]]+)\\]\\(([^)${SPACE_CLASS}]+)\\)`, "g");
 const SKIP_BASE = new Set(["script", "style", "noscript", "template", "svg", "head"]);
 const SKIP = new Set([...SKIP_BASE, "nav", "footer"]);
 const BLOCK = new Set(["p", "div", "section", "article", "main", "header", "ul", "ol", "table", "tr", "blockquote", "pre", "br", "hr", "form", "dl", "dt", "dd"]);
+const LIKE_DIV = new Set(["address", "aside", "caption", "details", "dialog", "fieldset", "figcaption", "figure", "footer", "hgroup", "legend", "menu", "nav", "search", "summary"]);
 const HEADING = /^h[1-6]$/;
 const MARKDOWN_HEADING = /^#{1,6} /;
 
@@ -192,6 +193,7 @@ export class TextExtractor {
       return;
     }
     if (this.readable && this.skip) return;
+    if (this.readable && LIKE_DIV.has(tag)) tag = "div";
     if (this.readable && this.preDepth > 0) {
       if (tag === "pre") this.preDepth += 1;
       else if (tag === "br") this.preBuf.push("\n");
@@ -279,6 +281,7 @@ export class TextExtractor {
       return;
     }
     if (this.readable && this.skip) return;
+    if (this.readable && LIKE_DIV.has(tag)) tag = "div";
     if (this.readable && this.preDepth > 0) {
       if (tag === "pre") {
         this.preDepth -= 1;

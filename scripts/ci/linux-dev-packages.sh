@@ -1,14 +1,28 @@
 #!/usr/bin/env bash
 set -euo pipefail
+mode=""
+state_dir=""
 runtime=0
 archives=""
 while [ $# -gt 0 ]; do
   case "$1" in
+    --start)
+      [ $# -ge 2 ] || { echo "usage: linux-dev-packages.sh [--start <state-dir> | --wait <state-dir>] [--runtime] <archives-dir>" >&2; exit 64; }
+      mode="start"
+      state_dir=$2
+      shift 2
+      ;;
+    --wait)
+      [ $# -ge 2 ] || { echo "usage: linux-dev-packages.sh [--start <state-dir> | --wait <state-dir>] [--runtime] <archives-dir>" >&2; exit 64; }
+      mode="wait"
+      state_dir=$2
+      shift 2
+      ;;
     --runtime) runtime=1; shift ;;
-    -*) echo "usage: linux-dev-packages.sh [--runtime] <archives-dir>" >&2; exit 64 ;;
+    -*) echo "usage: linux-dev-packages.sh [--start <state-dir> | --wait <state-dir>] [--runtime] <archives-dir>" >&2; exit 64 ;;
     *)
       if [ -n "$archives" ]; then
-        echo "usage: linux-dev-packages.sh [--runtime] <archives-dir>" >&2
+        echo "usage: linux-dev-packages.sh [--start <state-dir> | --wait <state-dir>] [--runtime] <archives-dir>" >&2
         exit 64
       fi
       archives=$1
@@ -16,7 +30,34 @@ while [ $# -gt 0 ]; do
       ;;
   esac
 done
-[ -n "$archives" ] || { echo "usage: linux-dev-packages.sh [--runtime] <archives-dir>" >&2; exit 64; }
+if [ "$mode" = wait ]; then
+  [ -z "$archives" ] || { echo "usage: linux-dev-packages.sh --wait <state-dir>" >&2; exit 64; }
+  until [ -f "$state_dir/status" ] || (( SECONDS >= 600 )); do sleep 0.2; done
+  [ -f "$state_dir/log" ] && cat "$state_dir/log"
+  if [ ! -f "$state_dir/status" ]; then
+    echo "::error::Linux packages installation did not finish within 10 minutes" >&2
+    exit 1
+  fi
+  exit "$(cat "$state_dir/status")"
+fi
+[ -n "$archives" ] || { echo "usage: linux-dev-packages.sh [--start <state-dir> | --wait <state-dir>] [--runtime] <archives-dir>" >&2; exit 64; }
+if [ "$mode" = start ]; then
+  mkdir -p "$state_dir"
+  rm -f "$state_dir/status" "$state_dir/status.part" "$state_dir/log"
+  args=()
+  [ "$runtime" = 1 ] && args+=(--runtime)
+  args+=("$archives")
+  nohup bash -c '
+    state=$1
+    script=$2
+    shift 2
+    rc=0
+    bash "$script" "$@" || rc=$?
+    printf "%s\n" "$rc" > "$state/status.part"
+    mv "$state/status.part" "$state/status"
+  ' linux-dev-packages "$state_dir" "$0" "${args[@]}" >"$state_dir/log" 2>&1 </dev/null &
+  exit 0
+fi
 mkdir -p "$archives/partial"
 libraries=(libxcb1-dev libx11-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev
   libwayland-dev libfontconfig-dev libfreetype-dev libasound2t64 libasound2-dev libssl-dev mold pkg-config)

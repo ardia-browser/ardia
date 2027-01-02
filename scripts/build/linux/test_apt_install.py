@@ -362,3 +362,19 @@ class InstalledTests(unittest.TestCase):
                 self.assertEqual(result.returncode, answer, result.stdout + result.stderr)
                 self.assertEqual((self.root / "debs/.packages").exists(), answer == 0)
                 self.assertEqual("libasound2t64 isn't installed" in result.stderr, answer == 1, result.stderr)
+
+    def test_dev_packages_start_and_wait_propagate_status_and_output(self):
+        source = DEV_PACKAGES.read_text()
+        names = source[source.index("libraries=(") + len("libraries=("):].split(")", 1)[0].split()
+        good = [(name, self.native, "installed") for name in names]
+        bad = [copy for copy in good if copy[0] != "libasound2t64"]
+        for copies, answer in ((good, 0), (bad, 1)):
+            with self.subTest(answer=answer):
+                shutil.rmtree(self.root / "debs", ignore_errors=True)
+                state = self.root / f"state-{answer}"
+                start = self.run_with(copies, DEV_PACKAGES, "--start", str(state), str(self.root / "debs"))
+                self.assertEqual(start.returncode, 0, start.stdout + start.stderr)
+                wait = self.run_with(copies, DEV_PACKAGES, "--wait", str(state))
+                self.assertEqual(wait.returncode, answer, wait.stdout + wait.stderr)
+                if answer != 0:
+                    self.assertIn("libasound2t64 isn't installed", wait.stdout + wait.stderr)

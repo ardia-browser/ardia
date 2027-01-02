@@ -561,6 +561,17 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout: |
+            .github/actions/ubo
+            crates/app/resources
+            engine/windows
+            packaging/windows/installer
+            scripts/build/ubo
+            scripts/build/windows
+            scripts/ci
+            scripts/dev
+            scripts/lib
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24

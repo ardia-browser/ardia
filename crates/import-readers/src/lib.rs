@@ -327,7 +327,12 @@ pub fn payment_cards(data: &[u8]) -> Result<Vec<ImportedCard>, String> {
     let int = |row: &serde_json::Value, key: &str| {
         row.get(key).and_then(|v| {
             v.as_u64()
-                .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+                .or_else(|| {
+                    v.as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+                        .and_then(|s| s.parse().ok())
+                })
                 .and_then(|n| u32::try_from(n).ok())
         })
     };
@@ -487,5 +492,27 @@ mod card_tests {
         assert_eq!(cards[1].nickname.as_deref(), Some("Test card"));
         assert!(autofill_wire(&[], &cards).contains("\"number\":\"4111111111111111\""));
         assert!(format!("{cards:?}").find("4111").is_none());
+    }
+
+    #[test]
+    fn payment_cards_rejects_leading_plus_in_expiration_strings() {
+        let data = br#"{
+            "payment_cards": [{
+                "card_number": "4111 1111 1111 1111",
+                "card_expiration_month": "+4",
+                "card_expiration_year": "+30"
+            }, {
+                "card_number": "4222 2222 2222 2222",
+                "card_expiration_month": " 04 ",
+                "card_expiration_year": "30"
+            }]
+        }"#;
+        let cards = payment_cards(data).unwrap();
+        assert_eq!(cards.len(), 2);
+        assert_eq!((cards[0].exp_month, cards[0].exp_year), (None, None));
+        assert_eq!(
+            (cards[1].exp_month, cards[1].exp_year),
+            (Some(4), Some(2030))
+        );
     }
 }

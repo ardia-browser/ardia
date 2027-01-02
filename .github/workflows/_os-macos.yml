@@ -86,7 +86,7 @@ jobs:
         env:
           BLOCKER: ${{ runner.temp }}/ubo/ubo/ext
         run: |
-          if node scripts/build/ubo/seed.mjs --check --blocker "$BLOCKER"; then
+          if node scripts/platform/ubo/seed.mjs --check --blocker "$BLOCKER"; then
             echo "valid=true" >> "$GITHUB_OUTPUT"
           else
             echo "valid=false" >> "$GITHUB_OUTPUT"
@@ -106,7 +106,7 @@ jobs:
           out_dir: ${{ runner.temp }}/ubo
           chrome: ${{ steps.engine.outputs.dir }}/chrome
           save: ${{ steps.ubo.outputs.cache_hit != 'true' }}
-      - run: node scripts/build/ubo/seed.mjs --check --blocker "$RUNNER_TEMP/ubo/ubo/ext"
+      - run: node scripts/platform/ubo/seed.mjs --check --blocker "$RUNNER_TEMP/ubo/ubo/ext"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: ubo-seeded

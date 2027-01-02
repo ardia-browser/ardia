@@ -1138,7 +1138,7 @@ pub(crate) mod tests {
                 "scripts/release/windows-feeds.sh publishes {name}"
             );
         }
-        let signer_script = include_str!("../../../scripts/build/windows/sign-update.mjs");
+        let signer_script = include_str!("../../../scripts/platform/windows/sign-update.mjs");
         assert!(signer_script.contains(&format!(
             "{:?}",
             std::str::from_utf8(ENVELOPE_MAGIC).unwrap()

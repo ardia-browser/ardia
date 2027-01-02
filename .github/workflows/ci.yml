@@ -101,7 +101,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TABLES_CHANGED: ${{ steps.plan.outputs.parity }}
-        run: node scripts/parity-open-issues.mjs
+        run: node scripts/check/parity-open-issues.mjs
 
   checks:
     needs: gate
@@ -241,7 +241,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/rust-tests/bin"
           ln -s "$RUNNER_TEMP/rust-tests/bin" target
-          xvfb-run -n 200 scripts/build/linux/keyring-session python3 -I scripts/ci/test-runner.py linux "$REPORT" --crates "$CRATES" --harnesses --visual --shard "$SHARD" --archive "$RUNNER_TEMP/rust-tests"
+          xvfb-run -n 200 scripts/platform/linux/keyring-session python3 -I scripts/ci/test-runner.py linux "$REPORT" --crates "$CRATES" --harnesses --visual --shard "$SHARD" --archive "$RUNNER_TEMP/rust-tests"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: rust-report-${{ matrix.shard }}
@@ -298,7 +298,7 @@ jobs:
         run: scripts/ci/linux-dev-packages.sh --runtime "$RUNNER_TEMP/apt"
       - name: Rust formatting, Clippy and library smoke tests
         run: |
-          GPUI_CHECKS_HERE=1 scripts/check.sh fmt
+          GPUI_CHECKS_HERE=1 scripts/check/run.sh fmt
           cargo clippy --locked --workspace --exclude 'gpui*' --no-deps --all-targets -- -D warnings
           scripts/ci/core-smoke.sh
       - uses: ./.github/actions/rust-cache-save

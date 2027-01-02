@@ -392,7 +392,7 @@ android {
         androidResources.noCompress += listOf("pak", "bin", "dat")
     }
     val phonon = providers.gradleProperty("ardiaPhononDir").orNull?.let { file(it) }
-    if (releaseTarget) requireNotNull(phonon) { "Build Talk to Me with scripts/mobile/phonon/build-phonon-android first" }
+    if (releaseTarget) requireNotNull(phonon) { "Build Talk to Me with scripts/platform/mobile/phonon/build-phonon-android first" }
     if (phonon != null) {
         require(phonon.resolve("assets/phonon/THIRD_PARTY_NOTICES.txt").isFile())
         architectures.forEach { abi -> require(phonon.resolve("jniLibs/$abi/libptts_ffi.so").isFile()) }

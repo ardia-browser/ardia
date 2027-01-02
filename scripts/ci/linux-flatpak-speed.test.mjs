@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { STUCK } from "../lib/stuck.mjs";
 
-const encoder = fileURLToPath(new URL("../build/linux/flatpak-xz.c", import.meta.url));
+const encoder = fileURLToPath(new URL("../platform/linux/flatpak-xz.c", import.meta.url));
 const compile = (...args) => spawnSync("cc", args, { encoding: "utf8", timeout: STUCK });
 
 test("the encoder asks OSTree for parts that fill 16 threads and stay below the 309 MB app binary", () => {

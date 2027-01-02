@@ -76,11 +76,11 @@ if [ "${PUBLISH_PACKAGES_CHECKED:-0}" != 1 ]; then
 fi
 if [ "$arch" = arm64 ]; then
   if [ -d "$dist/linux" ]; then
-    "$root/scripts/build/linux/release-assets.sh" "$dist/linux" "$version" --cpu x64 > "$work/linux" &
+    "$root/scripts/platform/linux/release-assets.sh" "$dist/linux" "$version" --cpu x64 > "$work/linux" &
     x64_pid=$!
   fi
   if [ -d "$dist/linux-arm64" ]; then
-    "$root/scripts/build/linux/release-assets.sh" "$dist/linux-arm64" "$version" --cpu arm64 > "$work/linux-arm64" &
+    "$root/scripts/platform/linux/release-assets.sh" "$dist/linux-arm64" "$version" --cpu arm64 > "$work/linux-arm64" &
     arm64_pid=$!
   fi
 fi

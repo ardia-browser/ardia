@@ -75,7 +75,7 @@ Rust and packaging
 - `crates/omnibox`: omnibox ranking and the single URL and input safety gate. `state` re-exports it.
 - `crates/content-rules`: compiles filter lists into WKContentRuleList chunks.
 - `crates/uniffi-bindgen`: the bindgen binary, built from the same pinned UniFFI.
-- `scripts/mobile/build-core.sh`: builds the xcframework (`aarch64-apple-ios` and `aarch64-apple-ios-sim`, cargo
+- `scripts/platform/mobile/build-core.sh`: builds the xcframework (`aarch64-apple-ios` and `aarch64-apple-ios-sim`, cargo
   profile `mobile`) and generates the Swift. It hashes its inputs and skips the build when nothing changed.
   `--force` rebuilds, `--device-only` skips the simulator slice, and `--check` builds nothing and fails when the
   framework is stale.
@@ -89,7 +89,7 @@ Rust and packaging
 Run these from the repo root. Keep `CARGO_TARGET_DIR`, `TMPDIR` and `-derivedDataPath` somewhere you own.
 
 ```sh
-scripts/mobile/build-core.sh
+scripts/platform/mobile/build-core.sh
 xcodebuild build -project apps/ios/Ardia.xcodeproj -scheme Ardia \
   -destination 'generic/platform=iOS Simulator' ARCHS=arm64 -derivedDataPath <dd>
 cd apps/ios/ArdiaUI && swift test

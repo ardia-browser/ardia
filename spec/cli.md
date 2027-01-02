@@ -20,7 +20,7 @@ the release selected by its official plugin pin.
   recomputes both on the signed app and checks every Mach-O's signature and runtime flag. The CLI release has its own signing job. The release no longer publishes an `ardia-cli-*.tar.gz` of its own.
 - **Linux** has no plugins yet, so the package carries the command for its installer: `official-plugins.py linux-cli
   <app version>` fetches the pinned linux-x64 tarball, checks it, and renames it `ardia-cli-<app version>-linux-x64.tar.gz`
-  with that top folder, the name the Linux engine's installer (`ac_linux_cli.cc`) expects; `scripts/build/linux/package.py`
+  with that top folder, the name the Linux engine's installer (`ac_linux_cli.cc`) expects; `scripts/platform/linux/package.py`
   puts it in `lib/ardia/cli/` with `packaging/cli/install.sh` and its digest. The smoke's `cli-install` checks that the
   installed `ardia --version` prints a version (the command's own, not the app's).
 - **Windows** installs the same way as macOS and Linux, from the `windows-x64` or `windows-arm64` plugin folder (its
@@ -32,7 +32,7 @@ the release selected by its official plugin pin.
   `pin cli` requires them. The job names its CPU in `ARDIA_CLI_PLATFORM`, because Git Bash on the Arm64 runner reports
   x64, and `cli-check-build.sh` checks both `.exe` files against it.
   The Windows `ardia.exe` ships unsigned on purpose: SignPath has no production certificate yet and no artifact
-  configuration for the CLI, and test-signed files are never distributed (`scripts/build/windows/windows.md` › Windows
+  configuration for the CLI, and test-signed files are never distributed (`scripts/platform/windows/windows.md` › Windows
   Authenticode signing, #7402). The pinned SHA-256 still protects the install. Once signing exists, sign before packing,
   because the pin covers the packed bytes.
   Linking a program adds `%LOCALAPPDATA%\Ardia\bin` to the account PATH. Open a new terminal to pick up the change.
@@ -43,7 +43,7 @@ the release selected by its official plugin pin.
   the pin here. The archived ardia-browser/plugins keeps the releases up to 0.12.1; go back to one of those by reverting
   the pin's commit.
 - **Two installers, on purpose.** `plugins/cli/install.sh` is the source: edit that one, and the next CLI release
-  publishes it. `packaging/cli/install.sh` is the pinned release's copy, which `scripts/build/linux/package.py` puts in the
+  publishes it. `packaging/cli/install.sh` is the pinned release's copy, which `scripts/platform/linux/package.py` puts in the
   Linux packages, and `scripts/release/official-plugins.py check` fails when it isn't. They differ from an edit until its
   release is pinned: never copy the packaged one back over the source or publish it. Move both together with
   `scripts/release/official-plugins.py pin --write-installer packaging/cli/install.sh cli <version>`.

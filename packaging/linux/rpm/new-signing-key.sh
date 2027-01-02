@@ -23,7 +23,7 @@ It writes every public key first, keeping a copy of each file it replaces, and
 the private key last: when anything fails, every public key file is put back as
 it was and no private key is written. To rotate the key, write the new public
 key to a scratch file and append it to both copies of ardia.asc, which keep
-every key that ever signed (scripts/linux/linux-ci.md, The rpm signing key).
+every key that ever signed (scripts/platform/linux/linux-ci.md, The rpm signing key).
 
   --public FILE   write the public key here (repeatable; replaces the defaults)
   --private FILE  write the private key here; it must not exist yet

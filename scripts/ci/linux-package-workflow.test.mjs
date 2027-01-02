@@ -9,7 +9,7 @@ import { workflows } from "./workflows.mjs";
 
 const { package: packaging, sign } = workflows["_os-linux"].jobs;
 const bash = { skip: process.platform === "win32" && "drives bash scripts" };
-const release = readFileSync(new URL("../build/linux/release.sh", import.meta.url), "utf8");
+const release = readFileSync(new URL("../platform/linux/release.sh", import.meta.url), "utf8");
 
 test("unsigned Linux packaging uses 8 vCPUs for x64 and 16 for arm64 on Blacksmith and signing stays on GitHub", () => {
   assert.equal(packaging["runs-on"], "${{ matrix.cpu == 'arm64' && 'blacksmith-16vcpu-ubuntu-2404-arm' || 'blacksmith-8vcpu-ubuntu-2404' }}");
@@ -20,9 +20,9 @@ test("unsigned Linux packaging uses 8 vCPUs for x64 and 16 for arm64 on Blacksmi
 });
 
 test("the release Flatpak is bundled with parallel XZ and the tools that encoder needs", () => {
-  const step = packaging.steps.find(({ run }) => run?.includes("scripts/build/linux/release.sh"));
+  const step = packaging.steps.find(({ run }) => run?.includes("scripts/platform/linux/release.sh"));
   assert.equal(step.env.ARDIA_FLATPAK_PARALLEL_XZ, "1");
-  const [install] = step.run.split("scripts/build/linux/release.sh")[0].match(/apt-install\.sh .*/);
+  const [install] = step.run.split("scripts/platform/linux/release.sh")[0].match(/apt-install\.sh .*/);
   for (const name of ["flatpak", "ostree", "gcc", "liblzma-dev"]) assert.ok(install.split(/\s+/).includes(name), name);
 });
 

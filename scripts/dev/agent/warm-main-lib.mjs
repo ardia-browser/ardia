@@ -52,7 +52,7 @@ export function profileCommands(profile, { appOut, runtimeShaders = false, shade
       [...slot, "cargo", "clippy", "--locked", "--workspace", ...shaderFlags, "--all-targets", "--no-deps"],
     ];
   }
-  if (profile === "release") return [["scripts/build/macos.sh", "--release", ...(runtimeShaders ? ["--runtime-shaders"] : []), "--out", appOut]];
+  if (profile === "release") return [["scripts/platform/macos.sh", "--release", ...(runtimeShaders ? ["--runtime-shaders"] : []), "--out", appOut]];
   if (profile === "kani") return [[...slot, "cargo", "kani", "--workspace", ...shaderFlags, "--only-codegen"]];
   throw new UsageError(`unknown profile ${profile}; use ${PROFILES.join(", ")}`);
 }

@@ -2962,7 +2962,7 @@ class RunnerTest(unittest.TestCase):
         started = run.call_args.args[0]
         self.assertEqual(started[:4], ["xvfb-run", "-n", "99", "-s"])
         self.assertIn("-noreset", started[4].split())
-        local = re.findall(r'xvfb-run .*?-s "([^"]*)"', (Path(__file__).resolve().parents[2] / "scripts/check.sh").read_text())
+        local = re.findall(r'xvfb-run .*?-s "([^"]*)"', (Path(__file__).resolve().parents[2] / "scripts/check/run.sh").read_text())
         self.assertEqual(len(local), 3)
         for server in local:
             self.assertIn("-noreset", server.split())
@@ -3243,7 +3243,7 @@ class RunnerTest(unittest.TestCase):
                                    ("macos", "name: Build the AppKit keyboard tests for an unlocked Mac"),
                                    ("macos", "name: AppKit keyboard and activation regressions")})
         checks = (github / "actions/checks/action.yml").read_text()
-        deadline = int(re.search(r"timeout --verbose -k 30s (\d+)m xvfb-run -a scripts/build/linux/keyring-session cargo test", checks).group(1))
+        deadline = int(re.search(r"timeout --verbose -k 30s (\d+)m xvfb-run -a scripts/platform/linux/keyring-session cargo test", checks).group(1))
         self.assertGreater(deadline * 60, gpui.HARNESS_TIMEOUT)
         def job_text(workflow, name):
             source = (github / "workflows" / f"{workflow}.yml").read_text()
@@ -6007,7 +6007,7 @@ class ScopeTest(unittest.TestCase):
                 "crates/engine/src/macos/pip/view.mm",
                 "crates/app/swift/One.swift",
                 "third_party/gpui/gpui_apple/Cargo.toml",
-                "scripts/build/macos.sh", "scripts/ci/metal-toolchain.sh", "scripts/ci/xcode-cache-build.sh",
+                "scripts/platform/macos.sh", "scripts/ci/metal-toolchain.sh", "scripts/ci/xcode-cache-build.sh",
             ]),
             ({"macos"}, [
                 "scripts/ci/metal-inputs.py", "scripts/ci/metal-fallback/xcrun",
@@ -6018,11 +6018,11 @@ class ScopeTest(unittest.TestCase):
             ]),
             ({"windows_lint", "windows_tests"}, [
                 "third_party/gpui/gpui_windows/src/window.rs", "crates/app/src/fs_windows.rs",
-                "crates/engine/src/windows/view.rs", "scripts/build/windows/sign-update.mjs", "scripts/release/windows-feeds.sh",
+                "crates/engine/src/windows/view.rs", "scripts/platform/windows/sign-update.mjs", "scripts/release/windows-feeds.sh",
             ]),
             ({"linux_portable", "linux_os"}, [
                 "third_party/gpui/gpui_linux/src/window.rs", "crates/ui/src/view_linux.rs",
-                "crates/engine/src/linux/view.rs", "scripts/build/linux/package.py", "scripts/ci/linux-dev-packages.sh",
+                "crates/engine/src/linux/view.rs", "scripts/platform/linux/package.py", "scripts/ci/linux-dev-packages.sh",
             ]),
         ):
             for path in paths:
@@ -6056,7 +6056,7 @@ class ScopeTest(unittest.TestCase):
             self.assertFalse(self.planner.package_depth(platform, ["engine/core/src/ardia/core/view.mm"])["build"])
         self.assertTrue(self.planner.package_depth("linux", ["scripts/ci/test-runner.py"])["build"])
         self.assertTrue(self.planner.package_depth("linux", ["engine/prebuilt/linux-arm64.tsv"])["arm64"])
-        self.assertFalse(self.planner.package_depth("linux", ["scripts/build/linux/package.py"])["arm64"])
+        self.assertFalse(self.planner.package_depth("linux", ["scripts/platform/linux/package.py"])["arm64"])
         full = self.plan(full=True)
         self.assertTrue(all(full[f"run_{flag}"] for flag in flags))
         self.assertFalse(full["macos_all_tests"])
@@ -6188,7 +6188,7 @@ class ScopeTest(unittest.TestCase):
         paths = [
             "engine/linux/src/ardia/linux/ac_linux_page_status.cc",
             "engine/core/src/ardia/core/view.cc",
-            "scripts/build/windows/sign-update.mjs",
+            "scripts/platform/windows/sign-update.mjs",
             "scripts/release/windows-feeds.sh",
         ]
         scope = self.planner.plan(packages, paths)
@@ -6948,7 +6948,7 @@ class ScopeTest(unittest.TestCase):
             "crates/app/src/pane_macos.rs",
             "crates/app/swift/Pane.swift",
             "third_party/gpui/gpui_macos/src/window.rs",
-            "scripts/build/macos.sh",
+            "scripts/platform/macos.sh",
         ):
             scope = self.plan(path)
             self.assertTrue(scope["run_macos"], path)
@@ -6971,7 +6971,7 @@ class ScopeTest(unittest.TestCase):
             "crates/state/Cargo.toml",
             "crates/app/build.rs",
             "crates/app/swift/Pane.swift",
-            "scripts/build/macos.sh",
+            "scripts/platform/macos.sh",
             "scripts/lib/releases.sh",
         ):
             self.assertFalse(self.plan(path)["run_macos_bundle"], path)

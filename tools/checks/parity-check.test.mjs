@@ -14,7 +14,7 @@ import {
   validateDesktopStubs,
 } from "./desktop-stubs.mjs";
 
-import { checkOpenIssues, closedIssueErrors, errorsAfterMerge, issuesClosedBy, trackedIssueRefs } from "../../scripts/parity-open-issues.mjs";
+import { checkOpenIssues, closedIssueErrors, errorsAfterMerge, issuesClosedBy, trackedIssueRefs } from "../../scripts/check/parity-open-issues.mjs";
 
 import {
   ALLOWED_DESKTOP_ONLY_REASONS,

@@ -51,7 +51,7 @@ reported, since the bug may be what stops it. The screen is 1600x1000. It has no
 pictures a second, so motion timing isn't checked. --dry-run checks the scenario and names the two builds."""
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "scripts/build/linux"))
+sys.path.insert(0, str(ROOT / "scripts/platform/linux"))
 import interruptible
 DEADLINE = pathlib.Path(__file__).resolve().parent / "deadline"
 OUT = ROOT / "target/film-gnome"
@@ -372,7 +372,7 @@ def package(side, sha, run, temp):
     bins = pathlib.Path(os.environ["AGENT_DOWNLOADS"]) / run / BINS
     (bins / "ardia-update-verify").chmod(0o755)
     engine = output("engine/scripts/fetch-engine.sh", "--arch", "linux-x86_64", "--nearest", "--deepen", cwd=source).splitlines()[-1]
-    output("python3", "scripts/build/linux/package.py", "--cpu", "x64", "--out", engine, "--app-lib", str(bins / "libardia_app_host.so"), "--version", "0.2.99", "--update-verify", str(bins / "ardia-update-verify"), "--destination", str(app / "app.tar.xz"), "--fast", "--allow-host-glibc", cwd=source)
+    output("python3", "scripts/platform/linux/package.py", "--cpu", "x64", "--out", engine, "--app-lib", str(bins / "libardia_app_host.so"), "--version", "0.2.99", "--update-verify", str(bins / "ardia-update-verify"), "--destination", str(app / "app.tar.xz"), "--fast", "--allow-host-glibc", cwd=source)
     output("tar", "-xf", str(app / "app.tar.xz"), "-C", str(app))
     return next(app.rglob("bin/ardia"))
 
@@ -486,7 +486,7 @@ def on_runner(options):
         if SANDBOX_LIMIT.exists():
             output("sudo", "sysctl", "-w", "kernel.apparmor_restrict_unprivileged_userns=0")
         with interruptible.Pool(2, children=True) as pool:
-            installed = pool.submit(timed, "install GNOME", output, "scripts/build/linux/apt-install.sh", *PACKAGES.split())
+            installed = pool.submit(timed, "install GNOME", output, "scripts/platform/linux/apt-install.sh", *PACKAGES.split())
             packaged = pool.submit(timed, "package both apps", lambda: {side: package(side, *getattr(options, side).split(":"), temp) for side in ("before", "after")})
             apps = interruptible.result(packaged)
             interruptible.result(installed)

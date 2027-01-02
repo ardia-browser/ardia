@@ -35,8 +35,8 @@ test("no Python test looks once in the process table for a process it had killed
 });
 
 const waitsItself = {
-  "scripts/build/linux/launch-work.test.mjs": "countLaunch stops the process family and returns once it is gone",
-  "scripts/build/macos-engine-fallback.test.mjs": "macos.sh waits for the gh it started and then killed",
+  "scripts/platform/linux/launch-work.test.mjs": "countLaunch stops the process family and returns once it is gone",
+  "scripts/platform/macos-engine-fallback.test.mjs": "macos.sh waits for the gh it started and then killed",
   "scripts/dev/agent/film-flow-visible.test.mjs": "endsWithin waits for its own child's exit, which is what the test checks",
   "scripts/perf/desktop/byte-ledger.test.mjs": "runSeries waits for its own child to close",
 };
@@ -65,8 +65,8 @@ test("no Node test looks once for a process it had killed, unless the code under
 });
 
 const readsZombiesItself = {
-  "scripts/build/linux/smoke-webui.mjs": "drops zombies from a sandbox listing and asks about no process's end",
-  "scripts/build/linux/smoke.mjs": "runs in lab guests without scripts/lib/pid.mjs; its /proc rows count X, and macOS ps has no X",
+  "scripts/platform/linux/smoke-webui.mjs": "drops zombies from a sandbox listing and asks about no process's end",
+  "scripts/platform/linux/smoke.mjs": "runs in lab guests without scripts/lib/pid.mjs; its /proc rows count X, and macOS ps has no X",
   "scripts/lib/pid.test.mjs": "waits for a real zombie group leader",
   "tools/checks/invariants/killed-processes-are-waited-for.mjs": "holds the examples these checks refuse",
 };
@@ -98,7 +98,7 @@ test("every check of a process state counts X and x as ended like Z, since a rea
   ]) assert.deepEqual(zombieOnlyLines(fine), [], fine);
   const listed = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).split("\n").filter(Boolean);
   const readers = listed("grep", "-lIE", "(^|[^A-Za-z_])stat=|/stat([^A-Za-z_]|$)", "--", ".", ":!third_party", ":!*/vendor/*", ":!*.md", ":!*.json", ":!*.patch");
-  for (const path of ["crates/app/src/plugins/test_processes.rs", "plugins/cli/ts/src/browser-process.ts", "scripts/build/linux/crash-report-test.sh", "scripts/build/linux/interruptible.py", "scripts/dev/agent/deadline", "scripts/dev/agent/locked"])
+  for (const path of ["crates/app/src/plugins/test_processes.rs", "plugins/cli/ts/src/browser-process.ts", "scripts/platform/linux/crash-report-test.sh", "scripts/platform/linux/interruptible.py", "scripts/dev/agent/deadline", "scripts/dev/agent/locked"])
     assert.ok(readers.includes(path), `${path} reads process states and has to be checked`);
   const paths = new Set([...readers, ...listed("ls-files", "scripts/**/*.mjs", "scripts/**/*.cjs")]);
   const found = [...paths].flatMap((path) => zombieOnlyLines(read(path)).map((line) => ({ path, line })));

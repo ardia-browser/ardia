@@ -8,7 +8,7 @@ first build. Each area also runs on its own:
 
 | Area | Command | What runs |
 | --- | --- | --- |
-| `crates/` (GPUI desktop) | `scripts/check.sh --touched fmt lint clippy test` | Formatting, pattern lint, Clippy and Rust tests for touched crates (`.agents/guides/desktop-checks.md`) |
+| `crates/` (GPUI desktop) | `scripts/check/run.sh --touched fmt lint clippy test` | Formatting, pattern lint, Clippy and Rust tests for touched crates (`.agents/guides/desktop-checks.md`) |
 | Conventions & invariants | `node tools/checks/conventions/conventions.test.mjs` and `node --test tools/checks/invariants.test.mjs` | Repo-wide conventions, dead agent-doc path check, dated skips and GPUI/Rust static invariants (`.github/workflows/ci.yml`). A new GPUI check goes in its own file in `tools/checks/invariants/`; the command above finds it, and `scripts/lib/gpui-source.mjs` has the shared helpers |
 | Verus proofs (PDD Kit) | `pdd-kit tool verus trust --crate crates/sync-merge` | Verifies each crate with `[package.metadata.verus]`, its SPOTs and refuted twins, and requires a justified trust account (`.agents/guides/formal-verification.md`, `.github/workflows/verify-formal.yml`) |
 | `spec/data` | `pnpm run test:portable:packages` | Shared data and Android release tests |
@@ -24,8 +24,8 @@ End-to-end checks need a built app and are run by hand. Checks written in Node s
 | Release smoke test | `scripts/release/macos-smoke.sh` (the `release` skill) | Every release, by hand, because no workflow runs it. On Apple Silicon it checks the app's identity and that Sparkle updates the previous build from the whole zip. It doesn't install a delta (`delta-test.sh` skips outside GitHub Actions), check that the previous build's data opens, or check Intel ([steps and gaps](releasing-reference.md)). |
 | Engine patches | `python3 engine/patches/series.py check` | The patch series reproduces the Chromium tree (`spec/engine/build.md`) |
 | Native perf | `node scripts/perf/desktop/native-bench.mjs --app <Release app> --out <dir>` | Launch, idle, memory, tab and window latency; the release perf gate (`scripts/perf/README.md`) |
-| Password save offer | `node scripts/password-save-check.mjs <Ardia.app>` (Mac) | A sign-in on a real form makes the engine offer to save the login (`chromium-password-bubble-hook.patch`, #11119). Run it when that patch or its Chromium base changes |
-| Saved password edit | `node scripts/password-edit-check.mjs <Ardia.app or Linux package folder>`; `--help` lists what it needs | A password edited in Settings is the one a login form then gets (#14142). On a Mac it runs only in a GitHub-hosted job and can't unlock Settings yet (#14418) |
+| Password save offer | `node scripts/check/password-save-check.mjs <Ardia.app>` (Mac) | A sign-in on a real form makes the engine offer to save the login (`chromium-password-bubble-hook.patch`, #11119). Run it when that patch or its Chromium base changes |
+| Saved password edit | `node scripts/check/password-edit-check.mjs <Ardia.app or Linux package folder>`; `--help` lists what it needs | A password edited in Settings is the one a login form then gets (#14142). On a Mac it runs only in a GitHub-hosted job and can't unlock Settings yet (#14418) |
 
 For plugin restore measurements, add `--control <baseline app> --only launch --seed big --seed-plugin-journal` to the native benchmark. Both sides start each launch with an identical synthetic journal of 10,000 tab changes. Measure the regular one-tab template separately with `--only launch,idle --idle-one-tab --idle 15`. Run `--only launch --sample-startup --trace-startup startup,toplevel,loading,benchmark` separately to capture the first two seconds of native stacks from process discovery alongside the Chromium startup trace. Exclude instrumented launches from timing comparisons.
 
@@ -125,7 +125,7 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   findings: a rule that stops at its first one would hide a second.
 - **Mac-only root tests**: `_os-macos.yml` `scripts` runs them on two `blacksmith-6vcpu-macos-26` shards, without waiting for
   `build` (#20212). It starts when the macOS lane runs and the change touches a test, its script, a file the test names or
-  something in a folder it names at least three levels deep (four under `scripts/dev/` and `scripts/build/`). The `gate` job
+  something in a folder it names at least three levels deep (four under `scripts/dev/` and `scripts/platform/`). The `gate` job
   decides with `--plan-mac`. `full-ci` and a change to `_os-macos.yml` run all of them. `select-root-tests.mjs` finds the tests
   by their `process.platform` comparison with `"darwin"`, so there is no list of them to update. `--run-mac` splits the slow
   files in `MAC_PARTS` and balances the shards by `MAC_SECONDS`, which holds times measured on a Mac: refresh it from Mac
@@ -174,7 +174,7 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   archive unsigned on `blacksmith-8vcpu-ubuntu-2404` (#20197) or `blacksmith-16vcpu-ubuntu-2404-arm` (#20253), signs them on GitHub's
   `ubuntu-24.04`, which holds the keys, and tests them on Blacksmith again. Windows packages both CPUs at once on
   `blacksmith-16vcpu-windows-2025` (#20284) and signs the update feed on `ubuntu-24.04`.
-  To run `python3 -m unittest discover -s scripts/build/linux -p 'test_*.py'` on macOS, put Bash 5 and Python 3.12+
+  To run `python3 -m unittest discover -s scripts/platform/linux -p 'test_*.py'` on macOS, put Bash 5 and Python 3.12+
   on PATH for the container fixture's associative arrays and the tar extraction filter.
 - **The release's performance comparison** runs inside `_os-macos.yml`, beside `sign`, on `unsigned-macos-arm64` (#20311). The timed
   jobs hold no secrets: `prepare-export.sh` gives the unsigned app the published app's contents, and `codesign` signs it ad hoc
@@ -230,8 +230,8 @@ failed or were not run. Simulator Face ID and Keychain checks do not prove hardw
 
 ## The Mac app (GPUI)
 
-The Mac app's tests are written in Rust. `scripts/check.sh` runs the Rust checks locally, and
-`scripts/build/check-fast.sh` runs the quick subset (`.agents/guides/desktop-checks.md`). View tests render
+The Mac app's tests are written in Rust. `scripts/check/run.sh` runs the Rust checks locally, and
+`scripts/platform/check-fast.sh` runs the quick subset (`.agents/guides/desktop-checks.md`). View tests render
 without a window (`ARDIA_SHOTS=<dir> cargo test -p ui --test shots`; on Linux add `--features gpui_platform/x11` and
 `FONTCONFIG_FILE=third_party/gpui/gpui_linux/src/linux/test-fonts.conf`, or no text is drawn), the configuration matrix runs every layout
 and mode (`scripts/dev/agent/config-matrix`), and a hidden instance is driven through its control socket
@@ -416,7 +416,7 @@ prints each row with its tests.
 ## GPUI CI
 
 CI runs these checks on every PR, so running them locally before pushing is optional. When you have the
-toolchain, `scripts/check.sh --touched fmt lint clippy test` runs them for your Rust changes. Pass
+toolchain, `scripts/check/run.sh --touched fmt lint clippy test` runs them for your Rust changes. Pass
 `--crates all` for the complete local suite.
 
 `ci.yml` replaced `gpui.yml`. This section still uses some of the old job names, which stand for these jobs now:
@@ -440,7 +440,7 @@ single system such as `crates/platform/src/windows/mod.rs`. Only these paths sta
 
 | Lane | Paths |
 | --- | --- |
-| `macos` | `packaging/macos/`, `engine/prebuilt/macos-*`, `_os-macos.yml`, `scripts/dev/`, `scripts/perf/`, `scripts/native-popover.test.mjs`, `tools/checks/invariants*`, `tools/checks/ux-invariants*` |
+| `macos` | `packaging/macos/`, `engine/prebuilt/macos-*`, `_os-macos.yml`, `scripts/dev/`, `scripts/perf/`, `scripts/check/page-scripts/native-popover.test.mjs`, `tools/checks/invariants*`, `tools/checks/ux-invariants*` |
 | `linux` | `packaging/linux/`, `packaging/nix/`, `engine/linux/`, `engine/prebuilt/linux-*`, `_os-linux.yml` |
 | `windows` | `packaging/windows/`, `engine/windows/`, `engine/prebuilt/windows-*`, `_os-windows.yml` |
 
@@ -594,7 +594,7 @@ its own scratch dir and port and never takes key focus. `rust-verify` and
 `windows / check` check their inventories against the passing reports. Tests already marked ignored are counted
 separately.
 
-`scripts/build/windows/installer-check.ps1` has shards `1` to `7`; without `-Shard` it runs everything. A release's `_os-windows.yml` `test` runs them in four jobs per CPU.
+`scripts/platform/windows/installer-check.ps1` has shards `1` to `7`; without `-Shard` it runs everything. A release's `_os-windows.yml` `test` runs them in four jobs per CPU.
 Give a new slow check a shard, and keep the jobs about equally long ([CI runners](ci-runners.md)). A release runs them on
 the installer it ships.
 

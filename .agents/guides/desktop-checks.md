@@ -1,17 +1,17 @@
 # GPUI fast checks
 
-Three layers find slow or broken GPUI code without running the app or the test suites. `scripts/build/check-fast.sh` runs
+Three layers find slow or broken GPUI code without running the app or the test suites. `scripts/platform/check-fast.sh` runs
 the first two in about a minute on a warm target dir; the third runs inside debug builds.
 
 ```sh
-scripts/build/check-fast.sh              # pattern rules, render reach, clippy, rustfmt on files changed since the last run
-scripts/build/check-fast.sh --no-clippy  # the pattern layers only (a few seconds)
-scripts/build/check-fast.sh --all-files  # rustfmt every .rs file under crates/ and third_party/, not only changed ones
+scripts/platform/check-fast.sh              # pattern rules, render reach, clippy, rustfmt on files changed since the last run
+scripts/platform/check-fast.sh --no-clippy  # the pattern layers only (a few seconds)
+scripts/platform/check-fast.sh --all-files  # rustfmt every .rs file under crates/ and third_party/, not only changed ones
 tools/checks/lint-patterns.sh           # the ast-grep rules alone, after their own snippet tests
 node tools/checks/lint-render-reach.mjs # main-thread code that can reach a blocking call
 ```
 
-The final merge check runs `scripts/build/check-fast.sh` before the tests. Every PR runs the pattern rules too: `scripts/check.sh lint` (`tools/checks/lint-patterns.sh --test`) is a step of the GPUI crates job, so an error-level finding fails CI.
+The final merge check runs `scripts/platform/check-fast.sh` before the tests. Every PR runs the pattern rules too: `scripts/check/run.sh lint` (`tools/checks/lint-patterns.sh --test`) is a step of the GPUI crates job, so an error-level finding fails CI.
 
 ## Setup
 
@@ -109,7 +109,7 @@ entity or task that owns it. Only an id generator, a cache keyed by its inputs, 
 
 `tools/checks/lint-render-reach.mjs` finds file, keychain, network and other blocking calls that main-thread code can reach.
 It starts from main-thread functions, follows their calls through every crate under `crates/` to any depth, and prints
-the full call chain. `scripts/check.sh lint` runs it in CI, so a new one fails the GPUI lint job.
+the full call chain. `scripts/check/run.sh lint` runs it in CI, so a new one fails the GPUI lint job.
 
 **Where it starts.** `render`, `render_root` and `open_*window*` functions, functions that take `&mut App`, `&mut Window`
 or `&mut Context<..>`, every method in `coordinator/ui_host.rs`, and every `AppCoordinator` method, except one that is
@@ -220,7 +220,7 @@ copy of the profile that lags (never the live one) to see which interaction and 
 
 ## Native quit questions on macOS
 
-`scripts/check.sh dialogs` runs `cargo test --locked -p app -p test-features --test macos_harnesses -- quit_question_attached` on macOS.
+`scripts/check/run.sh dialogs` runs `cargo test --locked -p app -p test-features --test macos_harnesses -- quit_question_attached` on macOS.
 It uses an attached GPUI application, the real AppKit quit warning and the coordinator's engine-event pump.
 It waits for the native window and its Quit and suppression controls, then ends that quit with
 `terminateUnanswered` from a native timer that also runs the shell pump. The alert must become invisible without an answer.

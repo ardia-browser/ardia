@@ -4397,7 +4397,7 @@ def start_clippy(packages, target_dir=None):
     if target_dir is not None:
         env["CARGO_TARGET_DIR"] = str(target_dir)
     crates = [package for package in packages if not package.startswith("gpui")]
-    command = [str(REPO / "scripts" / "build" / "check.sh"), "--crates", ",".join(crates) or "none", "clippy"]
+    command = [str(REPO / "scripts" / "check" / "run.sh"), "--crates", ",".join(crates) or "none", "clippy"]
     print("+", *command, flush=True)
     log = tempfile.TemporaryFile(mode="w+", **UTF8_OUTPUT)
     process = subprocess.Popen(command, cwd=REPO, env=env, text=True, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)

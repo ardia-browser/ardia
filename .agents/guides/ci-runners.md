@@ -138,7 +138,7 @@ spends no REST budget, and a failed build uploads a marker that ends it at once.
 waits on, `gpui-verify` does so right after its smoke test, and the login password and location checks run in `gpui-reauth` on
 free `ubuntu-24.04` runners. Don't run them beside the recorder: a busy machine makes threads late, and late threads are part of
 what it lists. The recorder itself took 108 seconds on a free runner, so it stays on Blacksmith. Every unversioned arm64 build, `full-ci` included, runs the compiler frontend
-on 8 threads (`scripts/build/linux/rustc-threads.sh`): `ui` and `app` compile one after the other and each spent about 55
+on 8 threads (`scripts/platform/linux/rustc-threads.sh`): `ui` and `app` compile one after the other and each spent about 55
 seconds there on one thread, so more vCPUs alone didn't help. The wrapper sets `RUSTC_BOOTSTRAP` itself, because exporting it
 recompiles every dependency. Releases and x64 keep the stable single-threaded frontend. `full-ci` builds
 without it took 183 to 199 seconds against 95 for the fast build (#17449).
@@ -181,7 +181,7 @@ binaries go on. Binaries older than the run's `identity` job, or than the build'
 every job, or a failed build, waits for the new binaries, and re-running only a test job reuses those of a build that
 passed. The build uploads its binaries before it saves its Cargo cache (#17175).
 
-For releases, `_os-windows.yml` `package` builds each installer once. `scripts/build/windows/side-by-side.ps1` runs one PowerShell process per
+For releases, `_os-windows.yml` `package` builds each installer once. `scripts/platform/windows/side-by-side.ps1` runs one PowerShell process per
 CPU, for the engine downloads and again for the packaging; the first failure, or 30 minutes, stops whatever still runs and fails the step (#20284). Per CPU, four jobs verify the installer's SHA-256 before running shards `1,6,7`, `2`, `5` and `3,4`. Publication waits for every group. See `scripts/ci/workflow-paths.test.mjs`.
 
 `GPUI macOS (native)` runs on 12 vCPU at $0.160/min so every ready pull request stays under 4 minutes (on 6 vCPU it took 246 s median / 295 s max, whereas warm 12-vCPU runs take ~114–140 s plus queue, keeping billed cost roughly neutral per run). The bundle stays on 6 vCPU: in #8593, packaging on 6 vCPU cut median billed units from 108 to 60 and added 0.3 minutes across eight runs per tier.
@@ -367,7 +367,7 @@ execution environment.
   `build-android-core.sh --check` compares it with the sources and a core that doesn't match is removed. That check is stricter than the key on purpose:
   any change to the root `Cargo.toml` or `Cargo.lock` builds the core again. Such a run sets `ARDIA_MOBILE_PROFILE=mobile-ci`,
   also when no core was found, so the cache never changes what a command builds; pass `--profile mobile` for the release profile. Keep calling
-  `scripts/mobile/build-android-core.sh --abi arm64-v8a --host` in the command: it takes 5 seconds with that core and about
+  `scripts/platform/mobile/build-android-core.sh --abi arm64-v8a --host` in the command: it takes 5 seconds with that core and about
   two minutes without. `film-android` uses its x86_64 part. Pull requests build only Arm64
   and save nothing, so they don't pay for it (#17592, #17626). Build all parts in one call: a second call for another ABI
   marks the first one's parts as outdated.

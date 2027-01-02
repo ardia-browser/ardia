@@ -5,7 +5,7 @@ import sys
 import tarfile
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "scripts/build/linux"))
+sys.path.insert(0, str(ROOT / "scripts/platform/linux"))
 import runtime_files
 
 

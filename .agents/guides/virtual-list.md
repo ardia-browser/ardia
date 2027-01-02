@@ -96,4 +96,4 @@ Free functions, all keyed by the list key:
 
 ## Checks
 
-`scripts/build/check-fast.sh` flags any `uniform_list(` or `ListState::new(` outside this helper (`list-outside-virtual-list`), with the other GPUI pattern rules, clippy and rustfmt; see [GPUI fast checks](desktop-checks.md).
+`scripts/platform/check-fast.sh` flags any `uniform_list(` or `ListState::new(` outside this helper (`list-outside-virtual-list`), with the other GPUI pattern rules, clippy and rustfmt; see [GPUI fast checks](desktop-checks.md).

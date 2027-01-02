@@ -243,7 +243,7 @@ test("a script's commands start in the folder it was called from", () => {
   assert.deepEqual(unrun("bash tool/check.sh", tests, "apps"), [node], "it was called from apps");
   assert.deepEqual(unrun("bash check.sh", `cd "$root"\n${tests}`), [node], "the script went to the root first");
   assert.deepEqual(unrun("bash check.sh", `cd "$root"\nnode --test ${node}\n`), []);
-  assert.deepEqual(unrun("bash check.sh", "cd test\nbash ../check.sh\n"), [node], "a script that calls itself ends");
+  assert.deepEqual(unrun("bash check.sh", "cd test\nbash ../check/run.sh\n"), [node], "a script that calls itself ends");
 });
 
 test("a test runs through a script only while a workflow reaches that script", () => {

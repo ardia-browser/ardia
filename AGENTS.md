@@ -68,7 +68,7 @@ These rules are for changes after 0.2.53-nightly.5. What that nightly already do
 
 ## Checks and Runtime
 
-- Rust: `scripts/dev/agent/run -- scripts/check.sh --touched fmt lint clippy test`, plus `--ci --runner ubuntu` for `cfg(not(macos))` code. It takes a free cargo slot here, on another Mac or on CI.
+- Rust: `scripts/dev/agent/run -- scripts/check/run.sh --touched fmt lint clippy test`, plus `--ci --runner ubuntu` for `cfg(not(macos))` code. It takes a cargo slot here, on another Mac or on CI.
 - Packages: `node tools/checks/conventions/conventions.test.mjs`, the package's tests and `tsrs`. Phones: build the full app target for Swift or Kotlin changes and keep both apps at feature parity.
 - All agents share one GitHub API budget. Wait with one bounded command that reads the shared cache (`scripts/dev/agent/land --watch <pr>`, `scripts/dev/agent/ci-status --run <id> --wait`), not repeated sleeps and reads.
 - Never pipe `git push` through `tail` or `head`: it hides why a push was refused.

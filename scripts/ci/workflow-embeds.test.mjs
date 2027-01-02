@@ -15,8 +15,8 @@ test("workspace checks run on every embedded Rust input", () => {
   for (const path of paths) {
     const name = path
       .replace("packages/ardiacore/", "engine/core/")
-      .replace("scripts/linux/", "scripts/build/linux/")
-      .replace("scripts/windows/", "scripts/build/windows/")
+      .replace("scripts/platform/linux/", "scripts/platform/linux/")
+      .replace("scripts/windows/", "scripts/platform/windows/")
       .replace("extras/plugins/", "plugins/")
       .replace("apps/browser/official-plugins.json", "official-plugins.json");
     assert.ok(plan([name]).rust, name);

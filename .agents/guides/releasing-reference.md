@@ -24,7 +24,7 @@ GitHub Actions. Each has these assets:
   `engine/scripts/fetch-engine.sh` downloads it automatically for both CI and local builds.
 - `ArdiaCore-<engine tree>-source.tar.xz`, with that archive when the engine is built on Helium (release.sh finds
   Helium's code in the framework): copies of the GitHub tags `engine/patches/build/env.sh` pins that aren't in this
-  repo (`scripts/engine-source.sh`), and where Chromium's source is. See "Source and licenses" below.
+  repo (`scripts/check/engine-source.sh`), and where Chromium's source is. See "Source and licenses" below.
 - `ArdiaCore-<engine tree:12>-symbols.tar.xz` and `ArdiaCore-<engine tree:12>-uuids.txt`, only on an `engine-<tree:12>`
   prerelease: the dSYMs of the engine's unstripped build and the UUID of each image they name, which
   `scripts/dev/symbolicate-crash.sh` reads to name the frames of a crash in Chromium Framework. See "Engines" below.
@@ -156,7 +156,7 @@ phones a build that isn't a release says Dev.
   (`spec/cli.md`); a new command reaches users when the pin moves and the next Ardia release ships.
 - **Windows.** Every release builds it in the Release workflow's `windows` lane and attaches
   `Ardia-<version>-windows-<cpu>-setup.exe` for x64 and arm64 with the engine's source
-  `Ardia-<version>-windows-source.tar.xz` (`scripts/build/windows/engine-source.sh`), each with its `.sha256`, and the signed
+  `Ardia-<version>-windows-source.tar.xz` (`scripts/platform/windows/engine-source.sh`), each with its `.sha256`, and the signed
   `windows-update.feed` that installed copies update from. `publish` needs the whole lane, so a failed `windows` job stops the release.
   An installer, the engine's source or a `.sha256` that is missing stops `publish` before it tags.
 
@@ -225,7 +225,7 @@ stays up. That's GPL-3.0 §6(d) for the GPL parts (uBlock Origin today), and it'
    nightly, or it isn't above both live Windows feeds (or one can't be read or trusted; a 404 counts as no feed). Each feed gets up to three tries of 10 seconds and an 8 MB cap (counted in bytes as it streams, and on a feed file), parsed
    with Python's ElementTree (no DTD, one plain `<channel>` with its items directly in it, as `appcast.py` reads it). Every later step takes the version, build number and
    minimum macOS from the values it checked. Then it stops if git can't read the tree or a release input (`version.env`, `crates`, `third_party`, `Cargo.toml`,
-   `Cargo.lock`, `rust-toolchain.toml`, `engine`, `spec/data`, `packaging/macos/dmg`, `scripts/build`, `scripts/lib`,
+   `Cargo.lock`, `rust-toolchain.toml`, `engine`, `spec/data`, `packaging/macos/dmg`, `scripts/platform`, `scripts/lib`,
    `scripts/release`, `LICENSE`, `LICENSE.Apache-2.0` or `NOTICE`) or the version's release notes have uncommitted changes, if the fetched framework's Chromium version doesn't match `env.sh` or is older than the newest shipped
    release, or if `macos-arm64.tsv` (or `macos-x64.tsv` for Intel) lists no published engine for
    HEAD's macOS engine key. Then it runs the stages in `scripts/release/` (`archive.sh`,
@@ -289,7 +289,7 @@ stays up. That's GPL-3.0 §6(d) for the GPL parts (uBlock Origin today), and it'
    latest stable release and `Ardia-Nightly.dmg` onto the `nightly` release. A new engine tree is published before the release
    by Engine CI (`.github/workflows/engine.yml` on `main`, which publishes `engine-<key:12>` / `windows-engine-<key:12>`
    and opens an `engine-tables/*` PR for `engine/prebuilt/*.tsv` and `engine/windows/prebuilt.json`;
-   or manually via `scripts/publish-engine.sh`), never packed by release.sh. Last,
+   or manually via `scripts/check/publish-engine.sh`), never packed by release.sh. Last,
    `update-tap.sh <version>` points the Homebrew tap's `ardia` or `ardia@nightly` cask
    (https://github.com/ardia-browser/homebrew-tap) at the new DMG: it sets `version` and `sha256` from GitHub's
    digest of the published DMG and pushes the tap (`PUBLISH_TAP=0` skips it). When the release also has
@@ -341,7 +341,7 @@ list one `…/release-notes#<version>` page; a second launch opens none.
 ## Linux package
 
 The Linux package ships on the same GitHub release. The Release workflow's `linux` job builds it with
-`scripts/build/linux/release.sh <version> --engine exact`, and `publish.sh` attaches the assets when it creates the release:
+`scripts/platform/linux/release.sh <version> --engine exact`, and `publish.sh` attaches the assets when it creates the release:
 
 - `Ardia-<version>-linux-x64.tar.xz` and its `.sha256`: the browser, with `lib/ardia/VERSION` and the bundled CLI.
 - `ardia-cli-<version>-linux-x64.tar.gz` and its `.sha256`: the pinned `ardia` command (its own version inside), named
@@ -349,7 +349,7 @@ The Linux package ships on the same GitHub release. The Release workflow's `linu
 - `Ardia-<version>-linux-x64.deb` and `Ardia-<version>-linux-x64.AppImage`, each with its `.sha256`: the same build
   as a Debian package (setuid sandbox helper, polkit policy, AppArmor profile, computed `Depends`) and as an AppImage.
   The `.deb` is installed and purged in Debian 13 and Ubuntu 24.04 containers first; one that fails is left out and
-  the rest ships ([linux-ci.md](../../scripts/build/linux/linux-ci.md) › Linux releases).
+  the rest ships ([linux-ci.md](../../scripts/platform/linux/linux-ci.md) › Linux releases).
 - `Ardia-<version>-linux-x64.rpm` and its `.sha256`: the same build as an RPM package for dnf and zypper (setuid
   sandbox helper, polkit policy without the self-update action, AppArmor profile, `Requires` from rpm's generator,
   `/etc/yum.repos.d/ardia.repo` and `/etc/zypp/repos.d/ardia.repo`), installed, upgraded and removed in Fedora 43,
@@ -362,17 +362,17 @@ The Linux package ships on the same GitHub release. The Release workflow's `linu
   that release on offer.
 - `Ardia-<version>-linux-x64.flatpak` and its `.sha256`: the single-file Flatpak bundle of `dev.ardia.Ardia`, built
   from that tarball on Flathub's runtime and Chromium base app and installed and run in Ubuntu 24.04 and Fedora 43
-  containers first; one that fails to build or install is left out. `scripts/build/linux/linux_formats.py flathub
+  containers first; one that fails to build or install is left out. `scripts/platform/linux/linux_formats.py flathub
   --version <version> --sha256 <tarball sha256> --out <folder>` writes the manifest that points Flathub at the
   published tarball; once Ardia is on Flathub, Flathub's bot opens the update pull request for each stable release
-  itself (`scripts/build/linux/flathub.md`).
+  itself (`scripts/platform/linux/flathub.md`).
 - `ardia-bin-<version>.src.tar.gz` and its `.sha256`: the Arch PKGBUILD and `.SRCINFO` pinned to that tarball, for
   `makepkg -si` without the AUR.
 
-How users install each one: [linux-port.md](../../scripts/build/linux/linux-port.md#installing-on-linux).
+How users install each one: [linux-port.md](../../scripts/platform/linux/linux-port.md#installing-on-linux).
 
 After a stable release, the workflow's `aur` job moves the AUR package `ardia-bin` to the new tarball when the
-`AUR_SSH_PRIVATE_KEY` secret is set ([linux-ci.md](../../scripts/build/linux/linux-ci.md) › The AUR). Nightlies never go to the AUR. The
+`AUR_SSH_PRIVATE_KEY` secret is set ([linux-ci.md](../../scripts/platform/linux/linux-ci.md) › The AUR). Nightlies never go to the AUR. The
 one-time setup:
 
 1. Make an account on aur.archlinux.org for the project.
@@ -387,13 +387,13 @@ The first stable release after that creates `ardia-bin` on the AUR. To create it
 `packaging/linux/arch/publish-aur.sh <the latest stable> --package <its tarball>` with `AUR_SSH_KEY_FILE` set to the key.
 
 The script refuses what `release.sh` refuses: a missing notes file or one whose frontmatter doesn't read, a
-`version.env`'s `ARDIA_VERSION` other than `<version>`, and uncommitted changes in its release inputs (`version.env`, `crates`, `third_party/gpui`, `Cargo.toml`, `Cargo.lock`, `engine`, `scripts/build/linux`, `packaging/cli/install.sh`, `spec/data/official-plugins.json`, `scripts/release/official-plugins.py`). It uses the exact Linux engine for HEAD's Linux engine key
+`version.env`'s `ARDIA_VERSION` other than `<version>`, and uncommitted changes in its release inputs (`version.env`, `crates`, `third_party/gpui`, `Cargo.toml`, `Cargo.lock`, `engine`, `scripts/platform/linux`, `packaging/cli/install.sh`, `spec/data/official-plugins.json`, `scripts/release/official-plugins.py`). It uses the exact Linux engine for HEAD's Linux engine key
 (`engine/engine-key.sh --platform linux`), published by Engine CI in `ardia-browser/ardia` and pinned in
 `engine/prebuilt/linux-x64.tsv` (`linux-arm64.tsv` for arm64). Without one the `linux`
 job fails and the macOS release ships alone; wait for Engine CI on `main` to publish the engine and merge its
-`engine-tables/*` PR (or, to add Linux after the fact, run `scripts/build/linux/release.sh <version>` on a Linux machine at
+`engine-tables/*` PR (or, to add Linux after the fact, run `scripts/platform/linux/release.sh <version>` on a Linux machine at
 the release commit and the `gh release upload` command it prints). A nightly and a stable go the same way.
-See [linux-ci.md](../../scripts/build/linux/linux-ci.md) › Linux releases.
+See [linux-ci.md](../../scripts/platform/linux/linux-ci.md) › Linux releases.
 
 ## CI releases
 
@@ -603,7 +603,7 @@ release. Each platform uses its own engine key (`engine/engine-key.sh --platform
 engine change needs no new Mac engine. A row may carry a fourth field, the key its engine was published under (its
 archive is `ArdiaCore-<that key:12>.tar.xz`): such rows map engines published before the per-platform keys to the new
 key of the commit they were built from. A release whose platform key has no engine row fails its build at once. Engine
-CI invokes `scripts/publish-engine.sh` on macOS (which can still be run manually with `AC_CHROMIUM_BUILD` if a
+CI invokes `scripts/check/publish-engine.sh` on macOS (which can still be run manually with `AC_CHROMIUM_BUILD` if a
 contributor builds locally).
 
 The same script uploads the engine's symbols: `ArdiaCore-<tree:12>-symbols.tar.xz`, the dSYMs the official build writes
@@ -714,7 +714,7 @@ good (`infra/site/hexclave.deploy.ts`).
 
 ## The GPUI app as the Mac app
 
-The Mac app is the GPUI app (`crates/app`, built by `scripts/build/macos.sh`) on both channels: nightlies
+The Mac app is the GPUI app (`crates/app`, built by `scripts/platform/macos.sh`) on both channels: nightlies
 since 0.2.50-nightly.1, and stable from 0.2.51, gated by `scripts/perf/desktop/stable-gate.sh` against the
 previous stable (the `release` skill, step 4b). To macOS and Sparkle it is the same app the React Native releases were: `com.ardia.browser`, executable `Ardia`, the same Developer ID team,
 designated requirement, provisioning profile, entitlements, feed and EdDSA key, and a higher build number. So Sparkle

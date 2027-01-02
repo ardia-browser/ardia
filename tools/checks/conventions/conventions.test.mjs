@@ -1728,9 +1728,9 @@ if (ARGS.includes("--expired")) {
     const sentence = spec.match(/The command answers its own flags (.*?), alone or after shared options/);
     assert.ok(sentence, "spec/cli.md names the flags the CLI answers on Linux");
     const documented = [...sentence[1].matchAll(/`ardia (-[^`]+)`/g)].map((match) => match[1]).sort();
-    const launcher = readFileSync(REPO + "scripts/build/linux/ardia-launch", "utf8");
+    const launcher = readFileSync(REPO + "scripts/platform/linux/ardia-launch", "utf8");
     const arm = launcher.match(/^\s*((?:-[-a-z]+ \| )*-[-a-z]+)\) return 0 ;;$/m);
-    assert.ok(arm, "scripts/build/linux/ardia-launch has one case arm that hands flags to the CLI");
+    assert.ok(arm, "scripts/platform/linux/ardia-launch has one case arm that hands flags to the CLI");
     const handed = arm[1].split(" | ").filter((flag) => flag !== "--skill").sort();
     assert.deepEqual(handed, documented);
   });
@@ -1959,7 +1959,7 @@ if (ARGS.includes("--expired")) {
       "scripts/documented.mjs": "",
       "scripts/orphan.mjs": "usage: node scripts/orphan.mjs\n",
       "scripts/orphan.test.sh": "",
-      "scripts/build/linux/test_runner.py": "import runner\n",
+      "scripts/platform/linux/test_runner.py": "import runner\n",
       "tools/checks/invariants/one.mjs": "",
       ".github/workflows/a.yml": "run: scripts/called.sh\n",
       "spec/a.md": "`scripts/documented.mjs`, and not-orphan.mjs or orphan.mjs-old\n",
@@ -2026,7 +2026,7 @@ if (ARGS.includes("--expired")) {
     });
     const exact = /xn-ptts\.git", exact: "([^"]+)"/.exec(readFileSync(REPO + "apps/ios/ArdiaUI/Package.swift", "utf8"))?.[1];
     assert.ok(resolved.includes("apps/ios/ArdiaUI/Package.resolved"));
-    assert.deepEqual([`apps/ios/ArdiaUI/Package.swift: ${exact} ${revision}`, ...pins].filter((pin) => !pin.endsWith(`: ${version} ${revision}`)), [], `The notices are for ${version} ${revision}: run scripts/mobile/phonon/phonon-notices-ios`);
+    assert.deepEqual([`apps/ios/ArdiaUI/Package.swift: ${exact} ${revision}`, ...pins].filter((pin) => !pin.endsWith(`: ${version} ${revision}`)), [], `The notices are for ${version} ${revision}: run scripts/platform/mobile/phonon/phonon-notices-ios`);
   });
   test("editing or adding CLI sources applies the local rules to the entire changed file", () => {
     const path = "plugins/cli/ts/tests/example.test.ts";

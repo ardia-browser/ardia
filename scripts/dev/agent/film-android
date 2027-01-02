@@ -278,7 +278,8 @@ def build(side, prepare):
     source = ROOT / "apps/android/app/src/androidTest/kotlin/com/ardia/android/film/PrepareApp.kt"
     source.parent.mkdir(parents=True, exist_ok=True)
     source.write_text(prepare)
-    run([ROOT / "scripts/mobile/build-android-core.sh", "--abi", "x86_64"], OUT / f"{side}-core.log", limit=1800, cwd=ROOT)
+    core = next(path for path in (ROOT / "scripts/platform/mobile/build-android-core.sh", ROOT / "scripts/mobile/build-android-core.sh") if path.exists())
+    run([core, "--abi", "x86_64"], OUT / f"{side}-core.log", limit=1800, cwd=ROOT)
     outputs = pathlib.Path(os.environ["RUNNER_TEMP"]) / "film-gradle"
     run(["./gradlew", "--console=plain", "-Pardia.core.abis=x86_64", "-Pardia.core.prebuilt=true", f"-PardiaBuildRoot={outputs}", "-x", "buildArdiaCore", ":app:assembleDebug", ":app:assembleDebugAndroidTest"], OUT / f"{side}-gradle.log", limit=1800, cwd=ROOT / "apps/android")
     kept = pathlib.Path(os.environ["RUNNER_TEMP"]) / f"film-{side}"

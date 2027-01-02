@@ -91,7 +91,7 @@ jobs:
         if: steps.prebuilt.outputs.cache-hit != 'true'
         env:
           CORE_ABIS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'arm64-v8a,x86_64' || 'arm64-v8a' }}
-        run: scripts/mobile/build-android-core.sh --abi "$CORE_ABIS" --host --profile mobile-ci
+        run: scripts/platform/mobile/build-android-core.sh --abi "$CORE_ABIS" --host --profile mobile-ci
       - run: |
           node --test mobile/shared/android/scripts/*.test.mjs
           bash apps/android/scripts/release-plan.test.sh
@@ -173,7 +173,7 @@ jobs:
           target: aarch64-apple-ios-sim
       - name: Build the XCFramework
         if: steps.prebuilt.outputs.cache-hit != 'true'
-        run: scripts/mobile/build-core.sh --force --sim-only --profile mobile-ci
+        run: scripts/platform/mobile/build-core.sh --force --sim-only --profile mobile-ci
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.prebuilt.outputs.cache-hit != 'true'
         with:

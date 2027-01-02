@@ -16,7 +16,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 CORE = HERE.parents[3]
 REPO = HERE.parents[3]
 LINUX = REPO / 'engine/linux/src'
-HELPER = REPO / 'scripts/build/linux/ardia-update'
+HELPER = REPO / 'scripts/platform/linux/ardia-update'
 HOSTILE = REPO / 'tools/checks/security/hostile-inputs.mjs'
 VECTORS = json.loads((HERE.parent / 'update-vectors.json').read_text(encoding='utf-8'))
 REQUIRED = os.environ.get('ARDIA_REQUIRE_LINUX_CROSSCHECK') == '1'
@@ -110,7 +110,7 @@ def passable(value):
 
 def linux_script(name, module_name):
     sys.dont_write_bytecode = True
-    spec = importlib.util.spec_from_file_location(module_name, REPO / 'scripts/build/linux' / name)
+    spec = importlib.util.spec_from_file_location(module_name, REPO / 'scripts/platform/linux' / name)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -453,7 +453,7 @@ class PackagedVerifierTests(unittest.TestCase):
     def test_the_built_verifier_passes_the_packaging_check(self):
         if rust_tool('cargo') is None or rust_tool('rustup') is None:
             unavailable('cargo and rustup are unavailable to build the musl ardia-update-verify')
-        built = subprocess.run(['bash', str(REPO / 'scripts/build/linux/update-verify.sh')], capture_output=True, text=True,
+        built = subprocess.run(['bash', str(REPO / 'scripts/platform/linux/update-verify.sh')], capture_output=True, text=True,
                                timeout=900)
         self.assertEqual(built.returncode, 0, built.stderr)
         binary = pathlib.Path(built.stdout.strip())

@@ -18,7 +18,7 @@ test("a script that asks git whether its inputs are committed names only paths g
   const tracked = execFileSync("git", ["-C", root, "ls-files", "-z"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\0");
   const known = new Set(tracked.flatMap((path) => path.split("/").map((_, index, parts) => parts.slice(0, index + 1).join("/"))));
   const checked = new Map(files("scripts", (path) => path.endsWith(".sh")).map((path) => [path, checkedPaths(read(path))]).filter(([, paths]) => paths.length));
-  for (const path of ["scripts/release/release.sh", "scripts/release/archive.sh", "scripts/build/linux/release.sh"]) {
+  for (const path of ["scripts/release/release.sh", "scripts/release/archive.sh", "scripts/platform/linux/release.sh"]) {
     assert.ok(checked.get(path)?.includes("crates"), `${path} refuses uncommitted crates`);
   }
   const missing = [...checked].flatMap(([path, paths]) => paths.filter((name) => !known.has(name)).map((name) => `${path}: ${name}`));

@@ -157,7 +157,7 @@ Record Performance Issue; Copy Diagnostics stays.
   already be filed, so it is resumed while its files, text, contact, watch and switches stay as they were read back,
   and Preview shows it without System info or Settings (#19212).
 - Windows and Linux hosts without the native sender open the repo's bug form with the details filled instead of the
-  sheet (`scripts/build/linux/linux-port.md` › Report a Problem).
+  sheet (`scripts/platform/linux/linux-port.md` › Report a Problem).
 
 ## CLI
 

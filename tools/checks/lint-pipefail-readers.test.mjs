@@ -255,7 +255,7 @@ test("a program on the left of && is found when set -e would carry on past its f
     "node a.mjs &&\n  node b.mjs\necho done\n",
     "node a.mjs \\\n  --flag && echo ok\necho done\n",
     "FOO=1 cargo test && echo ok\necho done\n",
-    '"$root/scripts/check.sh" && echo ok\necho done\n',
+    '"$root/scripts/check/run.sh" && echo ok\necho done\n',
     "if true; then\n  python3 a.py && echo ok\nfi\n",
   ])
     assert.equal(masked(body).length, 1, body);

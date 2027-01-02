@@ -79,7 +79,7 @@ exports live in `crates/app-host` (#5494), a cdylib over `app`, which pins each 
   Linux, a Win32 message loop with `ArdiaAppPreTranslateMessage` on Windows) and checks a window attaches, a `bridge`
   `openUrls` event opens a tab with `tab.create` and `tab.show` in that window, closing that last window detaches it
   without quitting, and stop leaves no calls behind
-  (`scripts/check.sh apphost`, the GPUI workflow's attached jobs).
+  (`scripts/check/run.sh apphost`, the GPUI workflow's attached jobs).
 
 ### Calling convention
 

@@ -218,8 +218,8 @@ console.log(JSON.stringify(process.argv.slice(2).map(path => plan([path])[proces
             "engine/windows/05-build.sh",
             "engine/windows/patches/sample.patch",
             "scripts/dev/film-windows.ps1",
-            "scripts/build/windows/keep-in-front.ps1",
-            "scripts/build/windows/second-display.ps1",
+            "scripts/platform/windows/keep-in-front.ps1",
+            "scripts/platform/windows/second-display.ps1",
         ):
             depth = planner.package_depth("windows", [path], push=False)
             self.assertFalse(depth["build"], f"windows: {path}")
@@ -241,7 +241,7 @@ console.log(JSON.stringify(process.argv.slice(2).map(path => plan([path])[proces
         for path in (
             "engine/windows/prebuilt.json",
             "engine/windows/inputs/Ardia.ico",
-            "scripts/build/windows/assemble.ps1",
+            "scripts/platform/windows/assemble.ps1",
         ):
             depth = planner.package_depth("windows", [path], push=False)
             self.assertTrue(depth["full"] and depth["build"], path)
@@ -406,9 +406,9 @@ console.log(JSON.stringify(process.argv.slice(2).map(path => plan([path])[proces
             ".agents/guides/desktop.md",
             "apps/ios/Ardia/App.swift",
             "apps/site/src/pages/index.astro",
-            "scripts/build/windows/make-installer.ps1",
+            "scripts/platform/windows/make-installer.ps1",
             "engine/windows/accepted-patches.txt",
-            "scripts/build/linux/build.sh",
+            "scripts/platform/linux/build.sh",
             "scripts/ci/metal-inputs.test.py",
         ]
         empty = planner.plan(packages, non_gpui)
@@ -467,7 +467,7 @@ console.log(JSON.stringify(process.argv.slice(2).map(path => plan([path])[proces
         for flag in ("run_linux_portable", "run_linux_os", "run_macos", "run_macos_bundle", "run_windows_tests"):
             self.assertFalse(pushed_clippy[flag], flag)
 
-        for path in ("scripts/check.sh", "scripts/lib/runtime-shaders.sh"):
+        for path in ("scripts/check/run.sh", "scripts/lib/runtime-shaders.sh"):
             pr_checks = planner.plan(packages, [path])
             self.assertFalse(pr_checks["full"], path)
             self.assertTrue(pr_checks["run_lint"] and pr_checks["run_linux_clippy"] and pr_checks["run_macos_lint"], path)
@@ -488,7 +488,7 @@ console.log(JSON.stringify(process.argv.slice(2).map(path => plan([path])[proces
                          "run_windows_lint", "run_windows_tests"):
                 self.assertFalse(land_checks[flag], (path, flag))
 
-        mixed_checks = planner.plan(packages, ["scripts/check.sh", "crates/state/src/lib.rs"])
+        mixed_checks = planner.plan(packages, ["scripts/check/run.sh", "crates/state/src/lib.rs"])
         self.assertFalse(mixed_checks["full"])
         self.assertTrue(
             mixed_checks["run_lint"] and mixed_checks["run_linux_clippy"]
@@ -501,8 +501,8 @@ console.log(JSON.stringify(process.argv.slice(2).map(path => plan([path])[proces
             self.assertFalse(mixed_checks[flag], flag)
 
         for path in (
-            "scripts/build/macos.test.mjs",
-            "scripts/build/macos-engine-fallback.test.mjs",
+            "scripts/platform/macos.test.mjs",
+            "scripts/platform/macos-engine-fallback.test.mjs",
             "scripts/release/archive.sh",
             "scripts/release/archive.test.mjs",
             "scripts/release/premain-dylibs.test.mjs",
@@ -590,8 +590,8 @@ console.log(JSON.stringify(process.argv.slice(2).map(path => plan([path])[proces
 
     def test_package_ignored_and_linux_ardiacore_narrowing(self):
         for path in ("crates/engine/README.md", "crates/engine/proofs/src/lib.rs",
-                     "scripts/build/linux/smoke-webui.test.mjs", "scripts/build/windows/check.test.ps1",
-                     "scripts/build/linux/test_package.py", "test_top.py"):
+                     "scripts/platform/linux/smoke-webui.test.mjs", "scripts/platform/windows/check.test.ps1",
+                     "scripts/platform/linux/test_package.py", "test_top.py"):
             for platform in ("linux", "windows"):
                 self.assertFalse(planner.package_depth(platform, [path])["build"], (platform, path))
         for path in ("engine/prebuilt/prebuilt-engines-mac.tsv", "engine/prebuilt/prebuilt-engines-windows.tsv",

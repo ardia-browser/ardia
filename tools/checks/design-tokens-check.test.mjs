@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { check } from "./design-tokens-check.mjs";
-import { generate, outputs, render, root, source } from "../../scripts/build/generate-design-tokens.mjs";
+import { generate, outputs, render, root, source } from "../../scripts/platform/generate-design-tokens.mjs";
 
 const read = path => readFileSync(join(root, path), "utf8");
 const tokens = JSON.parse(read(source));
@@ -106,7 +106,7 @@ test("symlinked commands generate and detect drift in the repository containing 
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   mkdirSync(dirname(join(directory, source)), { recursive: true });
   writeFileSync(join(directory, source), read(source));
-  for (const path of ["tools/checks/design-tokens-check.mjs", "scripts/build/generate-design-tokens.mjs"]) {
+  for (const path of ["tools/checks/design-tokens-check.mjs", "scripts/platform/generate-design-tokens.mjs"]) {
     const script = join(directory, path);
     mkdirSync(dirname(script), { recursive: true });
     writeFileSync(script, read(path));

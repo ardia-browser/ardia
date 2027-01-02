@@ -479,7 +479,7 @@ test("arguments: one command at a time, known profiles, sane intervals; --help a
   assert.throws(() => parseArgs(["--install-launchd", "--interval", "5"]), /at least 60/);
   assert.throws(() => parseArgs(["--seed"]), /needs a value/);
   assert.deepEqual(parseArgs(["--sync", "--profiles", "test,release", "--app"]).profiles, ["test", "release"]);
-  assert.equal(profileCommands("release", { appOut: "/x" }).at(-1).join(" "), "scripts/build/macos.sh --release --out /x");
+  assert.equal(profileCommands("release", { appOut: "/x" }).at(-1).join(" "), "scripts/platform/macos.sh --release --out /x");
   assert.ok(profileCommands("test").every((command) => command.slice(0, 2).join(" ") === "scripts/dev/agent/locked cargo"));
 
   const help = spawnSync(process.execPath, [cli, "--help"], { encoding: "utf8" });
@@ -772,7 +772,7 @@ test("on a Mac without the Metal compiler, sync builds every snapshot with runti
   assert.ok(lines.some((line) => /cargo test --locked --workspace --features gpui\/runtime_shaders --no-run$/.test(line)), lines.join("\n"));
   assert.ok(lines.some((line) => /cargo clippy --locked --workspace --features gpui\/runtime_shaders /.test(line)), lines.join("\n"));
   assert.ok(lines.some((line) => /cargo kani --workspace --features gpui\/runtime_shaders --only-codegen$/.test(line)), lines.join("\n"));
-  assert.ok(lines.some((line) => /^scripts\/build\/macos\.sh --release --runtime-shaders --out /.test(line)), lines.join("\n"));
+  assert.ok(lines.some((line) => /^scripts\/platform\/macos\.sh --release --runtime-shaders --out /.test(line)), lines.join("\n"));
   assert.ok(cltOnly.commands.every((command) => command.shaders === "1"), "check and macos see the same choice");
   for (const profile of ["test", "release", "kani"]) assert.equal(readMeta(path.join(env.ARDIA_WARM_ROOT, profile)).runtimeShaders, true);
   assert.equal(sync(true).result.upToDate, true);

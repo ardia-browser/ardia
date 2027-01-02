@@ -22,13 +22,13 @@
 //             scripts/dev/agent/locked cargo (and so scripts/dev/agent/run) and scripts/dev/agent/worktree-setup call it for every
 //             fresh CARGO_TARGET_DIR; ARDIA_WARM_SEED=0 turns that off, ARDIA_WARM_PROFILE picks the snapshot.
 // --sync      fetches origin/main, checks it out in the dedicated warm worktree and builds each snapshot there (test:
-//             cargo test --no-run and clippy over the workspace; release: scripts/build/macos.sh --release;
+//             cargo test --no-run and clippy over the workspace; release: scripts/platform/macos.sh --release;
 //             kani: cargo kani --only-codegen when cargo-kani is installed) into a clone of the previous snapshot,
 //             swapped in only when the build passes. --app also copies the release Ardia.app to main.app and stamps
 //             main.app.sha with the commit it was built from. On a Mac without the Metal compiler (`xcrun -sdk macosx
 //             metal` fails; GPUI_CHECKS_RUNTIME_SHADERS=1|0 forces it, as in scripts/lib/runtime-shaders.sh) cargo builds
 //             add --features <dep>/runtime_shaders and the release build --runtime-shaders, exactly as
-//             scripts/check.sh does there, and .warm-main.json records runtimeShaders. cargo is looked up on PATH,
+//             scripts/check/run.sh does there, and .warm-main.json records runtimeShaders. cargo is looked up on PATH,
 //             in ~/.cargo/bin and in Homebrew's keg-only rustup (scripts/lib/cargo-path.sh). It first removes
 //             staging folders (.<profile>.building-<pid>, .app-<pid>, <profile>.old-<pid>-*) that dead syncs left in
 //             ARDIA_WARM_ROOT, then skips with exit 0 before checking out or staging anything while the snapshots'

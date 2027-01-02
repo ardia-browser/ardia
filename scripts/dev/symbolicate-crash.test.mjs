@@ -334,7 +334,7 @@ test("--help prints the header", () => {
 });
 
 test("publish-engine.sh copies the dSYMs with the framework, packs them before stripping and uploads them", () => {
-  const source = readFileSync(join(scripts, "publish-engine.sh"), "utf8");
+  const source = readFileSync(join(scripts, "check/publish-engine.sh"), "utf8");
   const copy = source.indexOf('"$framework" "$work/Ardia.app/Contents/Frameworks/" "$(dirname "$framework")" "$out/dsyms")');
   const locked = source.indexOf('locked" chromium --wait 500 -- "${copy[@]}"');
   const pack = source.indexOf('pack-symbols.sh" "$work/Ardia.app/Contents/Frameworks/Chromium Framework.framework" "$out/dsyms" "$symbols_archive" "$uuids_file"');

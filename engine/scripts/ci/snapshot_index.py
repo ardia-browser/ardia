@@ -29,7 +29,7 @@ import re
 import stat
 import sys
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "scripts/build/linux"))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "scripts/platform/linux"))
 import interruptible
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))

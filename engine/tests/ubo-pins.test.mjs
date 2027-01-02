@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { OfflineError, patchedUblock, verifiedZip } from "../../scripts/lib/ublock-pinned.mjs";
 
 const UBO_SCRIPT = fileURLToPath(new URL("../../crates/app/resources/ubo.sh", import.meta.url));
-const UPDATE_UBO = fileURLToPath(new URL("../../scripts/build/update-ubo.sh", import.meta.url));
+const UPDATE_UBO = fileURLToPath(new URL("../../scripts/platform/update-ubo.sh", import.meta.url));
 const PIN_NAMES = ["UBO_REPO", "UBO_VERSION", "UBO_ASSET_ID", "UBO_SHA256", "UBO_KEY", "UBO_PATCH"];
 const DNS_RESOLVE_WITH_REQUEST_ID = "browser.dns.resolve(hn, [ 'canonical_name' ], details.url, details.requestId)";
 

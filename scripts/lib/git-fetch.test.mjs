@@ -107,7 +107,7 @@ test("a wrong wait is refused, and --help prints how to use it", notWindows, () 
 
 test("the film tools and the engine fetch wait for other gits too (#18303)", () => {
   const films = readdirSync(join(root, "scripts/dev/agent")).filter((name) => /^film-[a-z-]+$/.test(name)).map((name) => `scripts/dev/agent/${name}`);
-  const paths = [...films, "scripts/dev/agent/merge-check.mjs", "scripts/build/linux/fetch-engine.sh"];
+  const paths = [...films, "scripts/dev/agent/merge-check.mjs", "scripts/platform/linux/fetch-engine.sh"];
   const direct = paths.filter((path) => /"git",\s*\[?"fetch"|\bgit -C \S+ fetch\b|^\s*git fetch\b/m.test(readFileSync(join(root, path), "utf8").replace(/^#.*$/gm, "")));
   assert.deepEqual(direct, [], "fetch through scripts/lib/git-fetch: a film and an engine fetch run beside each other in one checkout");
   assert.ok(paths.filter((path) => readFileSync(join(root, path), "utf8").includes("lib/git-fetch")).length >= 6);

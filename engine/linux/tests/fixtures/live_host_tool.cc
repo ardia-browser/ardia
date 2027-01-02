@@ -343,6 +343,23 @@ int SelfTest() {
   EXPECT(keys::SyncKeySchema().name == std::string("dev.ardia.linux.SyncKey"));
   std::string error;
   EXPECT(!live::BuildRequest(live::Source::kGithub, "graphql", keys::JsonValue::Object(), &confluence, &error));
+  live::Credential bitbucket;
+  bitbucket.source = live::Source::kBitbucket;
+  bitbucket.user = "emma@example.com";
+  bitbucket.token = "t";
+  const auto workspaces =
+      live::BuildRequest(live::Source::kBitbucket, "workspaces", keys::JsonValue::Object(), &bitbucket, &error);
+  EXPECT(workspaces && workspaces->url == "https://api.bitbucket.org/2.0/user/workspaces?pagelen=100");
+  keys::JsonValue pull_requests = keys::JsonValue::Object();
+  pull_requests.Set("user", keys::JsonValue::String("557058:c0b72ad0-1cb5-4018-9cdc-0cde8492c443"));
+  EXPECT(!live::BuildRequest(live::Source::kBitbucket, "pullRequests", pull_requests, &bitbucket, &error));
+  pull_requests.Set("workspace", keys::JsonValue::String("../acme"));
+  EXPECT(!live::BuildRequest(live::Source::kBitbucket, "pullRequests", pull_requests, &bitbucket, &error));
+  pull_requests.Set("workspace", keys::JsonValue::String("acme"));
+  const auto authored = live::BuildRequest(live::Source::kBitbucket, "pullRequests", pull_requests, &bitbucket, &error);
+  EXPECT(authored && authored->url ==
+                         "https://api.bitbucket.org/2.0/workspaces/acme/pullrequests/"
+                         "557058%3Ac0b72ad0-1cb5-4018-9cdc-0cde8492c443?state=OPEN&pagelen=50");
   std::cout << "live self-test passed" << std::endl;
   return 0;
 }

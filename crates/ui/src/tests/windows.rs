@@ -1720,6 +1720,10 @@ fn keep_window_on_top_shows_whether_little_ardia_is_pinned() {
 
 #[gpui::test]
 fn little_ardia_shows_page_and_promotes_in_active_or_switched_profile(cx: &mut TestAppContext) {
+    use super::support::handle_of;
+    use super::switch_hold::{cold, painted, view_id};
+
+    let _clock = SteppedClock::start();
     let (mut w, little) = open_little(cx, |_| {});
     let bar = w.bounds("little-ardia-bar").map(|b| b.size.height);
     let card = w.bounds("little-ardia-card").expect("card").origin.y;
@@ -1761,6 +1765,24 @@ fn little_ardia_shows_page_and_promotes_in_active_or_switched_profile(cx: &mut T
         let page = st.active_tab(little.as_str()).expect("page").clone();
         assert!(page.profile_id == work && page.url == "https://news.example");
         assert_eq!(st.windows[&little].tab_ids, std::slice::from_ref(&page.id));
+        let old = st.active_tab(main.as_str()).expect("main page").id.clone();
+        w.host
+            .set_native_views(old.clone(), Some(handle_of(0x4100_0100)), None);
+        if !by_number_key {
+            w.host.dispatch(Action::SetFullScreen {
+                window: main.clone(),
+                on: true,
+                display: None,
+            });
+        }
+        let browser = Browser::show(w.cx, w.host.clone(), main.clone());
+        let previous = view_id(&browser, w.cx, &old);
+        assert_eq!(painted(&browser, w.cx), [(previous, 1.0)]);
+        w.update(|_, win, _| win.activate_window());
+        w.cx.run_until_parked();
+        w.host
+            .set_native_views(page.id.clone(), Some(handle_of(0x4100_0200)), None);
+        w.host.set_page_frame(page.id.clone(), cold(10));
         if by_number_key {
             w.click("little-open");
         } else {
@@ -1773,6 +1795,13 @@ fn little_ardia_shows_page_and_promotes_in_active_or_switched_profile(cx: &mut T
         assert_eq!(st.windows[&main].profile_id, work);
         let active = st.active_tab(main.as_str()).map(|t| t.id.clone());
         assert_eq!(active, Some(page.id.clone()));
+        let scene = painted(&browser, w.cx);
+        let incoming = view_id(&browser, w.cx, &page.id);
+        assert_eq!(
+            scene,
+            [(incoming, 1.0)],
+            "promotion must never cover the incoming tab with the previous main page {previous:?}"
+        );
     }
 }
 

@@ -6,7 +6,7 @@ use super::support::{Browser, InWindow, handle_of};
 use crate::host::UiHost;
 use crate::window::switch_hold::{LOST_DRAW_TIMEOUT, SWITCH_ACTIVATE_AFTER, SWITCH_HOLD_MAX};
 
-fn cold(mark: u64) -> Option<PageFrame> {
+pub(super) fn cold(mark: u64) -> Option<PageFrame> {
     Some(PageFrame {
         mark,
         widget_hidden: true,
@@ -20,7 +20,7 @@ fn drawn(mark: u64) -> Option<PageFrame> {
     })
 }
 
-fn view_id(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) -> NativeViewId {
+pub(super) fn view_id(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) -> NativeViewId {
     browser
         .update(cx, |view, window, cx| {
             let me = window.window_handle().window_id();
@@ -29,7 +29,7 @@ fn view_id(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) -> NativeVie
         .expect("the tab's page is attached")
 }
 
-fn painted(browser: &Browser, cx: &mut TestAppContext) -> Vec<(NativeViewId, f32)> {
+pub(super) fn painted(browser: &Browser, cx: &mut TestAppContext) -> Vec<(NativeViewId, f32)> {
     cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx);

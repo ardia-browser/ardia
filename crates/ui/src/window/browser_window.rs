@@ -1096,7 +1096,7 @@ impl BrowserWindowView {
             .start_rows_changed(&self.state.settings, &next.settings);
         let tabs_changed = !Arc::ptr_eq(&self.state.tabs, &next.tabs);
         let swipe_outlived = self.swipe.input_stale(&self.state, &next, &self.window_id);
-        self.state = next;
+        let previous = std::mem::replace(&mut self.state, next);
         if swipe_outlived {
             self.abandon_swipe(cx);
         }
@@ -1121,7 +1121,8 @@ impl BrowserWindowView {
                 self.refresh_dock_resize_ack(motion_clock::now());
                 telemetry::counts::count("window_pages_shown_this_turn");
                 window.redraw_this_turn();
-                self.switch_hold = self.begin_switch_hold(before, &shown_now, window, cx);
+                self.switch_hold =
+                    self.begin_switch_hold(&previous, before, &shown_now, window, cx);
                 self.schedule_switch_redraw(window, cx);
                 let woken = self.wake_switch_hold_page(window, cx);
                 match &self.switch_hold {
@@ -1141,6 +1142,7 @@ impl BrowserWindowView {
                 }
             }
         }
+        drop(previous);
         crate::scale::sync(&self.state, cx);
         crate::window::client_frame::follow_decorations(
             self.state.settings.window_buttons,
@@ -4344,11 +4346,21 @@ impl BrowserWindowView {
 
     fn begin_switch_hold(
         &self,
+        previous: &BrowserState,
         before: Vec<TabId>,
         shown_now: &[TabId],
         window: &Window,
         cx: &App,
     ) -> Option<SwitchHold> {
+        if let [incoming] = shown_now
+            && let Some(tab) = previous.tab(incoming.as_str())
+            && tab.window_id != self.window_id
+            && previous
+                .window(tab.window_id.as_str())
+                .is_some_and(|source| source.kind == state::windows::WindowKind::LittleArdia)
+        {
+            return None;
+        }
         let before = match &self.switch_hold {
             Some(hold) if before.as_slice() == [hold.incoming.clone()] => {
                 hold.outgoing.iter().cloned().collect()

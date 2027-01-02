@@ -76,6 +76,15 @@ struct AppearancePage: View {
           SettingsPageLink(page: .appIcon, appIcon: services.appIcon)
         }
       }
+      if SettingsItem.pageBorder.isShown(in: services) {
+        Section {
+          SettingToggle(.pageBorder, isOn: services.binding(.pageBorder))
+        } header: {
+          Text("Page")
+        } footer: {
+          Text(SettingsCopy.pageBorderFooter(bordered: services.bool(.pageBorder))).textRole(.tiny)
+        }
+      }
     }
     .settingsChrome(SettingsPage.appearance.title)
   }

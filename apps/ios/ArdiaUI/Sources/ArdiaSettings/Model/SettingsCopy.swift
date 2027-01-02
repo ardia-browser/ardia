@@ -88,6 +88,12 @@ nonisolated public enum SettingsCopy {
     GlassClarity(stored).title(locale: locale)
   }
 
+  public static func pageBorderFooter(bordered: Bool) -> String {
+    bordered
+      ? String(localized: "The page sits in a rounded card with a margin around it.")
+      : String(localized: "The page fills the screen edge to edge.")
+  }
+
   public static func permissionSummary(_ kinds: [String]) -> String {
     let names = kinds.map { kind in
       switch kind {

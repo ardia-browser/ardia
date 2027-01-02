@@ -90,6 +90,11 @@ import Testing
     let ok = address.isEmpty || address == "https://example.com/list.txt"
     #expect((SettingsCopy.addListProblem(address) == nil) == ok)
   }
+
+  @Test func pageBorderFooterSaysWhatThePageDoes() {
+    #expect(SettingsCopy.pageBorderFooter(bordered: true) == "The page sits in a rounded card with a margin around it.")
+    #expect(SettingsCopy.pageBorderFooter(bordered: false) == "The page fills the screen edge to edge.")
+  }
 }
 
 @Suite struct DemoServicesTests {

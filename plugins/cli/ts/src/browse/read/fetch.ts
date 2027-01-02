@@ -448,6 +448,12 @@ function rstripSlash(text: string): string {
   return text.replace(/\/+$/u, "");
 }
 
+function markdownUrl(page: string): string {
+  const parsed = new URL(page);
+  parsed.pathname = `${rstripSlash(parsed.pathname) || "/index"}.md`;
+  return parsed.href;
+}
+
 export function fastResult(url: string, found: FastResult): Result {
   const note = `[read via ${found.method} from ${found.source}]`;
   return new Result(
@@ -503,7 +509,7 @@ export async function run(given: string, options: ReadOptions, globalOptions: Re
   let source = "response";
   if (!speculative && !MARKDOWN_TYPES.includes(kind) && !options["raw"]) {
     if (!urlsplit(final).path.endsWith(".md")) {
-      const [mdStatus, mdKind, mdText, mdFinal] = await fetchUrl(`${rstripSlash(final)}.md`, timeout, ACCEPT, "skip", guard);
+      const [mdStatus, mdKind, mdText, mdFinal] = await fetchUrl(markdownUrl(final), timeout, ACCEPT, "skip", guard);
       if (mdStatus === 200 && mdText && (MARKDOWN_TYPES.includes(mdKind) || (mdKind === "text/plain" && mdText && !mdText.slice(0, 300).toLowerCase().includes("<html")))) {
         [status, kind, text, final, source] = [mdStatus, "text/markdown", mdText, mdFinal, "md-suffix"];
       }

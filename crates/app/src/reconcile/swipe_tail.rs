@@ -436,6 +436,32 @@ mod tests {
     }
 
     #[test]
+    fn a_shortcut_and_a_click_each_leave_one_deferred_reconcile() {
+        for by_click in [true, false] {
+            let _scope = crate::control_scope::ControlScope::isolated();
+            let swiped = Swiped::new();
+            let app = &swiped.world.app;
+            let parked = app.parked_from_here();
+            if by_click {
+                swiped.slide();
+            } else {
+                with_pager(swiped.window.as_str(), |pager| {
+                    pager.follow(&swiped.work, 1, swiped.start, true);
+                });
+            }
+            let runs = app.reconcile_runs();
+            swiped.switch();
+            assert_eq!(app.reconcile_runs(), runs + 1, "by click: {by_click}");
+            assert_eq!(parked.waiting(), 1, "by click: {by_click}");
+            assert!(!swiped.hidden_zoomed(), "by click: {by_click}");
+            swiped.at(Duration::from_secs(1));
+            assert!(swiped.hidden_zoomed(), "by click: {by_click}");
+            assert!(!app.release_swipe_tail(), "by click: {by_click}");
+            with_pager(swiped.window.as_str(), |pager| *pager = Default::default());
+        }
+    }
+
+    #[test]
     fn a_switch_without_a_swipe_leaves_nothing_for_later() {
         let _scope = crate::control_scope::ControlScope::isolated();
         let swiped = Swiped::new();

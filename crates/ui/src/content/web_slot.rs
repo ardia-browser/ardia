@@ -13,6 +13,7 @@ use state::omnibox::url::display_url;
 use state::tabs::Tab;
 use state::{TabId, WindowId};
 
+use super::after_slide::after_slide;
 use super::page_cuts::{holes_by_tab, shade_id};
 use crate::look::Palette;
 use crate::primitives::controls::spinner;
@@ -935,7 +936,7 @@ pub(crate) fn web_slot(
         return crate::primitives::plugin_surface::rounded_clip_frame(corners, internal);
     }
     let Some(page) = page else {
-        let page = placeholder(c, tab, corners);
+        let page = after_slide(c, tab, corners).unwrap_or_else(|| placeholder(c, tab, corners));
         return if let Some(slots) = slots {
             div()
                 .size_full()

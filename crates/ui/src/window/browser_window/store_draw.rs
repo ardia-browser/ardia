@@ -3,10 +3,11 @@ use std::time::Instant;
 
 use gpui::{AppContext as _, Context, Entity, Window};
 use state::windows::CommandBarPlacementState;
-use state::{BrowserState, ProfileId, TabId, Topics};
+use state::{Action, BrowserState, ProfileId, TabId, Topics};
 
 use super::BrowserWindowView;
 use crate::report::sheet::ReportSheetView;
+use crate::sidebar::pager::{Pager, with_pager};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum StoreDraw {
@@ -175,10 +176,34 @@ impl BrowserWindowView {
             && self
                 .layout
                 .is_some_and(|layout| layout.sidebar.is_some() || layout.peek.is_some());
-        crate::sidebar::pager::with_pager(self.window_id.as_str(), |pager| {
+        with_pager(self.window_id.as_str(), |pager| {
             pager.follow(profile, to, now, slide)
         });
         slide
+    }
+
+    pub(super) fn slide_before_profile_switch(
+        &self,
+        action: &Action,
+        cx: &gpui::App,
+    ) -> Option<(ProfileId, Pager)> {
+        let Action::SwitchProfile { window, profile } = action else {
+            return None;
+        };
+        if *window != self.window_id || self.reduce_motion(cx) {
+            return None;
+        }
+        let before = with_pager(self.window_id.as_str(), |pager| pager.clone());
+        self.follow_profile(profile, crate::sidebar::motion_clock::now(), true);
+        Some((profile.clone(), before))
+    }
+
+    pub(super) fn undo_refused_slide(&self, slide: Option<(ProfileId, Pager)>) {
+        if let Some((asked, before)) = slide
+            && self.window_profile().is_some_and(|shown| shown != asked)
+        {
+            with_pager(self.window_id.as_str(), |pager| *pager = before);
+        }
     }
 
     fn prepare_sidebar_peek(&self, window: &Window, cx: &gpui::App) {

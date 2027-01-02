@@ -859,8 +859,10 @@ impl BrowserWindowView {
         }
         self.commit_rename_before_profile_switch(&action, window, cx);
         note_nested_grouping(&self.state, &action);
+        let slide = self.slide_before_profile_switch(&action, cx);
         self.host.dispatch(action);
         self.on_store(Topics::ALL, window, cx);
+        self.undo_refused_slide(slide);
     }
 
     fn commit_rename_before_profile_switch(
@@ -1553,12 +1555,15 @@ impl BrowserWindowView {
             );
             return;
         }
+        let mut slide = None;
         if let Msg::Store(action) = &msg {
             self.commit_rename_before_profile_switch(action, window, cx);
             note_nested_grouping(&self.state, action);
+            slide = self.slide_before_profile_switch(action, cx);
         }
         let Some(msg) = msg.deliver(&*self.host, Some(&self.window_id), cx) else {
             self.on_store(Topics::ALL, window, cx);
+            self.undo_refused_slide(slide);
             return;
         };
         match msg {
@@ -1574,20 +1579,7 @@ impl BrowserWindowView {
                 }
             }
             Msg::CloseTab(tab) => {
-                if self.state.split_of(tab.as_str()).is_some() {
-                    telemetry::counts::count("split_pane_closes");
-                }
-                let last_closes_window = self
-                    .state
-                    .pointer_close_closes_window(std::slice::from_ref(&tab));
-                self.dispatch(
-                    Action::CloseTabs {
-                        tabs: vec![tab],
-                        last_closes_window,
-                    },
-                    window,
-                    cx,
-                )
+                self.dispatch(crate::msg::close_tab_action(&self.state, tab), window, cx)
             }
             Msg::PressTabClose(tab) => {
                 if state::closed::is_closed_pin(&self.state, &tab) {

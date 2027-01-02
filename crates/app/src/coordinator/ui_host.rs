@@ -404,6 +404,16 @@ impl UiHost for AppCoordinator {
             && bridge.runtime(tab).engine.first_page == super::FirstPage::Pending
     }
 
+    fn page_waits_for_slide(&self, tab: &TabId) -> bool {
+        let state = self.store.snapshot();
+        let now = self.clock_now();
+        let bridge = self.bridge.lock();
+        bridge.tabs.by_left(tab).is_none()
+            && state
+                .tab(tab.as_str())
+                .is_some_and(|tab| bridge.profile_waits.covers_page(tab, now))
+    }
+
     fn extension_command(&self, command: ui::host::ExtensionCommand) {
         self.run_extension_command(command);
     }

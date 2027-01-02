@@ -151,6 +151,7 @@ mod popover_leaving_key;
 mod popover_motion;
 mod press_scale_reduce_motion;
 mod profile_reorder;
+mod profile_slide_starts_first;
 mod profile_swipe;
 mod profile_swipe_backdrop;
 #[cfg(not(windows))]

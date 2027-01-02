@@ -54,16 +54,7 @@ fn a_swipe_the_engine_finished_does_what_the_back_button_does(cx: &mut TestAppCo
         assert_eq!(swiped, back_msgs(&state, tab, false));
         swiped
     };
-    assert_eq!(
-        steps(&browser),
-        [
-            Msg::Count("back_closes_to_opener"),
-            Msg::CloseTab(child.clone()),
-            Msg::Store(Action::ActivateTab {
-                tab: parent.clone()
-            }),
-        ]
-    );
+    assert_eq!(steps(&browser), [Msg::BackToOpener(child.clone())]);
     browser.update_page(
         cx,
         &child,
@@ -73,6 +64,20 @@ fn a_swipe_the_engine_finished_does_what_the_back_button_does(cx: &mut TestAppCo
         },
     );
     assert_eq!(steps(&browser), [Msg::Back(child.clone())]);
+    browser.update_page(
+        cx,
+        &child,
+        PageUpdate {
+            can_go_back: Some(false),
+            ..PageUpdate::default()
+        },
+    );
+    browser
+        .host
+        .send(crate::host::HostCommand::BackToOpener(child.clone()));
+    cx.run_until_parked();
+    assert!(browser.state().tab(child.as_str()).is_none());
+    assert_eq!(browser.active(), parent);
 }
 
 #[test]

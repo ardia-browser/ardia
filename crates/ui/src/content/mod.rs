@@ -1,3 +1,4 @@
+mod after_slide;
 pub mod auto_hide;
 pub mod developer_bar;
 pub mod drag_card;

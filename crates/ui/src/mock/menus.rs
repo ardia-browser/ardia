@@ -15,6 +15,10 @@ pub(super) struct Menus {
 }
 
 impl MockUiHost {
+    pub fn set_native_menu_open(&self, open: bool) {
+        self.recorded.lock().menus.native_menu_open = open;
+    }
+
     #[cfg(feature = "preview")]
     pub fn enable_preview_popups(&self) {
         self.recorded.lock().menus.preview_popups = platform::SHOWS_POPUPS;

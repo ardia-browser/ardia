@@ -1930,7 +1930,7 @@ impl BrowserEngine for MockBrowserEngine {
     }
 
     fn navigation_entries(&self, tab: EngineTabId) -> EngineResult<Vec<NavigationEntry>> {
-        Ok(self.state.lock().tab(tab)?.history.clone())
+        self.list_navigations(tab)
     }
 
     fn security_info(&self, tab: EngineTabId) -> EngineResult<SecurityInfo> {

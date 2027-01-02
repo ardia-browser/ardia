@@ -2,6 +2,8 @@ use std::time::{Duration, Instant};
 
 #[cfg_attr(kani, path = "swipe_pager/phase.rs")]
 mod phase;
+#[cfg_attr(kani, path = "swipe_pager/profile_landing.rs")]
+mod profile_landing;
 #[cfg(not(kani))]
 pub use phase::gesture_phase;
 pub use phase::stray_phase;

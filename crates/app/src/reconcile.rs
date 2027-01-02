@@ -16,6 +16,7 @@ use engine::{
 use serde_json::{Value, json};
 use state::actions::{Action, PageUpdate};
 use state::model::{PageEngine, PageKind};
+use state::tabs::Tab;
 use state::windows::{BrowserWindow, WindowKind};
 use state::{BrowserState, ProfileId, TabId, WindowId};
 use ui::UtilityWindowKind;
@@ -23,9 +24,10 @@ use ui::host::Opening;
 use ui::primitives::favicon::readers::IconKey;
 
 use crate::coordinator::{AppCoordinator, Applied, HostedWindow, ShellEffect};
+use crate::saved_history::HistoryRestore;
 use placement::{Placement, Refusal, Refused, Slot};
 
-const PROFILE_ATTEMPTS: u32 = 3;
+pub(crate) const PROFILE_ATTEMPTS: u32 = 3;
 const WINDOW_ATTEMPTS: u32 = 2;
 const BLOCKED_RESTORE_CHROME_HOSTS: &[&str] = &[
     "badcastcrash",
@@ -379,6 +381,7 @@ impl AppCoordinator {
         self.place_adopted_extension_tabs();
         let state = self.shown_state();
         self.sync_extension_windows(&state, &engine);
+        self.finish_profile_slides(&state);
         self.apply_auto_pip_for(&state, &engine);
         self.reconsider_pop_outs();
         if !swiping {
@@ -427,10 +430,7 @@ impl AppCoordinator {
         if !state.profiles.contains_key(&original) {
             return true;
         }
-        let bridge = self.bridge.lock();
-        [profile, &original]
-            .into_iter()
-            .any(|id| bridge.profile_failures.get(id).copied().unwrap_or(0) >= PROFILE_ATTEMPTS)
+        self.bridge.lock().profile_gave_up(profile)
     }
 
     fn open_new_windows(
@@ -1250,7 +1250,7 @@ impl AppCoordinator {
         let Some(engine_window) = self.engine_window(&window.id) else {
             return WindowTabs::Waiting;
         };
-        let Some(profile) = self.resolve_profile(&window.profile_id) else {
+        let Some(profile) = self.resolve_profile_for(&window.profile_id, Some(window)) else {
             return if self.profile_unreachable(state, &window.profile_id) {
                 WindowTabs::Unreachable
             } else {
@@ -1795,6 +1795,7 @@ impl AppCoordinator {
 
     pub(crate) fn clear_profile_failures(&self, profile: &ProfileId) {
         let mut bridge = self.bridge.lock();
+        bridge.forget_given_up_slides();
         bridge.profile_failures.remove(profile);
         bridge.stale_profile_recoveries.remove(profile);
         if profile.is_incognito() {
@@ -1940,6 +1941,14 @@ impl AppCoordinator {
     }
 
     pub(crate) fn resolve_profile(&self, profile: &ProfileId) -> Option<EngineProfileId> {
+        self.resolve_profile_for(profile, None)
+    }
+
+    fn resolve_profile_for(
+        &self,
+        profile: &ProfileId,
+        window: Option<&BrowserWindow>,
+    ) -> Option<EngineProfileId> {
         let state = self.store().snapshot();
         if !profile.is_incognito() {
             self.refresh_profile_bindings(&state);
@@ -2001,6 +2010,9 @@ impl AppCoordinator {
                 self.push_memory_saver();
                 self.wake_lifecycle();
                 return Some(id);
+            }
+            if window.is_some_and(|window| self.waits_for_profile_slide(window)) {
+                return None;
             }
             self.note_profile_reopening(&wanted);
             (
@@ -2298,7 +2310,7 @@ impl AppCoordinator {
             .filter(|_| !listed.is_incognito())
             .map(str::to_owned);
         if let Some(key) = restore {
-            self.restore_through_engine(tab, &key, &listed.profile_id, engine);
+            self.restore_through_engine(listed, &key, engine);
             return None;
         }
         if self.restore_saved_history(listed, &listed.id, engine) {
@@ -2345,17 +2357,11 @@ impl AppCoordinator {
         }
     }
 
-    fn restore_through_engine(
-        &self,
-        tab: &TabId,
-        key: &str,
-        profile: &ProfileId,
-        engine: &Arc<dyn BrowserEngine>,
-    ) {
-        let Some(folder) = self.service_profile_dir(profile) else {
+    fn restore_through_engine(&self, tab: &Tab, key: &str, engine: &Arc<dyn BrowserEngine>) {
+        let Some(folder) = self.service_profile_dir(&tab.profile_id) else {
             return;
         };
-        let generation = self.begin_restore(tab);
+        let restore = self.begin_restore(tab);
         let reply = engine.call_service(
             "ac_tab_restore_take",
             &folder,
@@ -2363,7 +2369,7 @@ impl AppCoordinator {
         );
         let engine = engine.clone();
         let me = self.weak();
-        let tab = tab.clone();
+        let tab = tab.id.clone();
         let key = TabId::new(key);
         self.spawn(async move {
             let saved = reply.await.ok();
@@ -2372,7 +2378,7 @@ impl AppCoordinator {
                 .and_then(|reply| reply.get("entry"))
                 .and_then(Value::as_i64);
             if let Some(me) = me.upgrade()
-                && me.finish_reopen_restore(&tab, &key, generation, saved, &folder, &engine)
+                && me.finish_reopen_restore(&tab, &key, restore, saved, &folder, &engine)
                 && let Some(entry) = entry
             {
                 let _ = engine
@@ -2389,16 +2395,20 @@ impl AppCoordinator {
     pub(crate) fn finish_restore(
         &self,
         tab: &TabId,
-        generation: u64,
+        restore: HistoryRestore,
         saved: Option<Value>,
     ) -> bool {
-        if !self.end_restore(tab, generation) || self.is_shutting_down() {
+        if !self.end_restore(tab, &restore) || self.is_shutting_down() {
             return false;
         }
         let state = self.store().snapshot();
         let (Some(listed), Some(engine)) = (state.tab(tab.as_str()), self.engine()) else {
             return false;
         };
+        if !restore.origin.matches(listed) {
+            self.mark_dirty();
+            return false;
+        }
         if matches!(listed.page.kind, PageKind::Asleep | PageKind::Frozen { .. })
             || self.engine_tab(tab).is_some()
             || !engine.is_started()
@@ -2659,6 +2669,7 @@ impl AppCoordinator {
             );
             let page = &mut bridge.runtime_mut(tab).engine;
             page.pending_restore = None;
+            page.slide_origin = None;
             if fresh {
                 page.new_tab = false;
             }
@@ -3149,6 +3160,7 @@ impl crate::coordinator::Bridge {
             };
             if listed.page.is_asleep() {
                 runtime.engine.pending_restore = None;
+                runtime.engine.slide_origin = None;
             }
             true
         });
@@ -3677,7 +3689,8 @@ mod little_frame_tests {
                 .unwrap()
                 .tab
                 .unwrap();
-            self.app.begin_restore(&restoring);
+            self.app
+                .begin_restore(&self.app.store().snapshot().tabs[&restoring]);
             self.app.reconcile();
             assert_eq!(self.app.engine_tab(&restoring), None);
             assert_eq!(self.app.active_tab(), Some(restoring));
@@ -4073,6 +4086,1277 @@ mod little_frame_tests {
         assert_eq!(world.app.engine_tab(&peek), Some(peek_engine));
         assert_eq!(world.shown(), Some(peek_engine));
         assert_eq!(world.app.active_tab(), Some(peek));
+    }
+
+    #[test]
+    fn zoom_during_a_slide_reaches_the_newly_bound_tab() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        use ui::sidebar::{motion_clock, pager::with_pager};
+
+        let (app, engine) = coordinator_with_backend(EngineBackend::Mac);
+        let window = app.store().snapshot().window_order[0].clone();
+        let home = app.bridge.lock().window_profiles[&window].clone();
+        let work = create_profile(&app, "Work");
+        switch_profile(&app, &window, &work);
+        let tab = new_tab(&app, &window, "https://work.example/", Some(work.clone()));
+        pump_settled(&app);
+        switch_profile(&app, &window, &home);
+        let page = app.engine_tab(&tab).unwrap();
+        app.retire_engine_tab(&tab, page, &app.engine().unwrap());
+        assert!(app.engine_profile(&work).is_some());
+        assert_eq!(app.engine_tab(&tab), None);
+        let now = motion_clock::now();
+        app.set_clock(move || now);
+        with_pager(window.as_str(), |pager| pager.page_to(&work, 1, now, true));
+        switch_profile(&app, &window, &work);
+        assert_eq!(app.active_tab(), Some(tab.clone()));
+        ui::UiHost::send(app.as_ref(), ui::HostCommand::ZoomStep(tab.clone(), 1));
+        with_pager(window.as_str(), |pager| {
+            pager.sync(&work, Some(1), now + std::time::Duration::from_secs(1));
+        });
+        app.reconcile();
+        pump_settled(&app);
+        let zooms: Vec<_> = engine
+            .calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                MockCall::Tab(id, TabCommand::ZoomStep { direction }) => Some((id, direction)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(zooms, [(app.engine_tab(&tab).unwrap(), 1)]);
+    }
+
+    fn unbound_page_in(
+        app: &AppCoordinator,
+        window: &WindowId,
+        profile: &ProfileId,
+        pinned_url: Option<&str>,
+    ) -> TabId {
+        app.store()
+            .dispatch(Action::NewTab {
+                window: window.clone(),
+                tab: state::actions::NewTab {
+                    profile: Some(profile.clone()),
+                    url: Some("https://work.example/".into()),
+                    pin: pinned_url.map(|_| state::model::TabPin::Row),
+                    pinned_url: pinned_url.map(str::to_owned),
+                    ..Default::default()
+                },
+            })
+            .unwrap()
+            .tab
+            .unwrap()
+    }
+
+    fn unbound_link_from(
+        app: &AppCoordinator,
+        window: &WindowId,
+        profile: &ProfileId,
+        opener: &TabId,
+    ) -> TabId {
+        app.store()
+            .dispatch(Action::NewTab {
+                window: window.clone(),
+                tab: state::NewTab {
+                    profile: Some(profile.clone()),
+                    opener: Some(opener.clone()),
+                    url: Some(COLD_HISTORY[2].into()),
+                    ..Default::default()
+                },
+            })
+            .unwrap()
+            .tab
+            .unwrap()
+    }
+
+    #[test]
+    fn a_webkit_tab_does_not_wait_for_the_chromium_slide_deadline() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        use ui::sidebar::{motion_clock, pager::with_pager};
+
+        let (app, _engine) = coordinator_with_backend(EngineBackend::Mac);
+        let _offering = crate::race_lab::offer_webkit();
+        let window = app.store().snapshot().window_order[0].clone();
+        let home = app.bridge.lock().window_profiles[&window].clone();
+        let work = create_profile(&app, "Work");
+        let store = app.store();
+        let tab = unbound_page_in(&app, &window, &work, None);
+        store
+            .dispatch(Action::SetEngine {
+                tab: tab.clone(),
+                engine: Some(PageEngine::Webkit),
+            })
+            .unwrap();
+        store
+            .dispatch(Action::SwitchProfile {
+                window: window.clone(),
+                profile: work.clone(),
+            })
+            .unwrap();
+        let start = motion_clock::now();
+        app.set_clock(move || start);
+        with_pager(window.as_str(), |pager| {
+            pager.sync(&home, Some(0), start);
+            pager.page_to(&work, 1, start, true);
+        });
+        let state = store.snapshot();
+        let current = &state.windows[&window];
+        assert_eq!(current.active_tab(), Some(&tab));
+        assert!(app.runs_in_webkit(&tab));
+        assert!(!app.waits_for_profile_slide(current));
+    }
+
+    fn begin_cold_switch(app: &AppCoordinator, window: &WindowId, work: &ProfileId) -> Instant {
+        use ui::sidebar::{motion_clock, pager::with_pager};
+        let home = app.bridge.lock().window_profiles[window].clone();
+        let start = motion_clock::now();
+        app.set_clock(move || start);
+        with_pager(window.as_str(), |pager| {
+            *pager = Default::default();
+            pager.sync(&home, Some(0), start);
+            pager.page_to(work, 1, start, true);
+        });
+        switch_profile(app, window, work);
+        assert!(app.engine_profile(work).is_none());
+        app.set_clock(move || start + Duration::from_millis(100));
+        assert!(
+            app.clock_now() < ui::sidebar::pager::profile_load_at(window.as_str(), work).unwrap()
+        );
+        start
+    }
+
+    const COLD_HISTORY: [&str; 3] = [
+        "https://a.example/",
+        "https://b.example/",
+        "https://work.example/",
+    ];
+
+    fn save_cold_history(
+        app: &AppCoordinator,
+        engine: &engine::MockBrowserEngine,
+        dir: &std::path::Path,
+        tab: &TabId,
+    ) -> std::path::PathBuf {
+        let state = app.store().snapshot();
+        let profile = chromium_profile_folder(&state.engine_profile(&state.tabs[tab].profile_id));
+        {
+            let pages = &mut app.bridge.lock().lifecycle.history_pages;
+            pages.bind(tab);
+            pages.unload(tab);
+        }
+        let folder = dir.join(profile);
+        let on_disk = crate::idle_profiles::profile_dir_on_disk(engine, &folder.to_string_lossy());
+        let file = crate::saved_history::history_file(&on_disk, tab);
+        let saved = json!({
+            "version": 1, "generation": "g", "url": COLD_HISTORY[2],
+            "state": json!(COLD_HISTORY).to_string()
+        });
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, saved.to_string()).unwrap();
+        engine.set_service_handler("ac_tab_history_generation", |_, _| {
+            Ok(json!({"generation":"g"}))
+        });
+        file
+    }
+
+    #[test]
+    fn back_returns_to_the_opener_while_a_new_child_is_still_opening() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        use ui::{HostCommand, UiHost};
+
+        for backend in [EngineBackend::Linux, EngineBackend::Windows] {
+            let (app, engine) = coordinator_with_backend(backend);
+            let window = app.store().snapshot().window_order[0].clone();
+            let opener = new_tab(&app, &window, "https://work.example/", None);
+            pump_settled(&app);
+            engine.defer_tab_opens(true);
+            let child = app
+                .dispatch_action(Action::NewTab {
+                    window: window.clone(),
+                    tab: state::NewTab {
+                        opener: Some(opener.clone()),
+                        url: Some("view-source:https://work.example/".into()),
+                        ..Default::default()
+                    },
+                })
+                .unwrap()
+                .tab
+                .unwrap();
+            let page = app.engine_tab(&child).unwrap();
+            assert_eq!(engine.tab_info(page).unwrap().tab_id, 0);
+            app.send(HostCommand::BackToOpener(child.clone()));
+            let state = app.store().snapshot();
+            assert!(!state.tabs.contains_key(&child), "{backend:?}");
+            assert_eq!(state.windows[&window].active_tab(), Some(&opener));
+        }
+    }
+
+    #[test]
+    fn back_reads_a_restored_tabs_history_before_the_engine_reports_it() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        use ui::{HostCommand, UiHost};
+
+        for backend in [
+            EngineBackend::Linux,
+            EngineBackend::Windows,
+            EngineBackend::Mac,
+        ] {
+            let (app, engine) = coordinator_with_backend(backend);
+            let dir = tempfile::tempdir().unwrap();
+            engine.set_profile_root(dir.path().to_string_lossy());
+            let window = app.store().snapshot().window_order[0].clone();
+            let work = create_profile(&app, "Work");
+            let tab = unbound_page_in(&app, &window, &work, None);
+            save_cold_history(&app, &engine, dir.path(), &tab);
+            switch_profile(&app, &window, &work);
+            pump_settled(&app);
+            let page = app.engine_tab(&tab).unwrap();
+            assert_eq!(engine.tab_info(page).unwrap().url, COLD_HISTORY[2]);
+            engine.lose_navigation_report(page).unwrap();
+            app.send(HostCommand::BackToOpener(tab.clone()));
+            assert_eq!(engine.tab_info(page).unwrap().url, COLD_HISTORY[1]);
+            assert!(
+                app.store().snapshot().tabs.contains_key(&tab),
+                "{backend:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn back_keeps_the_tab_when_the_engine_cannot_read_its_page() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        use ui::{HostCommand, UiHost};
+
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Page {
+            Readable,
+            StillOpening,
+            Gone,
+            Unreported,
+        }
+        for state in [
+            Page::Readable,
+            Page::StillOpening,
+            Page::Gone,
+            Page::Unreported,
+        ] {
+            let (app, engine) = coordinator_with_backend(EngineBackend::Mac);
+            let window = app.store().snapshot().window_order[0].clone();
+            let opener = new_tab(&app, &window, "https://work.example/", None);
+            pump_settled(&app);
+            engine.defer_tab_opens(state == Page::StillOpening);
+            let child = app
+                .dispatch_action(Action::NewTab {
+                    window,
+                    tab: state::NewTab {
+                        opener: Some(opener),
+                        url: Some("https://child.example/".into()),
+                        ..Default::default()
+                    },
+                })
+                .unwrap()
+                .tab
+                .unwrap();
+            pump_settled(&app);
+            let page = app.engine_tab(&child).unwrap();
+            match state {
+                Page::Readable => {}
+                Page::StillOpening => {
+                    assert_eq!(engine.tab_info(page).unwrap().tab_id, 0);
+                    engine.lose_navigation_report(page).unwrap();
+                    engine.refuse_navigation_list(page);
+                }
+                Page::Gone => {
+                    engine.hold_closes(page, true);
+                    engine.tab_command(page, TabCommand::CloseNow).unwrap();
+                    assert!(engine.tab_info(page).is_err());
+                }
+                Page::Unreported => {
+                    engine.lose_navigation_report(page).unwrap();
+                    engine.refuse_navigation_list(page);
+                }
+            }
+            app.send(HostCommand::BackToOpener(child.clone()));
+            let kept = app.store().snapshot().tabs.contains_key(&child);
+            assert_eq!(
+                kept,
+                matches!(state, Page::Gone | Page::Unreported),
+                "{state:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn back_keeps_the_tab_when_its_profile_cannot_open() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        use ui::{HostCommand, UiHost};
+
+        let (app, _engine) = coordinator_with_backend(EngineBackend::Mac);
+        let window = app.store().snapshot().window_order[0].clone();
+        let work = create_profile(&app, "Work");
+        let opener = unbound_page_in(&app, &window, &work, None);
+        let tab = unbound_link_from(&app, &window, &work, &opener);
+        app.store()
+            .dispatch(Action::SwitchProfile {
+                window,
+                profile: work.clone(),
+            })
+            .unwrap();
+        for _ in 0..PROFILE_ATTEMPTS {
+            app.profile_failed(&work, &EngineError::failed("still locked"));
+        }
+        assert_eq!(app.active_tab(), Some(tab.clone()));
+        app.send(HostCommand::BackToOpener(tab.clone()));
+        assert!(app.store().snapshot().tabs.contains_key(&tab));
+        app.reconcile();
+        assert!(app.store().snapshot().tabs.contains_key(&tab));
+        assert!(!app.bridge.lock().profile_waits.has_shortcuts(&tab));
+    }
+
+    #[test]
+    fn a_waiting_back_runs_once_or_is_dropped_in_every_order_of_keys_and_openings() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        use ui::sidebar::{motion_clock, pager::with_pager};
+        use ui::{HostCommand, UiHost};
+
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Step {
+            Back,
+            Reload,
+            Stop,
+            GiveUp,
+            LeaveAndReturn,
+            Land,
+        }
+        use Step::*;
+        const STEPS: [Step; 6] = [Back, Reload, Stop, GiveUp, LeaveAndReturn, Land];
+        let orders = STEPS.iter().flat_map(|a| {
+            STEPS
+                .iter()
+                .flat_map(move |b| STEPS.iter().map(move |c| [*a, *b, *c]))
+        });
+        let mut wrong = Vec::new();
+        for (order, has_history, slides) in orders.flat_map(|order| {
+            [(true, true), (true, false), (false, true), (false, false)]
+                .map(|(has_history, slides)| (order, has_history, slides))
+        }) {
+            let (app, engine) = coordinator_with_backend(EngineBackend::Mac);
+            let dir = tempfile::tempdir().unwrap();
+            engine.set_profile_root(dir.path().to_string_lossy());
+            let window = app.store().snapshot().window_order[0].clone();
+            let home = app.bridge.lock().window_profiles[&window].clone();
+            let work = create_profile(&app, "Work");
+            let opener = unbound_page_in(&app, &window, &work, None);
+            let tab = unbound_link_from(&app, &window, &work, &opener);
+            if has_history {
+                save_cold_history(&app, &engine, dir.path(), &tab);
+            }
+            let mut now = if slides {
+                begin_cold_switch(&app, &window, &work)
+            } else {
+                with_pager(window.as_str(), |pager| *pager = Default::default());
+                app.store()
+                    .dispatch(Action::SwitchProfile {
+                        window: window.clone(),
+                        profile: work.clone(),
+                    })
+                    .unwrap();
+                let start = motion_clock::now();
+                app.set_clock(move || start);
+                start
+            };
+            let mut behind = if has_history {
+                COLD_HISTORY.len() - 1
+            } else {
+                0
+            };
+            let (mut waiting, mut closed) = (0, false);
+            let is_open = |tab: &TabId| app.store().snapshot().tabs.contains_key(tab);
+            for step in order.into_iter().chain([Land]) {
+                match step {
+                    Back => {
+                        waiting += usize::from(!app.bridge.lock().profile_gave_up(&work));
+                        app.send(HostCommand::BackToOpener(tab.clone()));
+                    }
+                    Reload => app.send(HostCommand::Reload(tab.clone(), false)),
+                    Stop => {
+                        waiting = 0;
+                        app.send(HostCommand::StopLoading(tab.clone()));
+                    }
+                    GiveUp if app.engine_profile(&work).is_none() => {
+                        waiting = 0;
+                        for _ in 0..PROFILE_ATTEMPTS {
+                            app.profile_failed(&work, &EngineError::failed("still locked"));
+                        }
+                    }
+                    GiveUp => {}
+                    LeaveAndReturn => {
+                        waiting = 0;
+                        switch_profile(&app, &window, &home);
+                        switch_profile(&app, &window, &work);
+                    }
+                    Land => {
+                        now += Duration::from_secs(1);
+                        app.set_clock(move || now);
+                        app.poll_parked();
+                        pump_settled(&app);
+                    }
+                }
+                if !closed && (app.engine_tab(&tab).is_some() || !is_open(&tab)) {
+                    closed = waiting > behind;
+                    behind = behind.saturating_sub(waiting);
+                    waiting = 0;
+                }
+            }
+            let page = app.engine_tab(&tab).filter(|_| has_history && !closed);
+            let shown = page.map(|page| engine.tab_info(page).unwrap().url);
+            let expected = page.map(|_| COLD_HISTORY[behind].to_owned());
+            let slides_left = app.bridge.lock().profile_waits.slides_left();
+            let has_page = app.engine_tab(&tab).is_some();
+            let should_have_page = !closed && !app.bridge.lock().profile_gave_up(&work);
+            if is_open(&tab) == closed
+                || has_page != should_have_page
+                || shown != expected
+                || slides_left != 0
+            {
+                wrong.push(format!(
+                    "{order:?}, history {has_history}, slides {slides}: open {}, should close {closed}, shows {shown:?}, expected {expected:?}, page {has_page}, slides left {slides_left}",
+                    is_open(&tab)
+                ));
+            }
+        }
+        assert!(wrong.is_empty(), "{}:\n{}", wrong.len(), wrong.join("\n"));
+    }
+
+    #[gpui::test]
+    fn back_during_a_profile_switch_only_returns_to_the_opener_with_empty_history(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Pressed {
+            DuringSlide,
+            BeforeProfileOpens,
+            BeforePageOpens,
+            AfterReturning,
+            BeforeOpenFailsOnce,
+            AfterOpenFailsOnce,
+            AfterSecondSwitch,
+            BeforeBackIsReported,
+        }
+        use Pressed::*;
+        cx.update(ui::bind_global_keybindings);
+        for (pressed, has_history) in [
+            (DuringSlide, true),
+            (DuringSlide, false),
+            (BeforeProfileOpens, true),
+            (BeforeProfileOpens, false),
+            (BeforePageOpens, true),
+            (BeforePageOpens, false),
+            (AfterReturning, true),
+            (AfterReturning, false),
+            (BeforeOpenFailsOnce, true),
+            (BeforeOpenFailsOnce, false),
+            (AfterOpenFailsOnce, true),
+            (AfterOpenFailsOnce, false),
+            (AfterSecondSwitch, true),
+            (AfterSecondSwitch, false),
+            (BeforeBackIsReported, true),
+        ] {
+            let (app, engine) = coordinator_with_backend(EngineBackend::Mac);
+            let dir = tempfile::tempdir().unwrap();
+            engine.set_profile_root(dir.path().to_string_lossy());
+            let window = app.store().snapshot().window_order[0].clone();
+            let work = create_profile(&app, "Work");
+            let passed = (pressed == AfterSecondSwitch).then(|| create_profile(&app, "Passed"));
+            let opener = unbound_page_in(&app, &window, &work, None);
+            let tab = unbound_link_from(&app, &window, &work, &opener);
+            if has_history || pressed == AfterReturning {
+                save_cold_history(&app, &engine, dir.path(), &tab);
+            }
+            if !has_history {
+                engine.set_service_handler("ac_tab_history_generation", |_, _| {
+                    Ok(json!({"generation":"cleared"}))
+                });
+            }
+            let home = app.bridge.lock().window_profiles[&window].clone();
+            let switch_unseen = || {
+                app.store()
+                    .dispatch(Action::SwitchProfile {
+                        window: window.clone(),
+                        profile: work.clone(),
+                    })
+                    .unwrap();
+            };
+            let start = match pressed {
+                BeforeProfileOpens | BeforePageOpens | AfterOpenFailsOnce => {
+                    switch_unseen();
+                    app.clock_now()
+                }
+                _ => begin_cold_switch(&app, &window, passed.as_ref().unwrap_or(&work)),
+            };
+            let fail_once = || {
+                app.profile_failed(&work, &EngineError::failed("still locked"));
+                app.finish_profile_slides(&app.store().snapshot());
+            };
+            if pressed == AfterReturning {
+                engine.gate().hold_services(&["ac_tab_history_generation"]);
+                app.set_clock(move || start + Duration::from_secs(1));
+                app.poll_parked();
+                pump_settled(&app);
+                assert_eq!(engine.gate().held().len(), 1);
+                switch_profile(&app, &window, &home);
+                switch_profile(&app, &window, &work);
+            }
+            let handle = cx
+                .update(|cx| {
+                    ui::open_browser_window(
+                        app.clone(),
+                        ui::OpenWindowTarget {
+                            window_id: window.clone(),
+                            ..Default::default()
+                        },
+                        cx,
+                    )
+                })
+                .unwrap();
+            cx.run_until_parked();
+            assert_eq!(
+                app.engine_profile(&work).is_some(),
+                pressed == AfterReturning,
+                "{pressed:?}, history {has_history}"
+            );
+            match pressed {
+                BeforePageOpens => assert!(app.resolve_profile(&work).is_some()),
+                AfterOpenFailsOnce => fail_once(),
+                AfterSecondSwitch => {
+                    switch_unseen();
+                    cx.run_until_parked();
+                    assert!(app.engine_profile(&work).is_none());
+                }
+                BeforeBackIsReported => {
+                    app.set_clock(move || start + Duration::from_secs(1));
+                    app.poll_parked();
+                    pump_settled(&app);
+                    app.dispatch_action(Action::UpdatePage {
+                        tab: tab.clone(),
+                        update: PageUpdate {
+                            can_go_back: Some(false),
+                            ..PageUpdate::default()
+                        },
+                    })
+                    .unwrap();
+                    cx.run_until_parked();
+                    assert!(!app.store().snapshot().tabs[&tab].live.can_go_back);
+                }
+                _ => {}
+            }
+            let mac = state::shortcuts::Platform::current().is_mac();
+            cx.simulate_keystrokes(handle, if mac { "cmd-[" } else { "ctrl-[" });
+            assert_eq!(
+                app.engine_tab(&tab).is_some(),
+                pressed == BeforeBackIsReported
+            );
+            assert!(
+                app.store().snapshot().tabs.contains_key(&tab),
+                "{pressed:?}, history {has_history}"
+            );
+            if pressed == BeforeOpenFailsOnce {
+                fail_once();
+            }
+            if pressed == AfterReturning {
+                let held = engine.gate().held();
+                engine.gate().stop_holding();
+                assert!(engine.gate().release(held[0].id));
+            }
+            app.set_clock(move || start + Duration::from_secs(1));
+            app.poll_parked();
+            pump_settled(&app);
+            let state = app.store().snapshot();
+            if has_history {
+                let page = app.engine_tab(&tab).unwrap();
+                assert_eq!(engine.tab_info(page).unwrap().url, COLD_HISTORY[1]);
+                assert_eq!(state.windows[&window].active_tab(), Some(&tab));
+            } else {
+                assert!(!state.tabs.contains_key(&tab));
+                assert_eq!(state.windows[&window].active_tab(), Some(&opener));
+            }
+            handle
+                .update(cx, |_, window, _| window.remove_window())
+                .unwrap();
+            cx.run_until_parked();
+        }
+    }
+
+    #[test]
+    fn stop_during_a_cold_switch_stops_the_page_that_lands() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        use ui::{HostCommand, UiHost};
+
+        type Then = fn(&AppCoordinator, &TabId);
+        let nothing: Then = |_, _| {};
+        let reload: Then = |app, tab| app.send(HostCommand::Reload(tab.clone(), false));
+        let navigate: Then = |app, tab| {
+            app.dispatch_action(Action::Navigate {
+                tab: tab.clone(),
+                input: "https://next.example/".into(),
+            })
+            .unwrap();
+        };
+        for (after, then, stops) in [
+            ("nothing", nothing, 1),
+            ("reload", reload, 0),
+            ("navigate", navigate, 0),
+        ] {
+            let (app, engine) = coordinator_with_backend(EngineBackend::Mac);
+            let window = app.store().snapshot().window_order[0].clone();
+            let work = create_profile(&app, "Work");
+            let tab = unbound_page_in(&app, &window, &work, None);
+            let start = begin_cold_switch(&app, &window, &work);
+            app.send(HostCommand::ZoomStep(tab.clone(), 1));
+            app.send(HostCommand::StopLoading(tab.clone()));
+            then(&app, &tab);
+            assert!(app.engine_tab(&tab).is_none(), "{after}");
+            app.set_clock(move || start + Duration::from_secs(1));
+            app.poll_parked();
+            pump_settled(&app);
+            let page = app.engine_tab(&tab).unwrap();
+            let calls = engine.calls();
+            let sent = |command: TabCommand| {
+                let call = MockCall::Tab(page, command);
+                calls.iter().filter(|made| **made == call).count()
+            };
+            assert_eq!(sent(TabCommand::Stop), stops, "{after}");
+            assert_eq!(sent(TabCommand::ZoomStep { direction: 1 }), 0, "{after}");
+        }
+    }
+
+    #[test]
+    fn only_a_page_that_waits_for_its_slide_hides_its_card() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        use ui::UiHost;
+
+        let (app, _engine) = coordinator_with_backend(EngineBackend::Mac);
+        let window = app.store().snapshot().window_order[0].clone();
+        let work = create_profile(&app, "Work");
+        let elsewhere = create_profile(&app, "Elsewhere");
+        let other = unbound_page_in(&app, &window, &elsewhere, None);
+        let beside = unbound_page_in(&app, &window, &work, None);
+        let tab = unbound_page_in(&app, &window, &work, None);
+        assert!(!app.page_waits_for_slide(&tab));
+        let start = begin_cold_switch(&app, &window, &work);
+        assert!(app.page_waits_for_slide(&tab));
+        assert!(
+            app.page_waits_for_slide(&beside),
+            "the other half of a split"
+        );
+        assert!(!app.page_waits_for_slide(&other));
+        app.set_clock(move || start + Duration::from_secs(1));
+        assert!(app.engine_tab(&tab).is_none());
+        assert!(!app.page_waits_for_slide(&tab), "a slow profile shows it");
+        app.set_clock(move || start + Duration::from_millis(200));
+        assert!(app.page_waits_for_slide(&tab));
+        app.poll_parked();
+        pump_settled(&app);
+        assert!(app.engine_tab(&tab).is_some());
+        assert!(!app.page_waits_for_slide(&tab));
+    }
+
+    #[test]
+    fn a_window_whose_profile_cannot_open_is_drawn_again_with_its_card() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        use ui::UiHost;
+
+        let (app, _engine) = coordinator_with_backend(EngineBackend::Mac);
+        let window = app.store().snapshot().window_order[0].clone();
+        let work = create_profile(&app, "Work");
+        let tab = unbound_page_in(&app, &window, &work, None);
+        let start = begin_cold_switch(&app, &window, &work);
+        assert!(app.page_waits_for_slide(&tab));
+        for _ in 0..PROFILE_ATTEMPTS {
+            app.profile_failed(&work, &EngineError::failed("still locked"));
+        }
+        app.set_clock(move || start + Duration::from_millis(300));
+        app.poll_parked();
+        pump_settled(&app);
+        assert!(app.engine_tab(&tab).is_none());
+        app.pump();
+        assert!(!app.pump().repaint.contains(&window));
+        app.set_clock(move || start + Duration::from_secs(1));
+        app.poll_parked();
+        assert!(!app.page_waits_for_slide(&tab));
+        assert!(app.pump().repaint.contains(&window));
+    }
+
+    #[test]
+    fn a_stopped_page_that_never_loads_holds_no_later_shortcut() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        use ui::{HostCommand, UiHost};
+
+        for stop_waits in [true, false] {
+            let (app, engine) = coordinator_with_backend(EngineBackend::Mac);
+            let window = app.store().snapshot().window_order[0].clone();
+            let work = create_profile(&app, "Work");
+            let tab = unbound_page_in(&app, &window, &work, None);
+            let start = begin_cold_switch(&app, &window, &work);
+            engine.defer_tab_opens(true);
+            let stop = || app.send(HostCommand::StopLoading(tab.clone()));
+            let zoom = || app.send(HostCommand::ZoomStep(tab.clone(), 1));
+            if stop_waits {
+                stop();
+            }
+            zoom();
+            app.set_clock(move || start + Duration::from_secs(1));
+            app.poll_parked();
+            pump_settled(&app);
+            let page = app.engine_tab(&tab).unwrap();
+            assert_eq!(
+                app.bridge.lock().runtime(&tab).engine.first_page,
+                crate::coordinator::FirstPage::Pending
+            );
+            if !stop_waits {
+                assert!(app.bridge.lock().profile_waits.has_shortcuts(&tab));
+                stop();
+            }
+            assert_eq!(app.bridge.lock().profile_waits.slides_left(), 0);
+            engine.finish_tab_open(page);
+            zoom();
+            let zooms = engine
+                .calls()
+                .into_iter()
+                .filter(|call| *call == MockCall::Tab(page, TabCommand::ZoomStep { direction: 1 }))
+                .count();
+            assert_eq!(zooms, 1, "waits {stop_waits}");
+        }
+    }
+
+    #[test]
+    fn navigating_before_a_cold_profile_binds_keeps_the_restored_history() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        use ui::{HostCommand, UiHost};
+
+        #[derive(Debug)]
+        enum Navigation {
+            Back,
+            Jump,
+            NoForward,
+            BackThenForward,
+            ReturnToPin,
+            PinThenChangeTab,
+            PinThenChangeProfile,
+        }
+        use Navigation::*;
+        for (navigation, expected) in [
+            (Back, 1),
+            (Jump, 0),
+            (NoForward, 2),
+            (BackThenForward, 2),
+            (ReturnToPin, 3),
+            (PinThenChangeTab, 3),
+            (PinThenChangeProfile, 3),
+        ] {
+            let (app, engine) = coordinator_with_backend(EngineBackend::Mac);
+            let dir = tempfile::tempdir().unwrap();
+            engine.set_profile_root(dir.path().to_string_lossy());
+            let window = app.store().snapshot().window_order[0].clone();
+            let work = create_profile(&app, "Work");
+            let home = app.bridge.lock().window_profiles[&window].clone();
+            let other = matches!(navigation, PinThenChangeTab)
+                .then(|| unbound_page_in(&app, &window, &work, None));
+            let tab = unbound_page_in(&app, &window, &work, Some("https://pin.example/"));
+            save_cold_history(&app, &engine, dir.path(), &tab);
+
+            let start = begin_cold_switch(&app, &window, &work);
+            app.send(HostCommand::ZoomStep(tab.clone(), 1));
+            match navigation {
+                Back => app.send(HostCommand::GoBack(tab.clone())),
+                Jump => app.send(HostCommand::GoToOffset(tab.clone(), -2)),
+                NoForward => app.send(HostCommand::GoForward(tab.clone())),
+                BackThenForward => {
+                    app.send(HostCommand::GoBack(tab.clone()));
+                    app.send(HostCommand::ZoomStep(tab.clone(), -1));
+                    app.send(HostCommand::GoForward(tab.clone()));
+                }
+                ReturnToPin | PinThenChangeTab | PinThenChangeProfile => {
+                    app.dispatch_action(Action::ReturnToPinnedUrl { tab: tab.clone() })
+                        .unwrap();
+                    if let Some(other) = other {
+                        app.dispatch_action(Action::ActivateTab { tab: other })
+                            .unwrap();
+                        pump_settled(&app);
+                    } else if matches!(navigation, PinThenChangeProfile) {
+                        switch_profile(&app, &window, &home);
+                    }
+                }
+            }
+            if !matches!(navigation, PinThenChangeProfile) {
+                assert!(app.engine_tab(&tab).is_none());
+            }
+            app.set_clock(move || start + Duration::from_secs(1));
+            app.poll_parked();
+            pump_settled(&app);
+            if matches!(navigation, PinThenChangeProfile) {
+                switch_profile(&app, &window, &work);
+            }
+            if matches!(navigation, PinThenChangeTab) {
+                app.dispatch_action(Action::ActivateTab { tab: tab.clone() })
+                    .unwrap();
+                pump_settled(&app);
+            }
+            let page = app.engine_tab(&tab).unwrap();
+            let entries = engine.navigation_entries(page).unwrap();
+            assert_eq!(
+                entries.iter().position(|e| e.current),
+                Some(expected),
+                "{navigation:?}: {entries:?}"
+            );
+            assert_eq!(
+                entries
+                    .iter()
+                    .take(3)
+                    .map(|e| e.url.as_str())
+                    .collect::<Vec<_>>(),
+                COLD_HISTORY
+            );
+            let zoomed = engine.calls().iter().any(|call| {
+                matches!(call,
+                    MockCall::Tab(id, TabCommand::ZoomStep { .. }) if *id == page
+                )
+            });
+            assert_eq!(zoomed, matches!(navigation, NoForward), "{navigation:?}");
+        }
+    }
+
+    #[test]
+    fn rejected_and_slept_navigations_do_not_keep_a_slide_origin() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, _engine) = coordinator_with_backend(EngineBackend::Mac);
+        let window = app.store().snapshot().window_order[0].clone();
+        let work = create_profile(&app, "Work");
+        let other = unbound_page_in(&app, &window, &work, None);
+        let tab = unbound_page_in(&app, &window, &work, Some("https://pin.example/"));
+        begin_cold_switch(&app, &window, &work);
+        let has_origin = || {
+            app.bridge
+                .lock()
+                .runtime(&tab)
+                .engine
+                .slide_origin
+                .is_some()
+        };
+        assert!(
+            app.dispatch_action(Action::Navigate {
+                tab: tab.clone(),
+                input: String::new(),
+            })
+            .is_err()
+        );
+        let rejected = has_origin();
+        app.dispatch_action(Action::ReturnToPinnedUrl { tab: tab.clone() })
+            .unwrap();
+        assert!(has_origin());
+        app.dispatch_action(Action::ActivateTab { tab: other })
+            .unwrap();
+        app.dispatch_action(Action::SleepTabs {
+            tabs: vec![tab.clone()],
+        })
+        .unwrap();
+        pump_settled(&app);
+        assert!(app.store().snapshot().tabs[&tab].page.is_asleep());
+        assert_eq!((rejected, has_origin()), (false, false));
+    }
+
+    #[test]
+    fn saved_history_cannot_follow_a_tab_across_profile_moves() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        for move_back in [false, true] {
+            let (app, engine) = coordinator_with_backend(EngineBackend::Mac);
+            let dir = tempfile::tempdir().unwrap();
+            engine.set_profile_root(dir.path().to_string_lossy());
+            let window = app.store().snapshot().window_order[0].clone();
+            let home = app.bridge.lock().window_profiles[&window].clone();
+            let work = create_profile(&app, "Work");
+            let tab = unbound_page_in(&app, &window, &work, Some("https://pin.example/"));
+            let file = save_cold_history(&app, &engine, dir.path(), &tab);
+            engine.gate().hold_services(&["ac_tab_history_generation"]);
+            let start = begin_cold_switch(&app, &window, &work);
+            app.dispatch_action(Action::ReturnToPinnedUrl { tab: tab.clone() })
+                .unwrap();
+            app.set_clock(move || start + Duration::from_secs(1));
+            app.poll_parked();
+            pump_settled(&app);
+            let held = engine.gate().held();
+            assert_eq!(held.len(), 1);
+            assert!(app.engine_tab(&tab).is_none());
+            std::fs::remove_file(&file).unwrap();
+            let move_to = |profile: &ProfileId| {
+                crate::close_warnings::without_warnings(|| {
+                    app.dispatch_action(Action::MoveTabsToProfile {
+                        tabs: vec![tab.clone()],
+                        profile: profile.clone(),
+                        before: None,
+                        background: false,
+                    })
+                })
+                .unwrap();
+                pump_settled(&app);
+                assert_eq!(&app.store().snapshot().tabs[&tab].profile_id, profile);
+            };
+            move_to(&home);
+            if move_back {
+                move_to(&work);
+            }
+            engine.gate().stop_holding();
+            assert!(engine.gate().release(held[0].id));
+            app.poll_parked();
+            pump_settled(&app);
+            let page = app.engine_tab(&tab).unwrap();
+            let entries = engine.navigation_entries(page).unwrap();
+            assert!(
+                !entries.iter().any(|entry| entry.url == COLD_HISTORY[0]),
+                "moved back {move_back}: {entries:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_restoring_tab_keeps_its_history_in_another_window_of_its_profile() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        for slides in [true, false] {
+            let (app, engine) = coordinator_with_backend(EngineBackend::Mac);
+            let dir = tempfile::tempdir().unwrap();
+            engine.set_profile_root(dir.path().to_string_lossy());
+            let window = app.store().snapshot().window_order[0].clone();
+            let work = create_profile(&app, "Work");
+            let tab = unbound_page_in(&app, &window, &work, None);
+            save_cold_history(&app, &engine, dir.path(), &tab);
+            engine.gate().hold_services(&["ac_tab_history_generation"]);
+            if slides {
+                let start = begin_cold_switch(&app, &window, &work);
+                app.set_clock(move || start + Duration::from_secs(1));
+                app.poll_parked();
+                pump_settled(&app);
+            } else {
+                ui::sidebar::pager::with_pager(window.as_str(), |pager| {
+                    *pager = Default::default();
+                });
+                switch_profile(&app, &window, &work);
+            }
+            let held = engine.gate().held();
+            assert_eq!(held.len(), 1);
+            app.dispatch_action(Action::Navigate {
+                tab: tab.clone(),
+                input: "https://next.example/".into(),
+            })
+            .unwrap();
+            let other = app
+                .dispatch_action(Action::OpenWindow {
+                    kind: WindowKind::Main,
+                    profile: Some(work.clone()),
+                    url: None,
+                    frame: None,
+                })
+                .unwrap()
+                .window
+                .unwrap();
+            pump_settled(&app);
+            app.dispatch_action(Action::MoveTabs {
+                tabs: vec![tab.clone()],
+                window: other.clone(),
+                before: None,
+            })
+            .unwrap();
+            app.dispatch_action(Action::ActivateTab { tab: tab.clone() })
+                .unwrap();
+            pump_settled(&app);
+            let state = app.store().snapshot();
+            assert_eq!(state.tabs[&tab].window_id, other);
+            assert_eq!(state.tabs[&tab].profile_id, work);
+            assert!(app.engine_tab(&tab).is_none());
+            engine.gate().stop_holding();
+            assert!(engine.gate().release(held[0].id));
+            app.poll_parked();
+            pump_settled(&app);
+            let page = app.engine_tab(&tab).unwrap();
+            let urls: Vec<_> = engine
+                .navigation_entries(page)
+                .unwrap()
+                .into_iter()
+                .map(|entry| entry.url)
+                .collect();
+            assert_eq!(urls[..3], COLD_HISTORY, "slides {slides}");
+            assert_eq!(urls[3], "https://next.example/", "slides {slides}");
+        }
+    }
+
+    #[test]
+    fn cold_profile_shortcuts_reach_only_the_page_that_lands() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        use ui::{HostCommand, UiHost};
+
+        #[derive(Debug)]
+        enum Outcome {
+            Ready(u8),
+            BoundDevTools,
+            BoundPanel,
+            BackAcrossBinding,
+            Replaced,
+            Reversed,
+            Failed,
+            ReturnedToPin,
+            Back,
+            HistoryJump,
+            NoForwardEntry,
+        }
+        for outcome in [
+            Outcome::Ready(1),
+            Outcome::Ready(2),
+            Outcome::Ready(3),
+            Outcome::BoundDevTools,
+            Outcome::BackAcrossBinding,
+            Outcome::BoundPanel,
+            Outcome::Replaced,
+            Outcome::Reversed,
+            Outcome::Failed,
+            Outcome::ReturnedToPin,
+            Outcome::Back,
+            Outcome::HistoryJump,
+            Outcome::NoForwardEntry,
+        ] {
+            let (app, engine) = coordinator_with_backend(EngineBackend::Mac);
+            let window = app.store().snapshot().window_order[0].clone();
+            let home = app.bridge.lock().window_profiles[&window].clone();
+            let work = create_profile(&app, "Work");
+            let pin = matches!(outcome, Outcome::ReturnedToPin).then_some("https://pin.example/");
+            let tab = unbound_page_in(&app, &window, &work, pin);
+            let start = begin_cold_switch(&app, &window, &work);
+            assert_eq!(app.active_tab(), Some(tab.clone()));
+            assert!(app.engine_tab(&tab).is_none());
+            engine.defer_tab_opens(true);
+            if !matches!(outcome, Outcome::BoundDevTools) {
+                app.send(HostCommand::ToggleDevTools(tab.clone()));
+            }
+            app.send(HostCommand::ZoomStep(tab.clone(), 1));
+            if matches!(outcome, Outcome::BackAcrossBinding) {
+                app.send(HostCommand::GoBack(tab.clone()));
+            }
+            let restore = match outcome {
+                Outcome::Back => Some(HostCommand::GoBack(tab.clone())),
+                Outcome::BackAcrossBinding => Some(HostCommand::GoForward(tab.clone())),
+                Outcome::HistoryJump => Some(HostCommand::GoToOffset(tab.clone(), -2)),
+                Outcome::NoForwardEntry => Some(HostCommand::GoForward(tab.clone())),
+                _ => None,
+            }
+            .map(|command| {
+                (
+                    app.begin_restore(&app.store().snapshot().tabs[&tab]),
+                    command,
+                )
+            });
+            if matches!(outcome, Outcome::Reversed) {
+                switch_profile(&app, &window, &home);
+            } else if let Some(url) = pin {
+                app.dispatch_action(Action::ReturnToPinnedUrl { tab: tab.clone() })
+                    .unwrap();
+                assert_eq!(
+                    app.store().snapshot().tabs[&tab].live.navigation.as_deref(),
+                    Some(url)
+                );
+                assert!(app.engine_tab(&tab).is_none());
+            }
+            app.set_clock(move || start + Duration::from_secs(1));
+            app.poll_parked();
+            pump_settled(&app);
+            if matches!(outcome, Outcome::Reversed) {
+                assert_eq!(app.bridge.lock().window_profiles[&window], home);
+                let state = app.store().snapshot();
+                let current = &state.windows[&window];
+                assert!(hidden_pages(&state, current, &shown_tabs(&state, current)).contains(&tab));
+                switch_profile(&app, &window, &work);
+            }
+            if let Some((generation, command)) = restore {
+                let history = json!([
+                    "https://a.example/",
+                    "https://b.example/",
+                    "https://work.example/"
+                ]);
+                let saved = json!({ "state": history.to_string() });
+                assert!(app.finish_restore(&tab, generation, Some(saved)));
+                app.send(command);
+            }
+            let page = app.engine_tab(&tab).unwrap();
+            if let Outcome::Ready(toggles) = outcome {
+                for _ in 1..toggles {
+                    app.send(HostCommand::ToggleDevTools(tab.clone()));
+                }
+            } else if matches!(outcome, Outcome::Replaced) {
+                app.send(HostCommand::SetZoom(tab.clone(), 1.0));
+                app.send(HostCommand::DevToolsTool(
+                    tab.clone(),
+                    ui::DevToolsTool::Network,
+                ));
+            }
+            let shortcuts = || {
+                engine
+                    .calls()
+                    .into_iter()
+                    .filter(|call| {
+                        matches!(
+                            call,
+                            MockCall::Tab(
+                                _,
+                                TabCommand::ZoomStep { .. }
+                                    | TabCommand::ShowDevTools
+                                    | TabCommand::ShowDevToolsPanel { .. }
+                                    | TabCommand::CloseDevTools
+                            )
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            };
+            assert!(shortcuts().is_empty());
+            if matches!(outcome, Outcome::Failed) {
+                engine.emit(engine::EngineEvent::LoadFailed {
+                    tab: page,
+                    url: "https://work.example/".into(),
+                    code: -105,
+                    description: "ERR_NAME_NOT_RESOLVED".into(),
+                });
+                pump_settled(&app);
+            }
+            engine.finish_tab_open(page);
+            if let Outcome::Ready(presses) = outcome {
+                app.reconcile();
+                let expected =
+                    (presses % 2 == 1).then_some(MockCall::Tab(page, TabCommand::ShowDevTools));
+                assert_eq!(shortcuts(), expected.as_slice(), "{outcome:?}");
+            } else if matches!(outcome, Outcome::BoundDevTools) {
+                app.send(HostCommand::ToggleDevTools(tab.clone()));
+                assert_eq!(shortcuts(), [MockCall::Tab(page, TabCommand::ShowDevTools)]);
+            } else if matches!(outcome, Outcome::BoundPanel) {
+                app.send(HostCommand::DevToolsTool(
+                    tab.clone(),
+                    ui::DevToolsTool::Network,
+                ));
+                assert_eq!(
+                    shortcuts(),
+                    [MockCall::Tab(
+                        page,
+                        TabCommand::ShowDevToolsPanel {
+                            panel: "network".into()
+                        }
+                    )]
+                );
+            }
+            pump_settled(&app);
+            app.reconcile();
+            let commands = shortcuts();
+            if matches!(
+                outcome,
+                Outcome::NoForwardEntry | Outcome::BoundDevTools | Outcome::BoundPanel
+            ) {
+                assert_eq!(commands.len(), 2);
+            } else if matches!(outcome, Outcome::BackAcrossBinding) {
+                assert!(commands.is_empty());
+                assert_eq!(
+                    engine
+                        .navigation_entries(page)
+                        .unwrap()
+                        .iter()
+                        .position(|e| e.current),
+                    Some(2)
+                );
+            } else if let Outcome::Ready(toggles) = outcome {
+                let zoom = MockCall::Tab(page, TabCommand::ZoomStep { direction: 1 });
+                let open = MockCall::Tab(page, TabCommand::ShowDevTools);
+                assert!(commands.contains(&zoom));
+                assert_eq!(commands.contains(&open), toggles % 2 == 1, "{outcome:?}");
+                assert_eq!(commands.len(), 1 + usize::from(toggles % 2));
+            } else if matches!(outcome, Outcome::Replaced) {
+                assert_eq!(
+                    commands,
+                    [MockCall::Tab(
+                        page,
+                        TabCommand::ShowDevToolsPanel {
+                            panel: "network".into()
+                        }
+                    )]
+                );
+            } else {
+                assert!(commands.is_empty(), "{outcome:?} replayed {commands:?}");
+                if let Some(url) = pin {
+                    assert_eq!(app.store().snapshot().tabs[&tab].url, url);
+                    app.send(HostCommand::ZoomStep(tab, 1));
+                    assert_eq!(
+                        shortcuts(),
+                        [MockCall::Tab(page, TabCommand::ZoomStep { direction: 1 })]
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_reversed_slide_skips_the_cold_profile_and_catching_it_cannot_postpone_loading() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        use ui::sidebar::pager::{Phase, profile_load_at};
+        use ui::sidebar::{motion_clock, pager::with_pager};
+
+        let (app, _engine) = coordinator_with_backend(EngineBackend::Mac);
+        let window = app.store().snapshot().window_order[0].clone();
+        let shown = || app.bridge.lock().window_profiles[&window].clone();
+        let home = shown();
+        let work = create_profile(&app, "Work");
+        let time = Arc::new(parking_lot::Mutex::new(motion_clock::now()));
+        let reading = time.clone();
+        app.set_clock(move || *reading.lock());
+        let select = |profile: &ProfileId, index| {
+            with_pager(window.as_str(), |pager| {
+                pager.page_to(profile, index, app.clock_now(), true);
+            });
+            switch_profile(&app, &window, profile);
+        };
+        select(&work, 1);
+        assert_eq!(app.store().snapshot().windows[&window].profile_id, work);
+        assert!(app.engine_profile(&work).is_none());
+        *time.lock() += Duration::from_millis(40);
+        select(&home, 0);
+        *time.lock() += Duration::from_secs(1);
+        app.poll_parked();
+        pump_settled(&app);
+        assert_eq!(shown(), home);
+        assert!(app.engine_profile(&work).is_none());
+        select(&work, 1);
+        assert!(app.engine_profile(&work).is_none());
+        let deadline = profile_load_at(window.as_str(), &work).unwrap();
+        let touch = deadline - Duration::from_millis(32);
+        *time.lock() = touch;
+        with_pager(window.as_str(), |pager| {
+            pager.sync(&work, Some(1), touch);
+            for phase in [Phase::Prepare, Phase::Started, Phase::Moved] {
+                pager.swipe(phase, 20., 0., 240., 2, touch);
+            }
+        });
+        app.reconcile();
+        assert!(app.engine_profile(&work).is_none());
+        *time.lock() += Duration::from_millis(16);
+        with_pager(window.as_str(), |pager| {
+            pager.swipe(Phase::Cancelled, 0., 0., 240., 2, app.clock_now());
+        });
+        assert!(profile_load_at(window.as_str(), &work).unwrap() > deadline);
+        app.reconcile();
+        assert!(app.engine_profile(&work).is_none());
+        *time.lock() = deadline;
+        app.clock().moved();
+        app.poll_parked();
+        pump_settled(&app);
+        assert_eq!(shown(), work);
+        select(&home, 0);
+        assert_eq!(shown(), home);
+        select(&work, 1);
+        assert_eq!(shown(), work);
     }
 
     #[test]
@@ -9343,7 +10627,6 @@ mod tests {
             })
             .unwrap();
         world.pump();
-        let profile = world.app.store().snapshot().tabs[tab].profile_id.clone();
         assert_eq!(world.app.store().snapshot().tabs[tab].url, old_url);
         world.app.unbind_tab(tab);
 
@@ -9364,9 +10647,11 @@ mod tests {
             });
         world.engine.gate().hold_services(&["ac_tab_restore_take"]);
         let engine: Arc<dyn BrowserEngine> = world.engine.clone();
-        world
-            .app
-            .restore_through_engine(tab, "old-history", &profile, &engine);
+        world.app.restore_through_engine(
+            &world.app.store().snapshot().tabs[tab],
+            "old-history",
+            &engine,
+        );
         let held = world.engine.gate().held();
         assert_eq!(held.len(), 1);
         world
@@ -10295,6 +11580,7 @@ mod tests {
                 devtools_open: true,
                 devtools_tool: Some(ui::DevToolsTool::Network),
                 pending_restore: Some(1),
+                slide_origin: None,
                 pending_extension: Some(Box::new(crate::extensions::PendingExtension::Action(
                     "a".into(),
                     None,

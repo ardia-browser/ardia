@@ -1,8 +1,8 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use super::{MockBrowserEngine, MockState, origin_of, title_for};
 use crate::commands::ProfileCommand;
-use crate::error::EngineResult;
+use crate::error::{EngineError, EngineResult};
 use crate::events::EngineEvent;
 use crate::types::{EngineProfileId, EngineTabId, NavigationEntry};
 
@@ -17,6 +17,7 @@ pub struct MockRequest {
 pub(super) struct MockNavigations {
     holds: BTreeSet<EngineProfileId>,
     requests: Vec<MockRequest>,
+    unlisted: HashSet<EngineTabId>,
 }
 
 pub(super) fn history_entry(url: &str, active: bool) -> NavigationEntry {
@@ -109,6 +110,25 @@ impl MockBrowserEngine {
         entry.info.committed_url.clear();
         entry.info.committed_document_count = 0;
         Ok(())
+    }
+
+    pub fn lose_navigation_report(&self, tab: EngineTabId) -> EngineResult<()> {
+        let mut state = self.state.lock();
+        let info = &mut state.tab(tab)?.info;
+        (info.url, info.can_go_back) = (String::new(), false);
+        Ok(())
+    }
+
+    pub fn refuse_navigation_list(&self, tab: EngineTabId) {
+        self.state.lock().navigations.unlisted.insert(tab);
+    }
+
+    pub(super) fn list_navigations(&self, tab: EngineTabId) -> EngineResult<Vec<NavigationEntry>> {
+        let mut state = self.state.lock();
+        if state.navigations.unlisted.contains(&tab) {
+            return Err(EngineError::failed("no answer"));
+        }
+        Ok(state.tab(tab)?.history.clone())
     }
 
     pub fn push_same_document(&self, tab: EngineTabId, url: &str) -> EngineResult<()> {

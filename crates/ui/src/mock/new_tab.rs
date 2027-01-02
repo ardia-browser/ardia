@@ -20,6 +20,8 @@ pub(super) struct NewTabHooks {
     pub(super) rewritten_new_tab_urls: HashMap<String, Option<String>>,
     pub(super) pending_new_tabs: HashMap<TabId, Arc<AtomicBool>>,
     pub(super) decline_open_window: bool,
+    pub(super) decline_profile_switches: bool,
+    pub(super) pages_after_slide: HashSet<TabId>,
     #[cfg(test)]
     pub(super) held_activation: Option<Option<(WindowId, TabId)>>,
     #[cfg(test)]
@@ -79,6 +81,16 @@ impl MockUiHost {
         {
             pending.store(false, Ordering::Release);
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_pages_after_slide(&self, tabs: impl IntoIterator<Item = TabId>) {
+        self.recorded.lock().new_tab_hooks.pages_after_slide = tabs.into_iter().collect();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_decline_profile_switches(&self, decline: bool) {
+        self.recorded.lock().new_tab_hooks.decline_profile_switches = decline;
     }
 
     #[cfg(test)]
@@ -166,6 +178,12 @@ impl MockUiHost {
         #[cfg(test)]
         if let Action::OpenWindow { .. } = &action
             && self.recorded.lock().new_tab_hooks.decline_open_window
+        {
+            return;
+        }
+        #[cfg(test)]
+        if let Action::SwitchProfile { .. } = &action
+            && self.recorded.lock().new_tab_hooks.decline_profile_switches
         {
             return;
         }

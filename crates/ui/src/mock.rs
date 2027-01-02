@@ -19,6 +19,7 @@ use state::windows::WindowKind;
 use state::{Action, BrowserState, BrowserStore, PageUpdate, ProfileId, TabId, WindowId};
 use theme::IconTheme;
 
+use crate::content::nav_buttons;
 use crate::host::{
     CastCommand, ClearBrowsingData, Confirmation, HostCommand, HostTabView, ImportCommand,
     NativeMenuItem, PageCommand, PageEngineCommand, UiHost, UpdateCommand, UtilityWindowKind,
@@ -601,10 +602,6 @@ impl MockUiHost {
 
     pub fn take_finished_tab_switches(&self) -> Vec<(WindowId, TabId)> {
         std::mem::take(&mut self.recorded.lock().finished_tab_switches)
-    }
-
-    pub fn set_native_menu_open(&self, open: bool) {
-        self.recorded.lock().menus.native_menu_open = open;
     }
 
     pub fn note_launch(&self) {
@@ -1255,6 +1252,15 @@ impl MockUiHost {
 }
 
 impl UiHost for MockUiHost {
+    #[cfg(test)]
+    fn page_waits_for_slide(&self, tab: &TabId) -> bool {
+        self.recorded
+            .lock()
+            .new_tab_hooks
+            .pages_after_slide
+            .contains(tab)
+    }
+
     fn watch_sidebar_edge(
         &self,
         _window: &gpui::Window,
@@ -1795,6 +1801,7 @@ impl UiHost for MockUiHost {
             HostCommand::SleepTabsFromMenu(tabs) => self.dispatch(Action::SleepTabs { tabs }),
             HostCommand::Navigate(window, tab, input) => self.navigate(window, tab, input),
             HostCommand::GoBack(tab) => self.record(HostCall::Back(tab)),
+            HostCommand::BackToOpener(tab) => nav_buttons::close_to_opener(self, tab),
             HostCommand::GoForward(tab) => self.record(HostCall::Forward(tab)),
             HostCommand::Reload(tab, ignore_cache) => self.record(HostCall::Reload {
                 tab,

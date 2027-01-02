@@ -3,7 +3,7 @@ use std::rc::Rc;
 use engine::{AutofillPromptAction, DownloadCommand, PasswordPromptAction, PermissionResult};
 use gpui::{App, ClickEvent, Context, Pixels, Point, SharedString, WeakEntity, Window};
 use state::windows::Popover;
-use state::{Action, GroupId, ProfileId, SplitId, TabId, WindowId};
+use state::{Action, BrowserState, GroupId, ProfileId, SplitId, TabId, WindowId};
 
 use crate::host::{CastCommand, ExtensionCommand, HostCommand, UiHost, UtilityWindowKind};
 use crate::settings::rows::Pane;
@@ -32,6 +32,7 @@ pub enum Msg {
         input: String,
     },
     Back(TabId),
+    BackToOpener(TabId),
     Forward(TabId),
     Reload {
         tab: TabId,
@@ -246,6 +247,16 @@ pub enum FindMsg {
     Previous,
 }
 
+pub(crate) fn close_tab_action(state: &BrowserState, tab: TabId) -> Action {
+    if state.split_of(tab.as_str()).is_some() {
+        telemetry::counts::count("split_pane_closes");
+    }
+    Action::CloseTabs {
+        last_closes_window: state.pointer_close_closes_window(std::slice::from_ref(&tab)),
+        tabs: vec![tab],
+    }
+}
+
 impl Msg {
     pub const OPEN_COMMAND_BAR: Msg = Msg::OpenCommandPanel {
         new_tab: false,
@@ -296,6 +307,7 @@ impl Msg {
                 None => return Some(Msg::Navigate { tab, input }),
             },
             Msg::Back(tab) => host.send(HostCommand::GoBack(tab)),
+            Msg::BackToOpener(tab) => host.send(HostCommand::BackToOpener(tab)),
             Msg::Forward(tab) => host.send(HostCommand::GoForward(tab)),
             Msg::Reload { tab, hard } => host.send(HostCommand::Reload(tab, hard)),
             Msg::Stop(tab) => host.send(HostCommand::StopLoading(tab)),

@@ -195,7 +195,7 @@ mod tests {
             engine.set_awaiting_first_document(page, display == BlankPin);
             let restore = (display == RestoringPin).then(|| {
                 app.bridge.lock().tabs.remove_left(tab);
-                app.begin_restore(tab)
+                app.begin_restore(&app.store().snapshot().tabs[tab])
             });
             for binding in [Some(native), Some(replacement), None] {
                 app.bridge.lock().windows.remove_left(window);
@@ -234,8 +234,8 @@ mod tests {
                     }
                 }
             }
-            if let Some(generation) = restore {
-                assert!(app.end_restore(tab, generation));
+            if let Some(restore) = restore {
+                assert!(app.end_restore(tab, &restore));
                 app.bridge.lock().tabs.insert(tab.clone(), page);
             }
         }

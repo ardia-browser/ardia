@@ -53,6 +53,7 @@ impl Bridge {
 
     pub(crate) fn defer_reload(&mut self, tab: &TabId, ignore_cache: bool) {
         self.may_have_reloads = true;
+        self.profile_waits.cancel_stop(tab);
         self.runtime_mut(tab).reload_on_bind = Some(if ignore_cache {
             ReloadOnBind::Hard
         } else {

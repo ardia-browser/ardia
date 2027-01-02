@@ -270,3 +270,48 @@ fn the_ardia_command_refuses_to_close_a_shared_tab_the_window_is_switching_to() 
     );
     assert!(state.tabs.contains_key(&front));
 }
+
+#[test]
+fn the_ardia_command_refuses_to_replace_the_link_of_a_shared_tab() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (mac, _) = mac("command-replaces-link", false);
+    mac.pump_until(Mac::bound);
+    let tab = mac.members[0].clone();
+    let act = |action| mac.app.dispatch_action(action).unwrap();
+    act(Action::ActivateTab { tab: tab.clone() });
+    act(Action::UpdatePage {
+        tab: tab.clone(),
+        update: state::PageUpdate {
+            url: Some("https://elsewhere.example/".into()),
+            ..Default::default()
+        },
+    });
+    mac.pump();
+    let state = mac.app.store.snapshot();
+    assert!(state::actions::can_replace_pinned_url(
+        &state,
+        &state.tabs[&tab]
+    ));
+    let window = state.tabs[&tab].window_id.as_str();
+    for (method, params) in [
+        (
+            "run",
+            json!({ "command": "replacePinnedUrl", "window": window }),
+        ),
+        ("eval_command", json!({ "command": "replacePinnedUrl" })),
+    ] {
+        let problem = mac.app.answer_control(method, &params).unwrap_err();
+        assert_eq!(problem.code, "refused", "{method}: {}", problem.message);
+        assert!(
+            problem.message.contains("is a shared folder"),
+            "{method}: {}",
+            problem.message
+        );
+    }
+    mac.pump();
+    assert_eq!(
+        mac.app.store.snapshot().tabs[&tab].pinned_url.as_deref(),
+        Some("https://docs.example/")
+    );
+    mac.app.begin_shutdown();
+}

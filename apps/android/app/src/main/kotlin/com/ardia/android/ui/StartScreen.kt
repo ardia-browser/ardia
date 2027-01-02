@@ -123,7 +123,7 @@ fun StartScreen(browser: Browser, searchProgress: State<Float>) {
     }
     val reduceMotion = LocalReduceMotion.current
     val searching = search != null
-    val hasTabs = snapshot.privates.isNotEmpty() || (!incognito && snapshot.open.isNotEmpty())
+    val hasTabs = if (incognito) snapshot.privates.isNotEmpty() else snapshot.open.any { !it.isPrivate }
     var spacesOpen by rememberSaveable { mutableStateOf(false) }
     var customizing by rememberSaveable { mutableStateOf(false) }
     var airTrafficOpen by rememberSaveable { mutableStateOf(false) }
@@ -142,7 +142,7 @@ fun StartScreen(browser: Browser, searchProgress: State<Float>) {
     }
     val lookOf = { space: ViewProfile? -> backdropLook ?: space?.let { spaceLook(colorChoice, it) } ?: appLook }
     val leading = when {
-        hasTabs -> StartLeading(StartGlyphs.tabs, "Tabs", browser::showTabs)
+        hasTabs -> StartLeading(StartGlyphs.tabs, "Tabs", browser::showDeck)
         syncState?.isEnabled == true -> StartLeading(StartGlyphs.laptop, "Spaces") { spacesOpen = true }
         else -> StartLeading(StartGlyphs.archive, "Archive", browser::openArchive)
     }
@@ -221,6 +221,7 @@ fun StartScreen(browser: Browser, searchProgress: State<Float>) {
             ink = ink,
             incognito = incognito,
             canReopen = snapshot.canReopen,
+            onlyIncognitoTabs = snapshot.open.isEmpty() && snapshot.privates.isNotEmpty(),
             searching = obscured,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -318,6 +319,7 @@ private fun StartButtons(
     ink: Color,
     incognito: Boolean,
     canReopen: Boolean,
+    onlyIncognitoTabs: Boolean,
     searching: Boolean,
     modifier: Modifier,
 ) {
@@ -364,6 +366,7 @@ private fun StartButtons(
                     menuItem(text = { Text("New Incognito Tab") }, leadingIcon = { Symbol(ArdiaSymbols.eyes) }, onClick = { menu = false; browser.newTab() })
                 } else {
                     menuItem(text = { Text("New Incognito Tab") }, leadingIcon = { Symbol(ArdiaSymbols.eyes) }, onClick = { menu = false; browser.newIncognitoTab() })
+                    if (onlyIncognitoTabs) menuItem(text = { Text("Incognito Tabs") }, leadingIcon = { Symbol(StartGlyphs.tabs) }, onClick = { menu = false; browser.showTabs() })
                 }
                 if (canReopen) {
                     menuItem(text = { Text("Reopen Closed Tab") }, leadingIcon = { Symbol(ArdiaSymbols.arrowUturnBackward) }, onClick = { menu = false; browser.reopenLastClosed() })

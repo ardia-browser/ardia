@@ -76,6 +76,7 @@ mod backdrop;
 mod commit_request;
 mod composited_groups;
 mod deferred_presents;
+pub(crate) mod direct_touch;
 mod drawable_parking;
 pub(crate) mod external_drag_source;
 use external_drag_source::ExternalDragSource;
@@ -165,6 +166,7 @@ pub(crate) fn ensure_classes() {
 
 unsafe fn build_classes() {
     unsafe {
+        direct_touch::register_class();
         WINDOW_CLASS = build_window_class(c"GPUIWindow", class!(NSWindow));
         PANEL_CLASS = build_window_class(c"GPUIPanel", class!(NSPanel));
         VIEW_CLASS = {
@@ -2285,6 +2287,7 @@ impl MacWindow {
                 .expect("GPUI view state ivar")
                 .load_ptr::<*mut c_void>(&*native_view)
                 .write(Rc::into_raw(window.0.clone()).cast_mut().cast());
+            direct_touch::attach(native_view, &window.0);
 
             if host_window.is_none() {
                 if let Some(title) = titlebar

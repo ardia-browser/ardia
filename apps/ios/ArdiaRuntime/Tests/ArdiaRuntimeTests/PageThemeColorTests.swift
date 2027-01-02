@@ -38,12 +38,14 @@ import WebKit
   func barTone(page: Page) async throws {
     let session = WebSession(snapshots: TabSnapshotStore(directory: nil), downloads: DownloadCenter(directory: nil), sessions: SessionStateStore(directory: nil))
     let tab = WebTab(id: "shop", isPrivate: true, url: nil, title: "", session: session)
+    let window = try PageWindow()
+    defer { window.close() }
     tab.makeLive()
+    try window.show(tab)
     defer { withExtendedLifetime(session) { tab.discard() } }
     let view = try #require(tab.webView)
-    view.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
     let html = "<title>Ready</title><meta name='theme-color' content='\(page.theme)'><style>body { margin: 0 } \(page.style)</style>\(page.content)"
-    try PageTitleCommitTests.show("https://shop.example/", html, in: view)
+    view.loadSimulatedRequest(URLRequest(url: try #require(URL(string: "https://shop.example/"))), responseHTML: html)
     try await waitForPage("the \(page.tone) bar") { tab.state.title == "Ready" && !view.isLoading && tab.state.themeColor != nil && tab.state.barTone == page.tone }
     _ = try await view.callAsyncJavaScript(PageSurfaceScript.source, arguments: [:], in: nil, contentWorld: .defaultClient)
     #expect(tab.state.barTone == page.tone)

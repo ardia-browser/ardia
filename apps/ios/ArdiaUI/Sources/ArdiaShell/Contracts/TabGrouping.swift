@@ -95,7 +95,6 @@ public protocol TabGrouping: AnyObject, Observable {
   func removeTabsFromGroups(_ tabIDs: [String])
   func ungroupTabGroup(id: String)
   func tidyTabs(_ tabIDs: [String])
-  func sortTabs(_ tabIDs: [String], by key: TabSortKey)
 }
 
 nonisolated public enum TabGroupCopy {

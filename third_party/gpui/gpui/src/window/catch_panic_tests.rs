@@ -1,11 +1,13 @@
 use std::{cell::Cell, rc::Rc};
 
+use accesskit::Role;
+
 use crate::{
     AnyElement, AnyView, App, AppContext as _, Bounds, Context, Element, ElementId, Entity,
     GlobalElementId, HitboxBehavior, InspectorElementId, InteractiveElement as _, IntoElement,
-    LayoutId, Modifiers, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Render, Style,
-    Styled as _, TestAppContext, VisualTestContext, Window, deferred, div, fill, green, point, px,
-    red, relative, size,
+    LayoutId, Modifiers, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Render,
+    StatefulInteractiveElement as _, Style, StyleRefinement, Styled as _, TestAppContext,
+    VisualTestContext, Window, deferred, div, fill, green, point, px, red, relative, size,
 };
 
 const BOMB_QUAD: f32 = 37.;
@@ -1071,4 +1073,94 @@ fn cached_guarded_deferred_replay_propagates_raised_priority_and_guard_to_grandc
         grandchild_quads, 0,
         "cached grandchild deferred draw must inherit raised outer priority and guard"
     );
+}
+
+struct PluginAboveRows;
+
+impl Render for PluginAboveRows {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let labeled = |label: &'static str| {
+            div()
+                .id(label)
+                .role(Role::Button)
+                .aria_label(label)
+                .size(px(20.))
+        };
+        div()
+            .size_full()
+            .child(Guarded::new(
+                labeled("plugin")
+                    .child(labeled("inside the plugin"))
+                    .child(crate::canvas(
+                        |_, _, _| (),
+                        |_, _, _, _| panic!("the plugin panicked in paint"),
+                    ))
+                    .into_any_element(),
+            ))
+            .children(["first", "second", "third"].map(labeled))
+    }
+}
+
+struct Beside {
+    rows: Entity<PluginAboveRows>,
+    slides: bool,
+    width: f32,
+}
+
+impl Render for Beside {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let rows = AnyView::from(self.rows.clone());
+        let clip = Bounds::new(point(px(0.), px(0.)), size(px(self.width), px(200.)));
+        div()
+            .size_full()
+            .child(div().w(px(self.width)).h(px(10.)).bg(green()))
+            .child(div().absolute().size(px(200.)).child(if self.slides {
+                rows.stationary_clip(clip, false)
+            } else {
+                rows.cached(StyleRefinement::default().size_full())
+                    .into_any_element()
+            }))
+    }
+}
+
+#[crate::test]
+fn a_caught_paint_panic_leaves_every_node_its_own_label(cx: &mut TestAppContext) {
+    for slides in [false, true] {
+        let window = cx.add_window(|_, cx| Beside {
+            rows: cx.new(|_| PluginAboveRows),
+            slides,
+            width: 150.,
+        });
+        window
+            .update(cx, |_, window, _| window.activate_a11y_for_tests())
+            .unwrap();
+        let told = |cx: &mut TestAppContext| {
+            window
+                .update(cx, |_, window, _| {
+                    let tree = window.a11y_tree_for_tests().expect("a tree");
+                    let labels = tree
+                        .nodes
+                        .iter()
+                        .filter_map(|(id, node)| Some((*id, node.label()?.to_owned())));
+                    labels.collect::<Vec<_>>()
+                })
+                .unwrap()
+        };
+        let mut frames = Vec::new();
+        for width in [140., 130., 120., 110.] {
+            window
+                .update(cx, |beside, _, cx| {
+                    beside.width = width;
+                    cx.notify();
+                })
+                .unwrap();
+            cx.run_until_parked();
+            frames.push(told(cx));
+        }
+        let labels: Vec<_> = frames[0].iter().map(|(_, label)| label.as_str()).collect();
+        assert_eq!(labels, ["first", "second", "third"], "slides: {slides}");
+        for frame in &frames[1..] {
+            assert_eq!(*frame, frames[0], "slides: {slides}");
+        }
+    }
 }

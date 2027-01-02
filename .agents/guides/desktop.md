@@ -61,6 +61,7 @@ Hard-won rules and platform traps for the Rust/GPUI desktop app (`crates/`, `thi
 - Virtual lists expose only drawn rows: set `.a11y_set_size(rows)` on the list (size is read from the list, never the row) and 0-based `.a11y_set_item(index)` on each row, excluding section headers (Windows/Linux report both; `accesskit_macos` 0.27 reports neither to VoiceOver).
 - Closed pop-ups put setting name in label and choice in `aria_value` (Linux maps distinct text value to `description`). Numeric controls use `.a11y_amount(val, min..=max, show, read, Some(set))` or `None::<fn(f64, &mut Window, &mut App)>` (`amount-control-takes-a-value`).
 - First AX query activates the tree (query twice); skip `AXWindow` when matching button labels. Rust helpers: `window.activate_a11y_for_tests()`, `a11y_tree_for_tests()`, `perform_a11y_action_for_tests`, `perform_a11y_action_with_data_for_tests` (`crates/ui/src/tests/a11y_labels.rs`).
+- **Live tree & reuse**: on macOS a window's children, focused element or a hit test activate the tree (on Windows any UIA query), until the window closes; measure speed with it active. Retained views replay nodes, focus and action listeners (`gpui/src/fast/a11y.rs`), so don't stop their reuse for `is_a11y_active()`; drawing without a retained record (sliding sidebar pages) still must. A wrapper with an `.id(..)` only while something moves gives everything inside new node IDs and resets its element state: compare IDs when you compare trees.
 
 ## Parallel Test & Shared-Tree Traps
 

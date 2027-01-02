@@ -144,6 +144,10 @@ pub(crate) struct RetainedSubtree {
     pub(crate) rebuild: Option<Rc<Rebuild>>,
     pub(crate) rem_dependent: bool,
     pub(crate) cached: bool,
+    /// Whether the subtree was drawn through a clip its context doesn't
+    /// state, so that only [`AnyView::stationary_clip`](crate::AnyView::stationary_clip)
+    /// can draw it again.
+    pub(crate) clipped: bool,
 }
 
 impl RetainedSubtree {
@@ -859,6 +863,11 @@ impl Window {
     /// Whether the subtree last frame's record `previous` stands for would be
     /// drawn at `bounds` just as it was.
     pub(crate) fn retained_context_matches(&self, previous: usize, bounds: Bounds<Pixels>) -> bool {
+        !self.rendered_frame.retained.records[previous].clipped
+            && self.clipped_context_matches(previous, bounds)
+    }
+
+    fn clipped_context_matches(&self, previous: usize, bounds: Bounds<Pixels>) -> bool {
         let record = &self.rendered_frame.retained.records[previous];
         let context = &record.context;
         !crate::fast::layers::paint::inside_layer(self)
@@ -1132,6 +1141,7 @@ impl Window {
                 rebuild: record.rebuild.clone(),
                 rem_dependent: record.rem_dependent,
                 cached: record.cached,
+                clipped: record.clipped,
             });
         }
         for entity in hits {
@@ -1299,6 +1309,7 @@ impl Window {
                 rebuild: None,
                 rem_dependent: false,
                 cached: false,
+                clipped: false,
             });
             retained.open.push(index);
             index
@@ -1885,6 +1896,7 @@ fn reuse_deferred_prepaint(
             rebuild: record.rebuild.clone(),
             rem_dependent: record.rem_dependent,
             cached: record.cached,
+            clipped: record.clipped,
         });
     }
     for entity in hits {

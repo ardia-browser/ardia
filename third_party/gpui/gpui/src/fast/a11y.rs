@@ -117,7 +117,8 @@ pub(crate) struct A11yLog {
     /// Whether the last frame was logged, so it can be drawn again from.
     previous_recorded: bool,
     /// Whether a stretch drawn again this frame logged other ops than it
-    /// did last frame (a node id pushed twice is not pushed), so that the
+    /// did last frame (a node id pushed twice is not pushed), or finished
+    /// nodes were removed after a caught panic, so that the
     /// indices of the stretches after it do not point at their ops: the
     /// next frame does not draw again from this one.
     diverged: bool,
@@ -147,6 +148,11 @@ impl A11yLog {
         if log.recording {
             log.ops.push(Op::Push(id));
         }
+    }
+
+    #[inline]
+    pub(crate) fn nodes_removed(log: &mut Self) {
+        log.diverged = true;
     }
 
     #[inline]

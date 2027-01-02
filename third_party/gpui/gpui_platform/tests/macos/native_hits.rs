@@ -37,6 +37,19 @@ extern "C" fn transition(this: &AnyObject, selector: Sel) {
     TRANSITIONS.set(counts);
 }
 
+fn full_screen_placeholder_class() -> &'static AnyClass {
+    static CLASS: OnceLock<&'static AnyClass> = OnceLock::new();
+    CLASS.get_or_init(|| {
+        let name = c"GPUIHitsTestFullScreenPlaceholderView";
+        if let Some(existing) = AnyClass::get(name) {
+            return existing;
+        }
+        ClassBuilder::new(name, class!(NSView))
+            .expect("register full-screen placeholder test class")
+            .register()
+    })
+}
+
 fn page_class() -> &'static AnyClass {
     static CLASS: OnceLock<&'static AnyClass> = OnceLock::new();
     CLASS.get_or_init(|| {
@@ -280,6 +293,34 @@ pub(super) fn run() {
         assert!(ptr::eq(hit(container, point), page));
         assert!(ptr::eq(hit(content, at), page));
         assert_eq!(deliveries(&host, page, at), [1, 1]);
+
+        let page = &*pages[0].0;
+        let container: *mut AnyObject = msg_send![page, superview];
+        let full_screen_host: Retained<AnyObject> = msg_send![class!(NSView), new];
+        let placeholder_frame: Rect = msg_send![container, bounds];
+        let placeholder: Retained<AnyObject> = msg_send![
+            msg_send![full_screen_placeholder_class(), alloc],
+            initWithFrame: placeholder_frame
+        ];
+        let _: () = msg_send![page, removeFromSuperview];
+        let _: () = msg_send![&*full_screen_host, addSubview: page];
+        let _: () = msg_send![container, addSubview: &*placeholder];
+        let _: () =
+            msg_send![&*embedded, addSubview: container, positioned: -1isize, relativeTo: gpui];
+        let point = Point { x: 80., y: 250. };
+        let at = Point { x: 180., y: 300. };
+        let placeholder_ptr = Retained::as_ptr(&placeholder).cast_mut();
+        assert_eq!(hit(gpui, point), placeholder_ptr);
+        assert_eq!(hit(content, at), placeholder_ptr);
+        let _: () =
+            msg_send![&*embedded, addSubview: container, positioned: 1isize, relativeTo: gpui];
+        assert!(hit(gpui, point).is_null());
+        assert_eq!(hit(container, point), placeholder_ptr);
+        assert_eq!(hit(content, at), placeholder_ptr);
+        let _: () = msg_send![&*placeholder, removeFromSuperview];
+        assert_eq!(hit(content, at), gpui);
+        let _: () = msg_send![page, removeFromSuperview];
+        let _: () = msg_send![container, addSubview: page];
         drop(pages);
         let class = AnyClass::get(c"GPUINativeViewContainer").unwrap();
         let pending_page: Retained<AnyObject> = msg_send![page_class(), new];

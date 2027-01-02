@@ -709,6 +709,12 @@ impl NativeViews {
             .find(|attached| attached.id == id && attached.is_reachable())
     }
 
+    fn hittable(&self, id: NativeViewId) -> Option<&AttachedView> {
+        self.views
+            .iter()
+            .find(|attached| attached.id == id && attached.is_hittable())
+    }
+
     fn keep_responder(&mut self, id: NativeViewId, responder: *mut AnyObject) {
         if let Some(attached) = self.views.iter_mut().find(|attached| attached.id == id) {
             attached.responder = (!responder.is_null()).then_some(responder.cast_const());
@@ -776,6 +782,10 @@ impl NativeViews {
 
     fn is_showing_any(&self) -> bool {
         self.views.iter().any(AttachedView::is_reachable)
+    }
+
+    fn has_any_hittable(&self) -> bool {
+        self.views.iter().any(AttachedView::is_hittable)
     }
 
     fn note_button_pressed_in_view(&mut self, button: isize) {
@@ -1100,7 +1110,7 @@ extern "C" fn container_hit_test(this: &NSView, _: Sel, point: NSPoint) -> *mut 
             && let Some((container, view)) = native_hit_target(&state, position_in_window)
             && ptr::eq(&*container, this)
         {
-            return hit_test_container(&container, &view, point);
+            return hit_test_container(&container, view.as_deref(), point);
         }
     }
     ptr::null_mut()
@@ -2901,6 +2911,19 @@ impl AttachedView {
         self.placement.is_some() && !self.warming && self.is_in_container()
     }
 
+    fn has_full_screen_placeholder(&self) -> bool {
+        self.container
+            .subviews()
+            .iter()
+            .any(|subview| is_full_screen_placeholder(&subview))
+    }
+
+    fn is_hittable(&self) -> bool {
+        self.placement.is_some()
+            && !self.warming
+            && (self.is_in_container() || self.has_full_screen_placeholder())
+    }
+
     /// Whether the view is still inside its container. WebKit and Chromium
     /// move a page's view into their own window for HTML full screen, leaving
     /// a placeholder in the container, and put it back when full screen ends.
@@ -3220,7 +3243,7 @@ pub(super) fn hit_test_native_view(
 ) -> Option<NativeViewId> {
     // AppKit can hit-test while the state is locked for another call into it.
     let mut lock = window_state.try_lock()?;
-    if !lock.native_views.is_showing_any() {
+    if !lock.native_views.has_any_hittable() {
         return None;
     }
     let position = convert_mouse_position(position_in_window, lock.view_frame());
@@ -3230,7 +3253,7 @@ pub(super) fn hit_test_native_view(
     let mut lock = window_state.lock();
     lock.native_views.hit_test_callback = Some(callback);
     id.filter(|id| {
-        lock.native_views.shown(*id).is_some_and(|attached| {
+        lock.native_views.hittable(*id).is_some_and(|attached| {
             !attached.container.isHidden() && attached.covers(position_in_window)
         })
     })
@@ -3240,7 +3263,7 @@ pub(super) fn hit_test_native_view(
 /// reaches. GPUI's unsnapped bounds can take in an edge that AppKit leaves out,
 /// so a miss is tried again just inside the container, and only then given to
 /// the native view itself.
-fn hit_test_container(container: &NSView, view: &NSView, point: NSPoint) -> *mut AnyObject {
+fn hit_test_container(container: &NSView, view: Option<&NSView>, point: NSPoint) -> *mut AnyObject {
     // SAFETY: The container is a live view.
     let hit: *mut AnyObject =
         unsafe { msg_send![super(container, class!(NSView)), hitTest: point] };
@@ -3263,7 +3286,9 @@ fn hit_test_container(container: &NSView, view: &NSView, point: NSPoint) -> *mut
     let hit: *mut AnyObject =
         unsafe { msg_send![super(container, class!(NSView)), hitTest: inner] };
     if hit.is_null() {
-        view as *const NSView as *mut AnyObject
+        view.map_or(ptr::null_mut(), |view| {
+            view as *const NSView as *mut AnyObject
+        })
     } else {
         hit
     }
@@ -3272,11 +3297,12 @@ fn hit_test_container(container: &NSView, view: &NSView, point: NSPoint) -> *mut
 fn native_hit_target(
     window_state: &Rc<Mutex<MacWindowState>>,
     position_in_window: NSPoint,
-) -> Option<(Retained<NSView>, Retained<NSView>)> {
+) -> Option<(Retained<NSView>, Option<Retained<NSView>>)> {
     let id = hit_test_native_view(window_state, position_in_window)?;
     let lock = window_state.try_lock()?;
-    let attached = lock.native_views.shown(id)?;
-    Some((attached.container.clone(), attached.view.clone()))
+    let attached = lock.native_views.hittable(id)?;
+    let view = attached.is_in_container().then(|| attached.view.clone());
+    Some((attached.container.clone(), view))
 }
 
 /// The container of the native view GPUI routes a point in window coordinates
@@ -3288,7 +3314,7 @@ pub(super) fn native_view_hit_at(
     let (container, view) = native_hit_target(window_state, position_in_window)?;
     let superview = unsafe { container.superview() }?;
     let point = superview.convertPoint_fromView(position_in_window, None);
-    let hit = hit_test_container(&container, &view, point);
+    let hit = hit_test_container(&container, view.as_deref(), point);
     let hit = unsafe { Retained::retain(hit.cast::<NSView>()) }?;
     Some((container, hit))
 }
@@ -3305,7 +3331,7 @@ extern "C" fn hit_test(this: &NSView, _: Sel, point: NSPoint) -> *mut AnyObject 
         if gpui_index != super::NSNotFound as usize
             && siblings.indexOfObjectIdenticalTo(&container) < gpui_index
         {
-            return hit_test_container(&container, &view, point);
+            return hit_test_container(&container, view.as_deref(), point);
         }
         return ptr::null_mut();
     }
@@ -3572,7 +3598,7 @@ pub(super) fn check_pointer_after_frame(window_state: &Rc<Mutex<MacWindowState>>
 /// The GPUI view lies over every native view, so its own cursor would
 /// otherwise replace the one the native view chooses.
 pub(super) fn native_view_sets_cursor(state: &MacWindowState) -> bool {
-    state.native_views.pointer_over_view && state.native_views.is_showing_any()
+    state.native_views.pointer_over_view && state.native_views.has_any_hittable()
 }
 
 extern "C" fn make_first_responder(this: &AnyObject, _: Sel, responder: *mut AnyObject) -> Bool {
@@ -4195,7 +4221,7 @@ mod tests {
                 let hit: *const NSView = msg_send![&*host, hitTest: point];
                 assert_eq!(hit, Retained::as_ptr(&gpui));
                 assert_eq!(
-                    hit_test_container(&container, &page, point).cast_const(),
+                    hit_test_container(&container, Some(&page), point).cast_const(),
                     Retained::as_ptr(&page).cast()
                 );
             }
@@ -4736,7 +4762,7 @@ mod tests {
             );
             let renderer_view = Retained::as_ptr(&renderer) as *mut AnyObject;
             assert_eq!(
-                hit_test_container(&lower, &lower_inner, corner),
+                hit_test_container(&lower, Some(&lower_inner), corner),
                 renderer_view
             );
             let mut missed = 0;
@@ -4749,7 +4775,7 @@ mod tests {
                     msg_send![super(&*lower, class!(NSView)), hitTest: edge];
                 missed += usize::from(lower_edge.is_null());
                 assert_eq!(
-                    hit_test_container(&lower, &lower_inner, edge),
+                    hit_test_container(&lower, Some(&lower_inner), edge),
                     renderer_view,
                     "a press on the edge reaches the interactive view inside"
                 );
@@ -5360,12 +5386,12 @@ mod tests {
             let renderer_view = Retained::as_ptr(&renderer) as *mut AnyObject;
             let page_view = Retained::as_ptr(&page) as *mut AnyObject;
             assert_eq!(
-                hit_test_container(&container, &page, NSPoint::new(250., 110.)),
+                hit_test_container(&container, Some(&page), NSPoint::new(250., 110.)),
                 renderer_view,
                 "a press reaches what shows of the scaled page"
             );
             assert_eq!(
-                hit_test_container(&container, &page, NSPoint::new(150., 110.)),
+                hit_test_container(&container, Some(&page), NSPoint::new(150., 110.)),
                 page_view
             );
 
@@ -5527,6 +5553,89 @@ mod tests {
             content.addSubview(&home);
             detach_view(&home, &other);
             assert!(home.superview().is_none() && other.superview().is_none());
+        }
+    }
+
+    #[test]
+    fn full_screen_placeholder_stays_hittable_without_taking_keyboard_focus() {
+        let placeholder_class = || {
+            static CLASS: OnceLock<&'static AnyClass> = OnceLock::new();
+            *CLASS.get_or_init(|| {
+                let name = c"GPUITestFullScreenPlaceholderView";
+                if let Some(existing) = AnyClass::get(name) {
+                    return existing;
+                }
+                ClassBuilder::new(name, class!(NSView))
+                    .expect("register test placeholder class")
+                    .register()
+            })
+        };
+        let rect = |[x, y, width, height]: [f64; 4]| {
+            NSRect::new(NSPoint::new(x, y), NSSize::new(width, height))
+        };
+        let placement = Placement {
+            container: [20., 30., 400., 300.],
+            bounds: [400., 300.],
+            view: [0., 0., 400., 300.],
+            alpha: 1.,
+            layer: None,
+            round_visible_clip: false,
+        };
+        unsafe {
+            let content: Retained<NSView> = msg_send![class!(NSView), new];
+            let full_screen: Retained<NSView> = msg_send![class!(NSView), new];
+            let container: Retained<NSView> = msg_send![container_class(), new];
+            let page: Retained<NSView> = msg_send![class!(NSView), new];
+            container.addSubview(&page);
+            content.addSubview(&container);
+            place_view(&page, &container, &placement);
+
+            page.removeFromSuperview();
+            full_screen.addSubview(&page);
+            let views = NativeViews {
+                views: vec![AttachedView {
+                    id: id(1),
+                    view: page.clone(),
+                    container: container.clone(),
+                    placement: Some(placement),
+                    background: None,
+                    placed_while_away: true,
+                    warming: false,
+                    corner_radii: [0.; 4],
+                    corners: CornerShape::Square,
+                    responder: None,
+                    warp: WarpState::default(),
+                    _gesture_monitor: None,
+                }],
+                ..NativeViews::default()
+            };
+            assert!(views.shown(id(1)).is_none());
+            assert!(!views.is_showing_any());
+            assert!(views.hittable(id(1)).is_none());
+            assert!(!views.has_any_hittable());
+
+            let placeholder: Retained<NSView> = msg_send![placeholder_class(), new];
+            container.addSubview(&placeholder);
+            place_view(&page, &container, &placement);
+            assert!(views.shown(id(1)).is_none());
+            assert!(!views.is_showing_any());
+            assert!(views.hittable(id(1)).is_some());
+            assert!(views.has_any_hittable());
+            assert_eq!(
+                hit_test_container(&container, None, NSPoint::new(220., 180.)),
+                Retained::as_ptr(&placeholder) as *mut AnyObject
+            );
+            assert_eq!(
+                hit_test_container(&container, None, NSPoint::new(420., 330.)),
+                Retained::as_ptr(&placeholder) as *mut AnyObject
+            );
+            container.setHidden(true);
+            assert!(hit_test_container(&container, None, NSPoint::new(220., 180.)).is_null());
+            container.setHidden(false);
+            assert_eq!(placeholder.frame(), rect(placement.view));
+            placeholder.removeFromSuperview();
+            assert!(views.hittable(id(1)).is_none());
+            assert!(!views.has_any_hittable());
         }
     }
 

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -441,4 +442,176 @@ test("on Windows the tree is stopped with a bounded taskkill, and the profile fa
   calls.length = 0;
   stopTree(child, { profile, windows: true, run: (command, args, options) => (calls.push([command, args, options]), { status: 0 }) });
   assert.deepEqual(calls.map(([command]) => command), ["taskkill", "kill"]);
+});
+
+function createGate(t) {
+  let socket = null;
+  let resolveConnected = null;
+  const connected = new Promise((resolve) => {
+    resolveConnected = resolve;
+  });
+  const server = createServer((client) => {
+    socket = client;
+    resolveConnected();
+  });
+  t.after(() => {
+    socket?.destroy();
+    server.close();
+  });
+  const listening = new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => resolve(server.address().port));
+  });
+  return {
+    listening,
+    waitConnected: (until) => Promise.race([connected, until.then(() => null, () => null)]),
+    release: () => {
+      if (socket && !socket.destroyed) socket.end("go");
+    },
+  };
+}
+
+function forwarderChrome(t, port, stream, payload, exitCode) {
+  const chrome = fakeChrome(t, `
+import { spawn } from "node:child_process";
+import { renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const forwarderScript = join(process.argv[2], "forwarder.mjs");
+writeFileSync(forwarderScript, ${JSON.stringify(`
+import { createConnection } from "node:net";
+const chunks = [];
+let stdinEnded = false;
+let released = false;
+const flush = () => {
+  if (!stdinEnded || !released) return;
+  process.${stream}.write(Buffer.concat(chunks), () => process.exit(0));
+};
+process.stdin.on("data", (chunk) => chunks.push(chunk));
+process.stdin.on("end", () => {
+  stdinEnded = true;
+  flush();
+});
+const client = createConnection(Number(process.argv[2]), "127.0.0.1");
+client.on("data", () => {
+  released = true;
+  client.destroy();
+  flush();
+});
+client.on("error", () => process.exit(1));
+`)});
+const forwarder = spawn(process.execPath, [forwarderScript, ${JSON.stringify(String(port))}, "--user-data-dir=" + process.argv[2]], {
+  stdio: ["pipe", "inherit", "inherit"],
+});
+writeFileSync(join(process.argv[2], "forwarder.pid.tmp"), String(forwarder.pid));
+renameSync(join(process.argv[2], "forwarder.pid.tmp"), join(process.argv[2], "forwarder.pid"));
+forwarder.stdin.end(${JSON.stringify(payload)}, () => process.exit(${exitCode}));
+`);
+  return chrome;
+}
+
+test("a Chrome whose stdout forwarder in the same process group flushes after exit(0) still delivers the complete document", async (t) => {
+  const { marker } = dumpEnd();
+  const gate = createGate(t);
+  const port = await gate.listening;
+  const chrome = forwarderChrome(t, port, "stdout", document(marker), 0);
+  const clock = fakeClock();
+  let stopCalls = 0;
+  const outcome = chrome.run(marker, 20_000, {
+    drainMs: 500,
+    profile: chrome.dir,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    stop: (child, options) => {
+      stopCalls += 1;
+      stopTree(child, options);
+    },
+  });
+  outcome.catch(() => {});
+  try {
+    await Promise.all([clock.waitForTimer(500, outcome), gate.waitConnected(outcome)]);
+    assert.equal(stopCalls, 0, "stopped the process group before stdout finished draining");
+    assert.equal(clock.hasTimer(500), true, "did not enter the drain window");
+    gate.release();
+    const dom = await outcome;
+    assert.match(dom, /<pre id="out">ok<\/pre>/);
+    assert.ok(dom.includes(marker));
+    assert.ok(stopCalls >= 1);
+    assert.equal(clock.pending(), 0);
+    const forwarder = Number(readFileSync(join(chrome.dir, "forwarder.pid"), "utf8"));
+    assert.equal(await stops(forwarder), true, `the forwarder ${forwarder} outlived the dump`);
+  } finally {
+    killPidFile(join(chrome.dir, "forwarder.pid"));
+  }
+});
+
+test("a crash whose stderr forwarder in the same process group flushes after exit keeps its error message", async (t) => {
+  const { marker } = dumpEnd();
+  const gate = createGate(t);
+  const port = await gate.listening;
+  const chrome = forwarderChrome(t, port, "stderr", "profile is locked\n", 2);
+  const clock = fakeClock();
+  let stopCalls = 0;
+  const outcome = chrome.run(marker, 20_000, {
+    drainMs: 500,
+    profile: chrome.dir,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    stop: (child, options) => {
+      stopCalls += 1;
+      stopTree(child, options);
+    },
+  });
+  outcome.catch(() => {});
+  try {
+    await Promise.all([clock.waitForTimer(500, outcome), gate.waitConnected(outcome)]);
+    assert.equal(stopCalls, 0, "stopped the process group before stderr finished draining");
+    gate.release();
+    await assert.rejects(outcome, /exited \(code 2, signal null\) before dumping a complete document: profile is locked/);
+    assert.ok(stopCalls >= 1);
+    assert.equal(clock.pending(), 0);
+    const forwarder = Number(readFileSync(join(chrome.dir, "forwarder.pid"), "utf8"));
+    assert.equal(await stops(forwarder), true, `the forwarder ${forwarder} outlived the dump`);
+  } finally {
+    killPidFile(join(chrome.dir, "forwarder.pid"));
+  }
+});
+
+test("a crash whose in-group helper holds stdout open is still stopped once the drain window ends", async (t) => {
+  const { marker } = dumpEnd();
+  const chrome = fakeChrome(t, `
+import { spawn } from "node:child_process";
+import { renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const helper = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)", "--user-data-dir=" + process.argv[2]], {
+  stdio: ["ignore", "inherit", "inherit"],
+});
+writeFileSync(join(process.argv[2], "helper.pid.tmp"), String(helper.pid));
+renameSync(join(process.argv[2], "helper.pid.tmp"), join(process.argv[2], "helper.pid"));
+process.stdout.write("<html><head>", () => process.exit(2));
+`);
+  const clock = fakeClock();
+  let stopCalls = 0;
+  const outcome = chrome.run(marker, 20_000, {
+    drainMs: 500,
+    profile: chrome.dir,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    stop: (child, options) => {
+      stopCalls += 1;
+      stopTree(child, options);
+    },
+  });
+  outcome.catch(() => {});
+  try {
+    await clock.waitForTimer(500, outcome);
+    assert.equal(stopCalls, 0, "stopped the process group before the drain window elapsed");
+    clock.advance(500);
+    await assert.rejects(outcome, /exited \(code 2, signal null\) before dumping a complete document/);
+    assert.ok(stopCalls >= 1);
+    assert.equal(clock.pending(), 0);
+    const helper = Number(readFileSync(join(chrome.dir, "helper.pid"), "utf8"));
+    assert.equal(await stops(helper), true, `the in-group helper ${helper} outlived the drain window`);
+  } finally {
+    killPidFile(join(chrome.dir, "helper.pid"));
+  }
 });

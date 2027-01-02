@@ -5,7 +5,8 @@ use std::time::Duration;
 use std::time::Instant;
 
 use engine::{EngineResult, ServiceEvent};
-use serde::Deserialize;
+use serde::de::{IgnoredAny, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use state::actions::Action;
 use state::history::{History, HistoryEntry, MAX_ENTRIES, earliest, same_entry};
@@ -19,7 +20,38 @@ pub use sync::adapters::history::is_web_page_url;
 
 #[derive(Deserialize)]
 struct WireHistoryReply {
-    entries: Vec<WireHistoryRow>,
+    #[serde(deserialize_with = "history_entries")]
+    entries: Vec<HistoryEntry>,
+}
+
+fn history_entries<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<HistoryEntry>, D::Error> {
+    struct Entries;
+
+    impl<'de> Visitor<'de> for Entries {
+        type Value = Vec<HistoryEntry>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("an array of history rows")
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut rows: A) -> Result<Self::Value, A::Error> {
+            let mut entries = Vec::new();
+            for _ in 0..MAX_ENTRIES {
+                let Some(row) = rows.next_element::<WireHistoryRow>()? else {
+                    return Ok(entries);
+                };
+                if let Some(entry) = row.into_entry() {
+                    entries.push(entry);
+                }
+            }
+            while rows.next_element::<IgnoredAny>()?.is_some() {}
+            Ok(entries)
+        }
+    }
+
+    deserializer.deserialize_seq(Entries)
 }
 
 #[derive(Default, Deserialize)]
@@ -87,17 +119,18 @@ pub fn engine_entries(answer: &Value) -> Vec<HistoryEntry> {
         .collect()
 }
 
-fn decode_history(raw: &str) -> EngineResult<Vec<HistoryEntry>> {
-    match serde_json::from_str::<WireHistoryReply>(raw) {
-        Ok(reply) => Ok(reply
-            .entries
-            .into_iter()
-            .take(MAX_ENTRIES)
-            .filter_map(WireHistoryRow::into_entry)
-            .collect()),
-        Err(_) => engine::services::parse_service_reply("ac_history_query", Some(raw))
-            .map(|answer| engine_entries(&answer)),
+fn decode_history_bytes(raw: &[u8]) -> EngineResult<Vec<HistoryEntry>> {
+    if let Ok(reply) = serde_json::from_slice::<WireHistoryReply>(raw) {
+        return Ok(reply.entries);
     }
+    let text = String::from_utf8_lossy(raw);
+    if matches!(text, std::borrow::Cow::Owned(_))
+        && let Ok(reply) = serde_json::from_str::<WireHistoryReply>(&text)
+    {
+        return Ok(reply.entries);
+    }
+    engine::services::parse_service_reply("ac_history_query", Some(&text))
+        .map(|answer| engine_entries(&answer))
 }
 
 fn merge_history_entry(existing: &mut HistoryEntry, incoming: HistoryEntry) {
@@ -185,7 +218,7 @@ fn owner_of(state: &BrowserState, event_folder: &str) -> Option<ProfileId> {
 }
 
 fn build_history(raw: Vec<u8>, expected: Option<&History>) -> EngineResult<Arc<History>> {
-    let entries = decode_history(&String::from_utf8_lossy(&raw))?;
+    let entries = decode_history_bytes(&raw)?;
     drop(raw);
     let kept = expected.into_iter().flat_map(History::entries);
     Ok(Arc::new(History::from_entries(merged_history(
@@ -637,7 +670,7 @@ mod tests {
             {"u":"https://b.example", "v":(0..70).collect::<Vec<_>>()},
             {"u":"chrome://settings"}, {}
         ]});
-        let entries = decode_history(&answer.to_string()).unwrap();
+        let entries = decode_history_bytes(answer.to_string().as_bytes()).unwrap();
         assert_eq!(entries, engine_entries(&answer));
         assert_eq!(entries[0].visits, u32::MAX);
         assert_eq!(entries[0].visit_times, [1, 20]);
@@ -645,14 +678,46 @@ mod tests {
         let mixed =
             json!({"entries":[null, {"u":"https://a.example", "t":1, "v":[3, null, "4", 5]}]});
         assert_eq!(
-            decode_history(&mixed.to_string()).unwrap()[0].visit_times,
+            decode_history_bytes(mixed.to_string().as_bytes()).unwrap()[0].visit_times,
             [3, 5]
         );
         assert!(matches!(
-            decode_history(r#"{"error":"no history"}"#),
+            decode_history_bytes(br#"{"error":"no history"}"#),
             Err(EngineError::Service { .. })
         ));
-        assert!(matches!(decode_history("{"), Err(EngineError::BadReply(_))));
+        assert!(matches!(
+            decode_history_bytes(b"{"),
+            Err(EngineError::BadReply(_))
+        ));
+    }
+
+    #[test]
+    fn the_history_limit_counts_wire_rows_and_still_validates_the_tail() {
+        let mut raw = String::from(r#"{"entries":["#);
+        raw.push_str(&"{},".repeat(MAX_ENTRIES - 1));
+        raw.push_str(r#"{"u":"https://last.example/"},{"u":"https://past.example/"},null]}"#);
+        let entries = serde_json::from_slice::<WireHistoryReply>(raw.as_bytes())
+            .unwrap()
+            .entries;
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].url, "https://last.example/");
+        raw.push('!');
+        assert!(matches!(
+            decode_history_bytes(raw.as_bytes()),
+            Err(EngineError::BadReply(_))
+        ));
+    }
+
+    #[test]
+    fn lossy_history_titles_keep_typed_and_mixed_reply_behavior() {
+        let raw = b"{\"error\":\"ignored\",\"entries\":[{\"u\":\"https://a.example/\",\"t\":\"a\xffb\"}]}";
+        assert_eq!(decode_history_bytes(raw).unwrap()[0].title, "a�b");
+        let mixed = b"{\"entries\":[null,{\"u\":\"https://a.example/\",\"t\":\"a\xffb\"}]}";
+        assert_eq!(decode_history_bytes(mixed).unwrap()[0].title, "a�b");
+        assert!(matches!(
+            decode_history_bytes(br#"{"error":"unknown call"}"#),
+            Err(EngineError::MissingService(_))
+        ));
     }
 
     fn history_app() -> (Arc<AppCoordinator>, ProfileId, ProfileId) {
@@ -1231,7 +1296,7 @@ mod tests {
         let answer = json!({ "entries": [
             { "u": "https://invoice.example/", "t": "Invoice \u{202e}1234\u{2028}end", "v": [10] }
         ]});
-        let decoded = decode_history(&answer.to_string()).unwrap();
+        let decoded = decode_history_bytes(answer.to_string().as_bytes()).unwrap();
         assert_eq!(decoded[0].title, "Invoice 1234 end");
         assert_eq!(engine_entries(&answer), decoded);
 

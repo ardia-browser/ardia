@@ -181,15 +181,18 @@ fn decode_bounded(
     limits.max_alloc = Some(u64::from(width) * u64::from(height) * 8 + (1 << 20));
     reader.limits(limits);
     let decoded = reader.decode().ok()?;
-    let rgba = decoded.into_rgba8();
-    let (w, h) = rgba.dimensions();
+    let (w, h) = (decoded.width(), decoded.height());
     if w == 0 || h == 0 {
         return None;
     }
     if w <= max_side && h <= max_side {
-        return Some(rgba);
+        return Some(decoded.into_rgba8());
     }
     let (target_w, target_h) = fit_within(w, h, max_side);
+    if !decoded.color().has_alpha() {
+        return Some(decoded.thumbnail_exact(target_w, target_h).into_rgba8());
+    }
+    let rgba = decoded.into_rgba8();
     Some(downscale_rgba(&rgba, target_w, target_h))
 }
 
@@ -307,5 +310,82 @@ mod tests {
         );
         assert_eq!(upscaled.dimensions(), (4, 4));
         assert!(upscaled.pixels().all(|pixel| pixel.0 == [10, 20, 30, 255]));
+    }
+
+    #[test]
+    fn downscale_rgba_applies_exact_fractional_weights_on_both_axes() {
+        let rgb = [
+            image::Rgba([255, 0, 0, 255]),
+            image::Rgba([0, 255, 0, 255]),
+            image::Rgba([0, 0, 255, 255]),
+        ];
+        let horiz = RgbaImage::from_fn(3, 1, |x, _| rgb[x as usize]);
+        let shrunk_x = downscale_rgba(&horiz, 2, 1);
+        assert_eq!(shrunk_x.dimensions(), (2, 1));
+        assert_eq!(shrunk_x.get_pixel(0, 0).0, [170, 85, 0, 255]);
+        assert_eq!(shrunk_x.get_pixel(1, 0).0, [0, 85, 170, 255]);
+
+        let vert = RgbaImage::from_fn(1, 3, |_, y| rgb[y as usize]);
+        let shrunk_y = downscale_rgba(&vert, 1, 2);
+        assert_eq!(shrunk_y.dimensions(), (1, 2));
+        assert_eq!(shrunk_y.get_pixel(0, 0).0, [170, 85, 0, 255]);
+        assert_eq!(shrunk_y.get_pixel(0, 1).0, [0, 85, 170, 255]);
+
+        let five = [
+            image::Rgba([255, 0, 0, 255]),
+            image::Rgba([0, 255, 0, 255]),
+            image::Rgba([0, 0, 255, 255]),
+            image::Rgba([255, 255, 0, 255]),
+            image::Rgba([0, 255, 255, 255]),
+        ];
+        let horiz_five = RgbaImage::from_fn(5, 1, |x, _| five[x as usize]);
+        let shrunk_x5 = downscale_rgba(&horiz_five, 2, 1);
+        assert_eq!(shrunk_x5.get_pixel(0, 0).0, [102, 102, 51, 255]);
+        assert_eq!(shrunk_x5.get_pixel(1, 0).0, [102, 204, 153, 255]);
+
+        let vert_five = RgbaImage::from_fn(1, 5, |_, y| five[y as usize]);
+        let shrunk_y5 = downscale_rgba(&vert_five, 1, 2);
+        assert_eq!(shrunk_y5.get_pixel(0, 0).0, [102, 102, 51, 255]);
+        assert_eq!(shrunk_y5.get_pixel(0, 1).0, [102, 204, 153, 255]);
+    }
+
+    #[test]
+    fn decode_bounded_shrinks_opaque_before_rgba_and_premultiplies_alpha() {
+        let rgb_png = encoded(128, 64, ImageFormat::Png);
+        let opaque = decode_bounded(&rgb_png, 32, ImageFormat::Png, 128, 64).expect("decoded");
+        assert_eq!(opaque.dimensions(), (32, 16));
+        assert!(opaque.pixels().all(|pixel| pixel.0 == [200, 40, 10, 255]));
+
+        let small_rgb = encoded(16, 8, ImageFormat::Png);
+        let kept = decode_bounded(&small_rgb, 32, ImageFormat::Png, 16, 8).expect("decoded");
+        assert_eq!(kept.dimensions(), (16, 8));
+        assert!(kept.pixels().all(|pixel| pixel.0 == [200, 40, 10, 255]));
+
+        let source = RgbaImage::from_fn(128, 128, |x, y| {
+            if (21..107).contains(&x) && (35..93).contains(&y) {
+                image::Rgba([234, 51, 35, 255])
+            } else {
+                image::Rgba([0, 0, 0, 0])
+            }
+        });
+        let mut rgba_png = Cursor::new(Vec::new());
+        source.write_to(&mut rgba_png, ImageFormat::Png).unwrap();
+        let alpha =
+            decode_bounded(rgba_png.get_ref(), 32, ImageFormat::Png, 128, 128).expect("decoded");
+        assert_eq!(alpha.dimensions(), (32, 32));
+        assert_eq!(alpha.get_pixel(0, 0).0[3], 0);
+        assert_eq!(alpha.get_pixel(16, 16).0, [234, 51, 35, 255]);
+        let mut antialiased = 0;
+        for pixel in alpha.pixels() {
+            let [r, g, b, a] = pixel.0;
+            if a > 0 && a < 255 {
+                antialiased += 1;
+            }
+            if a >= 16 {
+                assert!(r >= 220, "a dark fringe crept in: {:?}", pixel.0);
+                assert!(g <= 70 && b <= 55, "{:?}", pixel.0);
+            }
+        }
+        assert!(antialiased > 0);
     }
 }

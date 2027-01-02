@@ -47,15 +47,19 @@ function checkFaviconDecodePath(source) {
   const webImage = production(source(WEB_IMAGE));
   const decodeBounded = functionBody(webImage, "decode_bounded");
   assert.ok(decodeBounded, "decode_bounded exists");
+  const withoutOpaqueThumbnail = decodeBounded.replace(
+    /if\s+!\s*decoded\.color\(\)\.has_alpha\(\)\s*\{[^}]*\.thumbnail_exact\s*\([^)]*\)[^}]*\}/,
+    "",
+  );
   assert.doesNotMatch(
-    decodeBounded,
-    /\.thumbnail\s*\(/,
-    "web_image::decode_bounded must use premultiplied downscale_rgba instead of straight-alpha DynamicImage::thumbnail",
+    withoutOpaqueThumbnail,
+    /\.thumbnail(?:_exact)?\s*\(/,
+    "web_image::decode_bounded must only call thumbnail_exact on opaque images (!decoded.color().has_alpha())",
   );
   assert.match(
     decodeBounded,
     /\bdownscale_rgba\s*\(/,
-    "web_image::decode_bounded must downscale through premultiplied downscale_rgba",
+    "web_image::decode_bounded must downscale alpha images through premultiplied downscale_rgba",
   );
 
   const floatLanczos = rust("crates").filter((path) => {
@@ -86,6 +90,11 @@ test("favicon decode stays bounded to target size and avoids Rgba32FImage + Lanc
       FAVICONS,
       "decode_within(bytes, THEME_ICON_SIDE)",
       "decode(bytes)",
+    ],
+    [
+      WEB_IMAGE,
+      "if !decoded.color().has_alpha() {",
+      "if true {",
     ],
     [
       WEB_IMAGE,

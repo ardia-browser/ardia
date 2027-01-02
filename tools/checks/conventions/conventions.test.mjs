@@ -1178,6 +1178,8 @@ if (ARGS.includes("--expired")) {
     assert.equal(tools('cp -c a b 2>/dev/null || /bin/cp a b\nif ! cp -cR a b; then /bin/cp -R a b; fi\n/usr/bin/stat -c %s a || stat -f %z a\n'), 0);
     assert.equal(tools('echo cp -c a b\nif true; then printf "%s " cp -c a b; fi\n'), 0);
     assert.equal(tools('echo "$(stat -f %z a)"\necho copying; cp -c a b\necho x && cp -c a b\n'), 3);
+    assert.equal(tools('grep cp -c file\nif git grep -q stat -f list; then which cp -c; fi\nfind . -name cp -c\n'), 0);
+    assert.equal(tools('LC_ALL=C date -j -f %Y 2026 +%s\nif run cp -c a b; then sudo -u me cp -c a b; fi\nls | xargs -0 stat -f %z\n'), 4);
     assert.equal(tools('cp \\\n  -c a b\ncp -R \\\n  -c a b\n'), 2);
     assert.equal(tools('cp -c a \\\n  b || \\\n  cp a b\n'), 0);
     assert.equal(tools('execFileSync("cp", ["-cR", source, copy]);\nspawnSync("cp", ["-Rc", from, to]);\n', "scripts/lib/hello.mjs"), 2);

@@ -236,7 +236,14 @@ export function shellUncheckedFolders(code) {
 
 const MAC_FLAG = /(?<![\w./-])(?:(cp)\s+(?:-\w+\s+)*-\w*c\w*|(ln|mv)\s+(?:-\w+\s+)*-\w*h\w*|(stat)\s+(?:-\w+\s+)*-\w*f|(date)\s+(?:-\w+\s+)*-\w*j\w*|(sed)\s+(?:-\w+\s+)*-i\s+(?:''|""))(?=\s)/g;
 const REST_OF_COMMAND = String.raw`(?:[^\n;&|()]|>&|\$\([^()\n]*\))*`;
+const RUNS_ITS_ARGUMENTS = new Set(["run", "env", "command", "exec", "sudo", "nice", "nohup", "timeout", "caffeinate", "xargs"]);
 const OWN_FOLDER = String.raw`(?<![\w./-])(?:/(?:usr/)?bin/)?`;
+
+function isCommandAfter(before) {
+  const words = before.match(/[^;&|()\n{}`]*$/)[0].match(/\S+/g) ?? [];
+  const first = words.find((word) => !SHELL_PREFIX_WORDS.has(word) && !/^\w+=/.test(word));
+  return first === undefined || RUNS_ITS_ARGUMENTS.has(first) || /^-(?:exec|ok)/.test(words.at(-1));
+}
 
 export function shellMacTools(source) {
   const code = source.replaceAll("\\\n", "  ");
@@ -244,7 +251,7 @@ export function shellMacTools(source) {
     const tool = match.slice(1).find(Boolean);
     const before = code.slice(0, match.index);
     const after = code.slice(match.index + match[0].length);
-    if (/(?:^|[\n;&|()`{}]|\b(?:then|do|else)\b)\s*(?:echo|printf)\s[^\n;&|()`{}]*$/.test(before)) return false;
+    if (!isCommandAfter(before)) return false;
     const replaces = new RegExp(String.raw`${OWN_FOLDER}${tool}\s${REST_OF_COMMAND}\|\|\s*$`).test(before.slice(-400));
     const replaced = new RegExp(String.raw`^${REST_OF_COMMAND}\|\|\s*(?:\{\s*(?:[^\s;][^\n;]*;\s*)*)?${OWN_FOLDER}(?:${tool}|ditto)\s`).test(after);
     const retried = /!\s+$/.test(before)

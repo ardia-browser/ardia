@@ -400,7 +400,7 @@ function getPrompt(name: string, args: Record<string, unknown>) {
     };
   }
   if (name === "find_retention_drivers") {
-    const range = typeof args.range === "string" ? args.range : "30d";
+    const range = typeof args.range === "string" && args.range ? args.range : "30d";
     return {
       description: "Find the strongest behavioral predictors of user retention.",
       messages: [

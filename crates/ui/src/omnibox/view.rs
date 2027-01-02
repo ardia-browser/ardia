@@ -750,17 +750,21 @@ fn dropped_files_land(
     }
 }
 
-pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
-    let variant = panel.variant;
-    let frame = if variant == Variant::Floating && panel.compact_mode(&c.state.settings) {
+pub(crate) fn resolved_frame(c: &Chrome, panel: &CommandPanel, has_results: bool) -> Frame {
+    if panel.variant == Variant::Floating && panel.compact_mode(&c.state.settings) {
         let frame = centred_frame(c.layout.card, 0.0);
         Frame {
             left: snap(c, frame.left),
             ..frame
         }
     } else {
-        panel_frame(c, variant, panel.list_shown())
-    };
+        panel_frame(c, panel.variant, has_results)
+    }
+}
+
+pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
+    let variant = panel.variant;
+    let frame = resolved_frame(c, panel, panel.list_shown());
     let radius = panel_radius(variant);
     let keys = c.emit.clone();
     let tab_emit = c.emit.clone();

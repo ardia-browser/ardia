@@ -78,6 +78,15 @@ pub const MORPH: Spec = Spec {
     ..CURRENT
 };
 
+pub const FLOATING: Spec = Spec {
+    open: Drive::timed(theme::motion::FAST_MS),
+    close: Drive::over(theme::motion::duration::MICRO),
+    from_edge: true,
+    resize: Drive::timed(theme::motion::FAST_MS),
+    rows_out_ms: theme::motion::FAST_MS,
+    ..CURRENT
+};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Surface {
     Bar,
@@ -92,20 +101,10 @@ pub fn surface_of(variant: Variant) -> Surface {
 }
 
 pub fn spec_of(variant: Variant) -> Spec {
-    if variant == Variant::Floating {
-        return CURRENT;
+    if matches!(variant, Variant::Floating | Variant::Hero) {
+        return FLOATING;
     }
-    let spec = spec_for(surface_of(variant));
-    if variant.hero() {
-        Spec {
-            resize: spec.resize,
-            rows_in_ms: spec.rows_in_ms,
-            rows_out_ms: spec.rows_out_ms,
-            ..CURRENT
-        }
-    } else {
-        spec
-    }
+    spec_for(surface_of(variant))
 }
 
 crate::window::forget::window_state! {
@@ -319,10 +318,21 @@ pub fn pose(
     c: &Chrome,
     spec: Spec,
     variant: Variant,
-    (shown, field_fade_end): (f32, f32),
+    presence: (f32, f32),
     list_height: f32,
 ) -> Pose {
     let frame = view::panel_frame(c, variant, list_height > 0.0);
+    pose_for_frame(c, spec, variant, frame, presence, list_height)
+}
+
+fn pose_for_frame(
+    c: &Chrome,
+    spec: Spec,
+    variant: Variant,
+    frame: Frame,
+    (shown, field_fade_end): (f32, f32),
+    list_height: f32,
+) -> Pose {
     let height = view::panel_height(c, variant, list_height);
     let full = Rect::new(frame.left, frame.top, frame.width, height);
     let scale = spec.shrunk + (1.0 - spec.shrunk) * shown;
@@ -560,7 +570,15 @@ pub(crate) fn panel_layer_with_owner(
     if !open && shown <= 0.0 {
         return None;
     }
-    let pose = pose(c, spec, variant, (shown, field_fade_end), look_list.height);
+    let frame = view::resolved_frame(c, shown_panel, look_list.height > 0.0);
+    let pose = pose_for_frame(
+        c,
+        spec,
+        variant,
+        frame,
+        (shown, field_fade_end),
+        look_list.height,
+    );
     LOOK.with(|l| {
         *l.borrow_mut() = Some(Look {
             pose,
@@ -651,14 +669,21 @@ mod tests {
     }
 
     #[test]
-    fn the_floating_command_bar_opens_at_full_size() {
-        assert_eq!(spec_of(Variant::Floating), CURRENT);
+    fn the_floating_command_bar_opens_from_top_edge_and_animates_candidates() {
+        let spec = spec_of(Variant::Floating);
+        assert!(spec.from_edge);
+        assert!(!spec.from_field);
+        assert_eq!(spec.shrunk, 1.0);
+        assert!(!spec.open.instant());
+        assert!(!spec.close.instant());
+        assert_eq!(spec.resize, MORPH.resize);
+        assert_eq!(spec.rows_in_ms, MORPH.rows_in_ms);
+        assert_eq!(spec.rows_out_ms, MORPH.rows_out_ms);
     }
 
     #[test]
     fn the_variants_are_fast_and_close_faster_than_they_open() {
-        {
-            let spec = MORPH;
+        for spec in [MORPH, FLOATING] {
             assert!(spec.close.ms <= 100);
             if spec.open.spring.is_none() && !spec.open.instant() {
                 assert!(spec.open.ms > spec.close.ms);

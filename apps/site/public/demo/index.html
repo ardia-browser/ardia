@@ -182,7 +182,10 @@
       const params = new URLSearchParams(location.search);
       const embedded = params.has("embed") && params.get("embed") !== "0";
       const sidebarAddress = embedded && params.get("address") === "sidebar";
-      if (embedded) document.documentElement.classList.add("embed");
+      if (embedded) {
+        document.documentElement.classList.add("embed");
+        document.body.inert = true;
+      }
 
       const frame = document.getElementById("window");
       const lights = document.getElementById("lights");
@@ -332,9 +335,10 @@
       });
 
       const markReady = () => {
-        if (reportedReady) return;
+        if (reportedReady || (embedded && reportedError)) return;
         reportedReady = true;
         clearTimeout(readyTimer);
+        if (embedded) document.body.inert = false;
         window.__ardiaDemoReadyMs = Math.round(performance.now() - started);
         loading.classList.add("hidden");
         setTimeout(() => loading.remove(), 250);

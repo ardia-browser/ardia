@@ -69,6 +69,51 @@ test("a click waiting on the demo outlasts the demo's own time limit", () => {
   assert.match(script, /addEventListener\("load", \(\) => \{\s*onLoad\(\);\s*setTimeout\([^;]*STILL_LIMIT_MS\);/);
 });
 
+test("an embedded demo becomes interactive only if it is ready before an error", () => {
+  const { html } = readDemoSpec();
+  const setup = html.match(/const params = new URLSearchParams.*?(?=const frame =)/s)?.[0];
+  const settlement = html.match(/const notifyParent = .*?(?=const markEngaged =)/s)?.[0];
+  assert.ok(setup && settlement);
+
+  const start = (search: string) => {
+    const body = { inert: false };
+    const reports: string[] = [];
+    const parent = { postMessage: ({ type }: { type: string }) => reports.push(type) };
+    const settle = runInNewContext(`(() => {
+      ${setup}
+      ${settlement}
+      return { ready: markReady, error: () => markError("Timed out") };
+    })()`, {
+      URLSearchParams, location: { search }, document: { body, documentElement: { classList: { add() {} } } },
+      window: { parent }, frame: { querySelector: () => null }, performance: { now: () => 0 }, started: 0, status: {},
+      loading: { classList: { add() {} } },
+      clearTimeout() {}, setTimeout() {},
+    });
+    return { body, reports, settle };
+  };
+
+  for (const first of ["ready", "error"]) {
+    for (const next of ["ready", "error"]) {
+      const { body, reports, settle } = start("?embed&address=sidebar&story");
+      assert.equal(body.inert, true);
+      settle[first]();
+      assert.equal(body.inert, first === "error");
+      settle[next]();
+      assert.equal(body.inert, first === "error");
+      assert.deepEqual(reports, [`ardia-demo:${first}`]);
+    }
+  }
+  for (const search of ["", "?embed=0"]) {
+    const { body, settle, reports } = start(search);
+    assert.equal(body.inert, false);
+    settle.error();
+    assert.equal(body.inert, false);
+    settle.ready();
+    assert.equal(body.inert, false);
+    assert.deepEqual(reports, ["ardia-demo:error", "ardia-demo:ready"]);
+  }
+});
+
 function clickLight(light: string, { embedded = false, canGoBack = false, navigationApi = true } = {}) {
   const handler = readDemoSpec().html.match(/lights\.addEventListener\("click", (event => \{.*?\n {6}\})\);/s)?.[1];
   assert.ok(handler, "index.html must handle clicks on the traffic lights");

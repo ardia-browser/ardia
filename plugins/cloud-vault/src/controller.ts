@@ -11,6 +11,7 @@ import { search } from "./items.ts";
 import type { Card, Kind, Login, Summary, VaultItem } from "./items.ts";
 import { parseOrigin } from "./matching.ts";
 import { syncNow } from "./sync.ts";
+import type { Resolution } from "./sync.ts";
 import { parseTotp, totpAt } from "./totp.ts";
 import { LockedError, RollbackError, STATE_KEY, Vault } from "./vault.ts";
 import type { Storage } from "./vault.ts";
@@ -419,16 +420,22 @@ export class Controller {
     const vault = this.vault;
     if (!vault?.unlocked) return;
     const session = this.bind(vault);
+    const resolutions: Resolution[] = [];
+    const tellReplaced = () => {
+      const remoteWins = resolutions.filter((resolution) => resolution.kept === "remote").length;
+      if (remoteWins > 0) this.notice = `${remoteWins} newer edit${remoteWins === 1 ? "" : "s"} from another device replaced changes made here`;
+    };
     try {
-      const report = await syncNow(vault, session.api);
+      const report = await syncNow(vault, session.api, resolutions);
       if (!session.live()) return;
       this.lastSyncAt = this.deps.now();
       this.sessionExpired = false;
-      const remoteWins = report.resolutions.filter((resolution) => resolution.kept === "remote").length;
-      if (remoteWins > 0) this.notice = `${remoteWins} newer edit${remoteWins === 1 ? "" : "s"} from another device replaced changes made here`;
+      tellReplaced();
       if (report.rejected > 0) this.notice = `${report.rejected} item${report.rejected === 1 ? "" : "s"} from the server failed their integrity check; this device kept its own copy`;
     } catch (error) {
-      if (session.live()) this.report(error);
+      if (!session.live()) return;
+      tellReplaced();
+      this.report(error);
     }
   }
 

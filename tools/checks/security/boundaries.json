@@ -4642,16 +4642,18 @@
     {
       "id": "cloud-vault:server-envelopes",
       "source": "sync",
-      "guard": "Everything the Cloud Vault plugin reads from its server is treated as hostile: the server address must be https (http only on loopback), key settings must be pbkdf2-sha256 with 600000 to 10000000 iterations and a 16 to 64 byte salt, and the wrapped vault key and every item are AES-256-GCM envelopes whose associated data binds the user, item id, version, kind and schema, so a swapped, edited or cross-user envelope fails to open and is set aside as damaged without breaking the rest of the vault, and an item whose version is older than one this device already saw is refused as a rollback. A deletion counts only when its sealed tombstone opens under the vault key and its marker agrees with the deleted flag, 409 conflict and missing entries count only for ids in the batch the device sent, a missing item never erases the device's trusted copy, and the sync cursor only ever advances to the highest revision the device actually applied, whatever the server's nextRevision claims, and a page that sets hasMore without advancing it ends the pull",
+      "guard": "Everything the Cloud Vault plugin reads from its server is treated as hostile: the server address must be https (http only on loopback), key settings must be pbkdf2-sha256 with 600000 to 10000000 iterations and a 16 to 64 byte salt, and the wrapped vault key and every item are AES-256-GCM envelopes whose associated data binds the user, item id, version, kind and schema, so a swapped, edited or cross-user envelope fails to open and is set aside as damaged without breaking the rest of the vault, an item whose decrypted bytes are not valid UTF-8 is refused the same way instead of opening with altered text, an edit that conflicts with a copy that fails to open stays queued without holding back the other edits, and an item whose version is older than one this device already saw is refused as a rollback. A deletion counts only when its sealed tombstone opens under the vault key and its marker agrees with the deleted flag, 409 conflict and missing entries count only for ids in the batch the device sent, a missing item never erases the device's trusted copy, and the sync cursor only ever advances to the highest revision the device actually applied, whatever the server's nextRevision claims, and a page that sets hasMore without advancing it ends the pull",
       "checks": [
         "plugins/cloud-vault/src/api.ts#export function checkedServer(",
         "plugins/cloud-vault/src/crypto.ts#export function validKdf(",
         "plugins/cloud-vault/src/crypto.ts#export async function openItem(",
+        "plugins/cloud-vault/src/bytes.ts#throw new Error(\"not UTF-8\")",
         "plugins/cloud-vault/src/vault.ts#checkRollback(",
         "plugins/cloud-vault/src/vault.ts#this.damaged.add(",
         "plugins/cloud-vault/src/vault.ts#the server changed whether an item is deleted",
         "plugins/cloud-vault/src/pages.ts#export function checkedPage(",
-        "plugins/cloud-vault/src/sync.ts#sent.has(remote.id)"
+        "plugins/cloud-vault/src/sync.ts#sent.has(remote.id)",
+        "plugins/cloud-vault/src/sync.ts#held.has(change.id)"
       ],
       "detected": false
     },

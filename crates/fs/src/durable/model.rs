@@ -3,10 +3,17 @@ use super::plan::{Finished, Health, Ledger, Source, Step, choose};
 pub const VERSIONS: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bytes {
+    Unflushed,
+    LandBeforeLaterRenames,
+    Permanent,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Inode {
     pub version: u8,
     pub copy: bool,
-    pub synced: bool,
+    pub bytes: Bytes,
     pub torn: bool,
 }
 
@@ -34,6 +41,7 @@ pub trait Chance {
 pub enum Violation {
     LostNewest,
     LostPrevious,
+    NeverPermanent,
 }
 
 impl Disk {
@@ -47,19 +55,57 @@ impl Disk {
         }
     }
 
+    pub fn write_with_folder_flush_refused(
+        &mut self,
+        plan: &[Step],
+        version: u8,
+        then_flush_file_in_full: bool,
+        chance: &mut impl Chance,
+    ) {
+        for step in plan.iter().filter(|step| **step != Step::SyncFolder) {
+            self.apply(*step, version);
+        }
+        if then_flush_file_in_full {
+            self.empty_drive_cache();
+        }
+        for name in [&mut self.primary, &mut self.backup] {
+            if chance.pick() {
+                name.durable = name.visible;
+            }
+        }
+    }
+
+    fn empty_drive_cache(&mut self) {
+        for inode in [
+            &mut self.primary.durable,
+            &mut self.primary.visible,
+            &mut self.backup.durable,
+            &mut self.backup.visible,
+            &mut self.new_temp,
+            &mut self.backup_temp,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if inode.bytes == Bytes::LandBeforeLaterRenames {
+                inode.bytes = Bytes::Permanent;
+            }
+        }
+    }
+
     fn apply(&mut self, step: Step, version: u8) {
         match step {
             Step::StageNew => {
                 self.new_temp = Some(Inode {
                     version,
                     copy: false,
-                    synced: false,
+                    bytes: Bytes::Unflushed,
                     torn: false,
                 });
             }
             Step::SyncNew => {
                 if let Some(inode) = self.new_temp.as_mut() {
-                    inode.synced = true;
+                    inode.bytes = Bytes::LandBeforeLaterRenames;
                 }
             }
             Step::StageBackup => {
@@ -69,7 +115,7 @@ impl Disk {
                     .filter(|inode| !inode.torn)
                     .map(|inode| Inode {
                         copy: true,
-                        synced: true,
+                        bytes: Bytes::LandBeforeLaterRenames,
                         ..inode
                     });
             }
@@ -84,6 +130,7 @@ impl Disk {
                 }
             }
             Step::SyncFolder => {
+                self.empty_drive_cache();
                 self.primary.durable = self.primary.visible;
                 self.backup.durable = self.backup.visible;
             }
@@ -97,7 +144,7 @@ impl Disk {
                 name.visible = name.durable;
             }
             if let Some(inode) = name.visible.as_mut() {
-                if !inode.synced {
+                if inode.bytes == Bytes::Unflushed {
                     let slot = &mut fate
                         [usize::from(inode.version) % VERSIONS * 2 + usize::from(inode.copy)];
                     let torn = match *slot {
@@ -110,7 +157,7 @@ impl Disk {
                     };
                     inode.torn |= torn;
                 }
-                inode.synced = true;
+                inode.bytes = Bytes::Permanent;
             }
             name.durable = name.visible;
         }
@@ -134,6 +181,10 @@ impl Disk {
     }
 
     pub fn check(&self, keeps_backup: bool) -> Result<(), Violation> {
+        let permanent = |name: &Name| {
+            name.visible
+                .is_none_or(|inode| inode.bytes == Bytes::Permanent)
+        };
         if let Some(last) = self.last {
             match self.recover(None) {
                 Some(inode) if inode.version >= last && !inode.torn => {}
@@ -145,6 +196,9 @@ impl Disk {
                 Some(inode) if inode.version >= prev && !inode.torn => {}
                 _ => return Err(Violation::LostPrevious),
             }
+        }
+        if !permanent(&self.primary) || !permanent(&self.backup) {
+            return Err(Violation::NeverPermanent);
         }
         Ok(())
     }

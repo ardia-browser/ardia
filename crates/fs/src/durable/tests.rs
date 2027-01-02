@@ -23,13 +23,22 @@ impl Chance for Bits {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Replace<'a> {
+    plan: &'a [Step],
+    keeps_backup: bool,
+    full_flush_after_refusal: bool,
+}
+
 fn walk(
     disk: Disk,
-    plan: &[Step],
-    keeps_backup: bool,
+    replace: Replace,
     version: u8,
     seen: &mut usize,
 ) -> Result<(), (u8, usize, u32, Violation)> {
+    let Replace {
+        plan, keeps_backup, ..
+    } = replace;
     if version > ROUNDS {
         return Ok(());
     }
@@ -41,7 +50,7 @@ fn walk(
             written
                 .check(keeps_backup)
                 .map_err(|why| (version, steps, 0, why))?;
-            walk(written, plan, keeps_backup, version + 1, seen)?;
+            walk(written, replace, version + 1, seen)?;
             continue;
         }
         for mask in 0..1u32 << CHOICES {
@@ -56,15 +65,60 @@ fn walk(
             crashed
                 .check(keeps_backup)
                 .map_err(|why| (version, steps, mask, why))?;
-            walk(crashed, plan, keeps_backup, version + 1, seen)?;
+            walk(crashed, replace, version + 1, seen)?;
+        }
+    }
+    if plan.contains(&Step::SyncFolder) {
+        walk_refused_folder_flush(disk, replace, version, seen)?;
+    }
+    Ok(())
+}
+
+fn walk_refused_folder_flush(
+    disk: Disk,
+    replace: Replace,
+    version: u8,
+    seen: &mut usize,
+) -> Result<(), (u8, usize, u32, Violation)> {
+    let steps = replace.plan.len();
+    for crashes in [false, true] {
+        for mask in 0..1u32 << (2 + CHOICES) {
+            let mut after = disk;
+            let mut bits = Bits { mask, used: 0 };
+            after.write_with_folder_flush_refused(
+                replace.plan,
+                version,
+                replace.full_flush_after_refusal,
+                &mut bits,
+            );
+            if crashes {
+                after.crash(&mut bits);
+            }
+            assert!(bits.used <= 2 + CHOICES, "took {} choices", bits.used);
+            if mask >> bits.used != 0 {
+                continue;
+            }
+            *seen += 1;
+            after
+                .check(replace.keeps_backup)
+                .map_err(|why| (version, steps, mask, why))?;
+            walk(after, replace, version + 1, seen)?;
         }
     }
     Ok(())
 }
 
-fn explore(plan: &[Step], keeps_backup: bool) -> Result<usize, (u8, usize, u32, Violation)> {
+fn explore_from_empty(replace: Replace) -> Result<usize, (u8, usize, u32, Violation)> {
     let mut seen = 0;
-    walk(Disk::default(), plan, keeps_backup, 1, &mut seen).map(|()| seen)
+    walk(Disk::default(), replace, 1, &mut seen).map(|()| seen)
+}
+
+fn explore(plan: &[Step], keeps_backup: bool) -> Result<usize, (u8, usize, u32, Violation)> {
+    explore_from_empty(Replace {
+        plan,
+        keeps_backup,
+        full_flush_after_refusal: true,
+    })
 }
 
 #[test]
@@ -120,6 +174,66 @@ fn the_walk_rejects_every_plan_that_could_lose_a_snapshot() {
     for (plan, keeps_backup, expected) in broken {
         let found = explore(plan, keeps_backup).expect_err(&format!("{plan:?} must fail"));
         assert_eq!(found.3, expected, "{plan:?}: {found:?}");
+    }
+}
+
+#[test]
+fn a_refused_folder_flush_needs_a_full_flush_of_the_file() {
+    for (plan, keeps_backup) in [(plan::PLAIN, false), (plan::KEEPING_BACKUP, true)] {
+        let found = explore_from_empty(Replace {
+            plan,
+            keeps_backup,
+            full_flush_after_refusal: false,
+        })
+        .expect_err("a barrier alone never makes the bytes permanent");
+        assert_eq!(found.3, Violation::NeverPermanent, "{plan:?}: {found:?}");
+    }
+}
+
+fn flushes_of(target: &Path, write: impl FnOnce()) -> Vec<Flushed> {
+    let flushed = || -> Vec<Flushed> {
+        super::FLUSHED
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(path, _)| path == target)
+            .map(|(_, kind)| *kind)
+            .collect()
+    };
+    let before = flushed().len();
+    write();
+    flushed().split_off(before)
+}
+
+#[test]
+fn only_the_folder_is_flushed_in_full_unless_it_refuses() {
+    use Flushed::*;
+    for (options, staged) in [
+        (Options::PLAIN, vec![BeforeRename]),
+        (
+            Options::keeping_backup(object),
+            vec![BeforeRename, BeforeRename],
+        ),
+    ] {
+        let dir = tempfile::tempdir().expect("dir");
+        let target = dir.path().join("state.json");
+        replace(&target, b"{1}", options).expect("first");
+        let accepted = flushes_of(&target, || {
+            replace(&target, b"{2}", options).expect("second");
+        });
+        assert_eq!(accepted, [staged.clone(), vec![Folder]].concat());
+
+        let _refusal = refuse_folder_sync_after_writing(&target);
+        let refused = [staged, vec![PublishedInFull]].concat();
+        let lenient = flushes_of(&target, || {
+            replace(&target, b"{3}", options).expect("the new bytes are in place");
+        });
+        assert_eq!(lenient, refused);
+        let durable = flushes_of(&target, || {
+            replace_durably(&target, b"{4}", options).expect_err("the folder wasn't flushed");
+        });
+        assert_eq!(durable, refused);
+        assert_eq!(read(&target), b"{4}");
     }
 }
 

@@ -148,7 +148,7 @@ fn stage_backup(target: &Path, temp: &mut PathBuf, valid: Validate) -> io::Resul
     let mut copy = create_temp(temp, true)?;
     let copied = (|| {
         copy.write_all(&current)?;
-        copy.sync_all()?;
+        flush_staged(target, &copy)?;
         Ok(copy)
     })();
     copied.map(Some).inspect_err(|_| {
@@ -190,6 +190,25 @@ static REFUSED: std::sync::Mutex<Vec<(PathBuf, Refused)>> = std::sync::Mutex::ne
 
 #[cfg(test)]
 static SYNCED_FOLDERS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Flushed {
+    BeforeRename,
+    Folder,
+    PublishedInFull,
+}
+
+#[cfg(test)]
+static FLUSHED: std::sync::Mutex<Vec<(PathBuf, Flushed)>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+fn note_flush(target: &Path, kind: Flushed) {
+    FLUSHED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push((target.to_path_buf(), kind));
+}
 
 #[cfg(any(test, feature = "test-hooks"))]
 #[must_use = "the refusal lasts only while the guard lives"]
@@ -299,20 +318,33 @@ fn sync_folder(folder: &Path) -> io::Result<()> {
     platform::sync_folder(folder)
 }
 
-fn flush_name(renamed: io::Result<File>) -> io::Result<()> {
+fn flush_staged(_target: &Path, file: &File) -> io::Result<()> {
+    #[cfg(test)]
+    note_flush(_target, Flushed::BeforeRename);
+    flush_before_rename(file)
+}
+
+fn flush_published_in_full(_target: &Path, file: &File) -> io::Result<()> {
+    #[cfg(test)]
+    note_flush(_target, Flushed::PublishedInFull);
+    file.sync_all()
+}
+
+fn flush_name(renamed: io::Result<File>) -> io::Result<File> {
     match NAME_FLUSH {
-        NameFlush::File => renamed?.sync_all(),
-        NameFlush::Folder => Ok(()),
+        NameFlush::File => renamed.and_then(|file| file.sync_all().map(|()| file)),
+        NameFlush::Folder => renamed,
     }
 }
 
-fn publish(staged: File, from: &Path, to: &Path) -> io::Result<io::Result<()>> {
+fn publish(staged: File, from: &Path, to: &Path) -> io::Result<io::Result<File>> {
     let renamed = rename(staged, from, to).inspect_err(|_| {
         let _ = std::fs::remove_file(from);
     })?;
     let settled = flush_name(renamed);
     #[cfg(any(test, feature = "test-hooks"))]
-    let settled = settled.and_then(|()| refused(to, Refused::SettleAfterPublishing));
+    let settled =
+        settled.and_then(|file| refused(to, Refused::SettleAfterPublishing).map(|()| file));
     Ok(settled)
 }
 
@@ -321,6 +353,8 @@ fn sync_folder_of(target: &Path, folder: &Path) -> io::Result<()> {
     refused(target, Refused::FolderSync)?;
     #[cfg(not(any(test, feature = "test-hooks")))]
     let _ = target;
+    #[cfg(test)]
+    note_flush(target, Flushed::Folder);
     sync_folder(folder)
 }
 
@@ -379,12 +413,15 @@ fn execute(
     let mut staged: Option<File> = None;
     let mut backup_staged: Option<File> = None;
     let mut published = false;
+    let mut published_file: Option<File> = None;
     let mut outcome = Ok(());
     for step in options.plan().iter().take(steps) {
         outcome = match step {
             Step::StageNew => create_temp(&mut new_temp, options.private)
                 .and_then(|file| staged.insert(file).write_all(bytes)),
-            Step::SyncNew => staged.as_ref().map_or(Ok(()), File::sync_all),
+            Step::SyncNew => staged
+                .as_ref()
+                .map_or(Ok(()), |file| flush_staged(target, file)),
             Step::StageBackup => match options.backup {
                 Some(valid) => stage_backup(target, &mut backup_temp, valid).map(|kept| {
                     backup_staged = kept;
@@ -392,17 +429,22 @@ fn execute(
                 None => Ok(()),
             },
             Step::PublishBackup => match backup_staged.take() {
-                Some(copy) => publish(copy, &backup_temp, &backup).flatten(),
+                Some(copy) => publish(copy, &backup_temp, &backup).flatten().map(drop),
                 None => Ok(()),
             },
             Step::PublishNew => match staged.take() {
                 Some(file) => publish(file, &new_temp, target).and_then(|settled| {
                     published = true;
-                    settled
+                    published_file = Some(settled?);
+                    Ok(())
                 }),
                 None => Err(io::ErrorKind::NotFound.into()),
             },
-            Step::SyncFolder => sync_folder_of(target, folder),
+            Step::SyncFolder => sync_folder_of(target, folder).inspect_err(|_| {
+                if let Some(file) = &published_file {
+                    let _ = flush_published_in_full(target, file);
+                }
+            }),
         };
         if outcome.is_err() {
             break;

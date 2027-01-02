@@ -111,14 +111,15 @@ impl TabsData {
         }
     }
 
-    pub fn select(&mut self, id: Option<&str>, now: i64, delta: &mut Delta) {
+    pub fn select(&mut self, id: Option<&str>, now: i64, delta: &mut Delta) -> bool {
         self.run_lifecycle(
             TabCommand::Select {
                 id: id.map(str::to_owned),
                 now,
             },
             delta,
-        );
+        )
+        .changed
     }
 
     pub fn move_to_space(&mut self, id: &str, space: Option<String>, now: i64, delta: &mut Delta) {
@@ -170,14 +171,15 @@ impl TabsData {
             .collect()
     }
 
-    pub fn move_tab(&mut self, id: &str, before: Option<&str>, delta: &mut Delta) {
+    pub fn move_tab(&mut self, id: &str, before: Option<&str>, delta: &mut Delta) -> bool {
         self.run_lifecycle(
             TabCommand::MoveBefore {
                 id: id.to_owned(),
                 before: before.map(str::to_owned),
             },
             delta,
-        );
+        )
+        .changed
     }
 
     pub fn open_tab(

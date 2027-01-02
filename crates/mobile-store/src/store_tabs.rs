@@ -179,6 +179,7 @@ impl Store {
             let mut delta = Delta::default();
             let mut opened = None;
             let mut reopened = Vec::new();
+            let mut changed = false;
             match action {
                 TabAction::Open { request } => {
                     let request = clean_request(request)?;
@@ -198,11 +199,11 @@ impl Store {
                             return Err(StoreError::Invalid("tab"));
                         }
                     }
-                    data.select(id.as_deref(), now, &mut delta);
+                    changed = data.select(id.as_deref(), now, &mut delta);
                 }
                 TabAction::Update { id, patch } => {
                     check_id(&id)?;
-                    data.update(&id, &clean_patch(patch)?, &mut delta);
+                    changed = data.update(&id, &clean_patch(patch)?, &mut delta);
                 }
                 TabAction::Close { id } => data.close_tab(&id, now, &mut delta),
                 TabAction::Archive { ids, undoable } => {
@@ -243,13 +244,15 @@ impl Store {
                     }
                     data.move_tabs_to_space(&ids, space_id.as_ref(), now, &mut delta);
                 }
-                TabAction::Move { id, before } => data.move_tab(&id, before.as_deref(), &mut delta),
+                TabAction::Move { id, before } => {
+                    changed = data.move_tab(&id, before.as_deref(), &mut delta);
+                }
                 TabAction::RunAutoArchive { interval, in_use } => {
                     data.run_auto_archive(interval, in_use, now, &mut delta);
                 }
             }
             let spaces = (data.spaces.current != space_before).then(|| data.spaces.clone());
-            self.commit_delta(&data, delta, opened, reopened, false, spaces)?
+            self.commit_delta(&data, delta, opened, reopened, changed, spaces)?
         };
         Ok(self.emit_if_changed(outcome, changed))
     }

@@ -2288,10 +2288,7 @@ impl crate::window::forget::WindowOwned for CurrentPageTables {
 
 crate::window::forget::window_state! {
     static DROP_TABLES: CurrentPageTables;
-}
-
-thread_local! {
-    static OTHER_PAGE_TABLES: RefCell<Vec<(TablesKey, DropTables)>> = const { RefCell::new(Vec::new()) };
+    static OTHER_PAGE_TABLES: Vec<(TablesKey, DropTables)>;
 }
 
 const OTHER_PAGES_KEPT: usize = 4;
@@ -2319,26 +2316,6 @@ fn shared_selection(window: &Arc<state::windows::BrowserWindow>) -> Rc<Vec<TabId
         *cell = Some((Arc::clone(window), Rc::clone(&selection)));
         selection
     })
-}
-
-fn other_page_tables(key: &TablesKey, build: impl FnOnce() -> DropTables) -> DropTables {
-    if let Some(found) = OTHER_PAGE_TABLES.with(|cell| {
-        cell.borrow()
-            .iter()
-            .find(|(cached, _)| cached == key)
-            .map(|(_, tables)| tables.clone())
-    }) {
-        return found;
-    }
-    let tables = build();
-    OTHER_PAGE_TABLES.with(|cell| {
-        let mut cached = cell.borrow_mut();
-        cached.retain(|(old, _)| old.0 != key.0 || old.1.sections != key.1.sections);
-        cached.push((key.clone(), tables.clone()));
-        let over = cached.len().saturating_sub(OTHER_PAGES_KEPT);
-        cached.drain(..over);
-    });
-    tables
 }
 
 fn rows_leaving_tiles(
@@ -2370,11 +2347,9 @@ impl DropContext {
             .flatten();
         let (pins, groups, tiles, order, splits, folded) = match cached {
             Some(tables) => tables,
-            None if !current => {
-                other_page_tables(&(window.to_owned(), structure), || Self::tables(c))
-            }
+            None if !current => Self::page_tables(c, structure),
             None => {
-                let tables = Self::tables(c);
+                let tables = Self::page_tables(c, structure);
                 let previous = DROP_TABLES.with_borrow(|cache| {
                     cache
                         .last(window)
@@ -2501,9 +2476,25 @@ impl DropContext {
             .collect()
     }
 
-    fn tables(c: &Chrome) -> DropTables {
+    fn page_tables(c: &Chrome, structure: StructuralKey) -> DropTables {
+        let window = c.window.id.as_str();
+        if let Some(found) = OTHER_PAGE_TABLES.with_borrow(|cached| {
+            cached
+                .iter()
+                .find(|(key, _)| key.0 == window && key.1 == structure)
+                .map(|(_, tables)| tables.clone())
+        }) {
+            return found;
+        }
         TABLE_BUILDS.with(|builds| builds.set(builds.get() + 1));
-        Self::tables_for(c.state, c.sections)
+        let tables = Self::tables_for(c.state, c.sections);
+        OTHER_PAGE_TABLES.with_borrow_mut(|cached| {
+            cached.retain(|(old, _)| old.0 != window || old.1.sections != structure.sections);
+            cached.push(((window.to_owned(), structure), tables.clone()));
+            let over = cached.len().saturating_sub(OTHER_PAGES_KEPT);
+            cached.drain(..over);
+        });
+        tables
     }
 
     pub(crate) fn tables_for(

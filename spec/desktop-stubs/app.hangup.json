@@ -1,0 +1,6 @@
+{
+  "source": "crates/app/src/hangup/platform.rs",
+  "stubs": {
+    "keep_saving_through_repeated_hangups": "desktop-only:linux-session-end-takes-sighup-and-windows-has-none"
+  }
+}

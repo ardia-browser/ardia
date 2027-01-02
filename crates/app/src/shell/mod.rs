@@ -500,6 +500,7 @@ pub fn install(
     crate::pip_activation::install(&coordinator);
     crate::system_contrast::install(cx, &coordinator);
     crate::control_signals::install(cx);
+    crate::platform::hangup::keep_saving_through_repeated_hangups();
     crate::screen_lock::install(cx, &coordinator);
     crate::link_activation::install(&coordinator);
     crate::little_handoff::install(&coordinator);

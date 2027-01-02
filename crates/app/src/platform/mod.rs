@@ -67,6 +67,8 @@ mod global_shortcut;
 pub(crate) mod gpu_access;
 #[path = "../host_window/gpui.rs"]
 pub(crate) mod gpui_window;
+#[path = "../hangup/platform.rs"]
+pub(crate) mod hangup;
 #[path = "../hidden_pages/stub.rs"]
 pub mod hidden_pages;
 #[cfg_attr(windows, path = "../host_window/windows.rs")]

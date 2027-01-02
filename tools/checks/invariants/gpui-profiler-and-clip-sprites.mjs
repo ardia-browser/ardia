@@ -32,10 +32,11 @@ function checkProfilerAndClipSprites(source) {
   );
 }
 
-const changed = (target, from, to) => (path) => {
-  if (path !== target) return read(path);
-  assert.ok(read(path).includes(from), `${target} still has ${from}`);
-  return read(path).replace(from, to);
+const changed = (target, from, to) => {
+  const original = read(target);
+  assert.ok(original.includes(from), `${target} still has ${from}`);
+  const mutated = original.replace(from, to);
+  return (path) => (path === target ? mutated : read(path));
 };
 
 test("profiler ranks polls and actions properly and clip moves clear monochrome sprite animation ids", () => {

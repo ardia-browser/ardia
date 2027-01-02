@@ -828,6 +828,7 @@
   "showTabMenuButton": true,
   "showTopAppBadges": false,
   "showUnreadCounts": false,
+  "sidebarExtensionRow": false,
   "sidebarMediaControls": true,
   "sidebarSide": "left",
   "sidebarTextContrast": "auto",

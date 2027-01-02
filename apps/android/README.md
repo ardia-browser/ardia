@@ -144,6 +144,11 @@ tab in any Space, and on the Incognito side no Incognito tab either. That holds 
 off and leaving a search (#20109). Only Close All Tabs closes the Incognito tabs as well. When some are still open,
 Start's left button shows Tabs and leads to them.
 
+## History on the start page
+
+Recent History is off for a new install, and iPhone's start page has no such section. A profile that finished onboarding
+before this default keeps it on. The first launch saves which one applies, and a saved choice is never changed (#20530).
+
 ## Pictures of tabs
 
 A tab's picture is a file in `files/pictures`. Pictures of Incognito tabs stay in memory (`PictureShelf`), and every

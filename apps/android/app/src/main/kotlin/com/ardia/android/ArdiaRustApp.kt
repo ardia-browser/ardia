@@ -19,6 +19,7 @@ import com.ardia.android.system.AppLinkPreferences
 import com.ardia.android.system.SystemEntryPoints
 import com.ardia.android.telemetry.NativeTelemetry
 import com.ardia.android.ui.FaviconCache
+import com.ardia.android.ui.StartPreferencesStore
 import com.ardia.android.update.AppUpdates
 import com.ardia.browser.DevelopmentWebViewEngine
 import com.ardia.browser.WebViewWarmUp
@@ -97,6 +98,7 @@ class ArdiaRustApp : EngineApplication(), SyncOwner {
                     val picturesDeferred = async { TabPictures(this@ArdiaRustApp) }
                     val opened = CoreStore.open(this@ArdiaRustApp, scope)
                     opened.start()
+                    StartPreferencesStore.of(this@ArdiaRustApp).settleHistory(existingProfile = opened.flag(SettingKey.FINISHED_ONBOARDING))
                     Triple(opened, picturesDeferred.await(), AndroidBlocking(this@ArdiaRustApp, opened, scope))
                 }
                 val engine = DevelopmentWebViewEngine(

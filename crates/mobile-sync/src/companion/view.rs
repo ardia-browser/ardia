@@ -6,6 +6,7 @@ use super::spaces::is_deleted;
 use super::theme::{ViewTheme, theme_of};
 use crate::collate::locale_compare;
 use crate::js;
+use omnibox::safety::clean_title;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::cmp::Ordering;
@@ -15,6 +16,10 @@ use sync_merge::{IndexMap, ScopeState};
 
 pub const MAX_HISTORY_ITEMS: usize = 2_000;
 const MAX_BOOKMARK_DEPTH: usize = 100;
+
+pub(super) fn cached_title<'de, D: serde::Deserializer<'de>>(de: D) -> Result<String, D::Error> {
+    Ok(clean_title(&String::deserialize(de)?))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -47,6 +52,7 @@ pub struct ViewDevice {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ViewTab {
     pub url: String,
+    #[serde(deserialize_with = "cached_title")]
     pub title: String,
 }
 
@@ -81,6 +87,7 @@ pub struct ViewBookmark {
 #[serde(rename_all = "camelCase")]
 pub struct ViewHistory {
     pub url: String,
+    #[serde(deserialize_with = "cached_title")]
     pub title: String,
     pub visits: f64,
     pub last_visit: f64,
@@ -231,11 +238,14 @@ fn device_tabs(
         let mut tabs = Vec::new();
         for t in list {
             let url = super::legacy::from_legacy_url(js::str_or(js::field(t, "u"), ""));
-            let title = js::str_or(js::field(t, "t"), "").to_owned();
+            let title = js::str_or(js::field(t, "t"), "");
             if url.is_empty() || !seen.insert(format!("{url}\n{title}")) {
                 continue;
             }
-            tabs.push(ViewTab { url, title });
+            tabs.push(ViewTab {
+                url,
+                title: clean_title(title),
+            });
         }
         if tabs.is_empty() {
             continue;
@@ -382,7 +392,7 @@ pub fn history_list(scope: Option<&ScopeState>) -> Vec<ViewHistory> {
             .unwrap_or(f64::from(u32::try_from(times.len()).unwrap_or(u32::MAX)));
         out.push(ViewHistory {
             url: super::legacy::from_legacy_url(rest(k, "h:")),
-            title: js::str_or(js::field(v, "t"), "").to_owned(),
+            title: clean_title(js::str_or(js::field(v, "t"), "")),
             visits,
             last_visit: last_visit_of(Some(v)),
         });

@@ -2883,6 +2883,17 @@
       ]
     },
     {
+      "id": "mobile-sync:page-titles",
+      "source": "sync",
+      "detected": false,
+      "guard": "The read-only sync view for iOS and Android cleans titles from other devices' tabs, pinned pages and history, including titles restored from earlier snapshots. The shared title cleaner removes text reordering controls and flattens line breaks without changing the synced records.",
+      "checks": [
+        "crates/omnibox/src/safety.rs#pub fn clean_title",
+        "crates/mobile-sync/tests/integration/pure.rs#fn phone_sync_page_titles_are_single_line_and_keep_direction_marks",
+        "crates/mobile-sync/tests/integration/pure.rs#fn phone_sync_page_titles_from_old_snapshots_are_clean"
+      ]
+    },
+    {
       "id": "rust-sync-adapter:mobile-sync/src/companion/adapters.rs#DeviceAdapter",
       "source": "sync",
       "guard": "Port of sync-adapter:adapters.ts#deviceAdapter for the native iPhone: publishes this phone's own name and kind and its apply ignores what peers wrote; peer device names reach the UI only through the read-only sync view",

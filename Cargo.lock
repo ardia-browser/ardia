@@ -4226,6 +4226,7 @@ name = "mobile-sync"
 version = "0.3.0"
 dependencies = [
  "indexmap",
+ "omnibox",
  "parking_lot",
  "proptest",
  "serde",

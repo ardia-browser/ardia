@@ -1,5 +1,6 @@
 use super::legacy::from_legacy;
 use crate::js;
+use omnibox::safety::clean_title;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::cmp::Ordering;
@@ -11,6 +12,7 @@ const MAX_GROUP_DEPTH: usize = 256;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ViewPinnedTab {
     pub key: String,
+    #[serde(deserialize_with = "super::view::cached_title")]
     pub title: String,
     pub url: String,
     pub icon: Option<String>,
@@ -98,10 +100,12 @@ impl Area<'_> {
 
     fn tab(&self, key: &str) -> ViewPinnedTab {
         let v = self.pins.get(key).unwrap_or(&Value::Null);
+        let title = js::as_str(js::field(v, "t"))
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| js::str_or(js::field(v, "ti"), ""));
         ViewPinnedTab {
             key: key.to_owned(),
-            title: js::non_empty(js::field(v, "t"))
-                .unwrap_or_else(|| js::str_or(js::field(v, "ti"), "").to_owned()),
+            title: clean_title(title),
             url: js::str_or(js::field(v, "u"), "").to_owned(),
             icon: js::non_empty(js::field(v, "i")),
         }
@@ -325,7 +329,6 @@ pub fn pinned_area(scope: Option<&ScopeState>) -> ViewPinned {
             .get(&format!("tilefold:n:{id}"))
             .and_then(|r| js::as_str(js::field(&r.v, "n")))
             .unwrap_or_default()
-            .to_owned()
     };
     let tile_keys: Vec<&String> = area_slots
         .iter()
@@ -358,7 +361,7 @@ pub fn pinned_area(scope: Option<&ScopeState>) -> ViewPinned {
         }
         let tabs: Vec<ViewPinnedTab> = in_folder.iter().map(|k| area.tab(k)).collect();
         let url = tabs.first().map_or_default(|t| t.url.clone());
-        let name = folder_name(f);
+        let name = clean_title(folder_name(f));
         tiles.push(ViewPinnedTile {
             tab: ViewPinnedTab {
                 key: format!("tilefold:{f}"),

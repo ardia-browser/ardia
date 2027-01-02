@@ -1,3 +1,37 @@
+--- a/chrome/browser/extensions/api/tabs/tabs_api.cc
++++ b/chrome/browser/extensions/api/tabs/tabs_api.cc
+@@ -1289,6 +1289,7 @@
+   options.pinned = pinned_;
+   options.index = index_;
+   options.split_with_tab_id = split_with_tab_id_;
++  options.from_tabs_create = true;
+   if (opener_tab) {
+     options.tabstrip_opener = opener_tab->GetWeakPtr();
+   } else if (extension() &&
+--- a/chrome/browser/extensions/open_tab_helper.h
++++ b/chrome/browser/extensions/open_tab_helper.h
+@@ -34,5 +34,6 @@
+     std::optional<int> index;
+     std::optional<int> bookmark_id;
+     std::optional<int> split_with_tab_id;
+     base::WeakPtr<content::WebContents> tabstrip_opener;
++    bool from_tabs_create = false;
+   };
+--- a/chrome/browser/extensions/open_tab_helper.cc
++++ b/chrome/browser/extensions/open_tab_helper.cc
+@@ -229,3 +229,4 @@
+   navigate_params.tabstrip_index = index;
+   navigate_params.tabstrip_opener = params.tabstrip_opener;
++  navigate_params.from_tabs_create = params.from_tabs_create;
+   navigate_params.user_gesture = false;
+--- a/chrome/browser/ui/navigator/browser_navigator_params.h
++++ b/chrome/browser/ui/navigator/browser_navigator_params.h
+@@ -227,4 +227,5 @@
+   // TabStrip. The actual index will be determined by the TabHandler in
+   // accordance with |add_types|. The default allows the TabHandler to decide.
+   int tabstrip_index = -1;
++  bool from_tabs_create = false;
+   base::WeakPtr<content::WebContents> tabstrip_opener;
 --- a/chrome/browser/ui/navigator/browser_navigator.cc
 +++ b/chrome/browser/ui/navigator/browser_navigator.cc
 @@ -124,6 +124,17 @@
@@ -18,7 +52,7 @@
  namespace {
  
  struct AdditionalParams {
-@@ -1325,6 +1336,25 @@
+@@ -1325,6 +1336,27 @@
  
  base::WeakPtr<content::NavigationHandle> Navigate(NavigateParams* params) {
    AdditionalParams additional_params;
@@ -31,7 +65,9 @@
 +      g_ardia_win_open_as_offer(params->browser, params->disposition,
 +                                params->window_features)) {
 +    params->disposition = WindowOpenDisposition::kNewBackgroundTab;
-+    params->tabstrip_add_types |= AddTabTypes::ADD_INHERIT_OPENER;
++    if (!params->from_tabs_create) {
++      params->tabstrip_add_types |= AddTabTypes::ADD_INHERIT_OPENER;
++    }
 +    params->window_action = NavigateParams::WindowAction::kNoAction;
 +    base::WeakPtr<content::NavigationHandle> handle =
 +        internal::NavigateImpl(params, additional_params);

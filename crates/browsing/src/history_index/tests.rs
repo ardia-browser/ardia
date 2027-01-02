@@ -264,6 +264,10 @@ fn a_rule_matches_an_address_however_its_path_is_written() {
         ("example.com/café*", "https://example.com/café/menu"),
         ("example.com/私密", "https://example.com/%E7%A7%81%E5%AF%86"),
         ("example.com?q=*", "https://example.com/?q=secret"),
+        (
+            "example.com/go?next=https://*",
+            "https://example.com/go?next=https://a.example/",
+        ),
         ("example.com/a", "https://example.com/a?b=1"),
         ("x.com/*/status/*", "https://x.com/jane/status/1"),
     ] {

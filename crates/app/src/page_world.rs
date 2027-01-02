@@ -9,7 +9,27 @@ pub(crate) struct PageWorld {
     pub deadline: Duration,
 }
 
-async fn open_world(
+pub(crate) fn promise_in_world(
+    engine: &dyn BrowserEngine,
+    engine_tab: EngineTabId,
+    world: i64,
+    code: &str,
+    wait: Duration,
+) -> engine::Reply<Value> {
+    engine.devtools_call(
+        engine_tab,
+        "Runtime.evaluate",
+        Some(json!({
+            "expression": code,
+            "contextId": world,
+            "returnByValue": true,
+            "awaitPromise": true,
+        })),
+        wait,
+    )
+}
+
+pub(crate) async fn open_world(
     engine: &dyn BrowserEngine,
     engine_tab: EngineTabId,
     world: PageWorld,

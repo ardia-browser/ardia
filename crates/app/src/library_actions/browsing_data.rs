@@ -288,10 +288,29 @@ impl AppCoordinator {
             if let Some(guard) = clear_guard.as_mut() {
                 guard.finish(request.site_data, request.history);
             }
+            let mut index_cleared = true;
             if request.history
                 && !history_refused
                 && let Some(me) = me.upgrade()
             {
+                let affected_urls = visits
+                    .as_deref()
+                    .map(|history| {
+                        crate::history_index::pages_visited_between(
+                            history,
+                            request.since,
+                            request.started_at,
+                        )
+                    })
+                    .unwrap_or_default();
+                index_cleared = me
+                    .purge_history_index_range(
+                        &profile,
+                        request.since,
+                        request.started_at,
+                        affected_urls,
+                    )
+                    .await;
                 me.forget_cleared_closed_pages(&profile, &request, visits.as_deref());
                 me.forget_visits_between(&profile, request.since, request.started_at);
                 me.store().flush_soon();
@@ -300,7 +319,11 @@ impl AppCoordinator {
                 Some(cleared) => cleared.await.unwrap_or(false),
                 None => false,
             };
-            let complete = !history_refused && !site_data_refused && !held_back && icons_cleared;
+            let complete = !history_refused
+                && !site_data_refused
+                && !held_back
+                && icons_cleared
+                && index_cleared;
             if engine_asked {
                 telemetry::counts::add_for(
                     consent.as_ref(),

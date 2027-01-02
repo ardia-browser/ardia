@@ -1100,6 +1100,8 @@ impl AppCoordinator {
         for tab in &shown {
             book.note_on_screen(tab, now);
         }
+        drop(bridge);
+        self.follow_shown_history_pages();
     }
 
     pub(crate) fn start_tab_lifecycle(&self) {

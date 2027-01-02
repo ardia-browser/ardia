@@ -235,6 +235,7 @@ impl AppCoordinator {
                 engine: None,
                 note: note.clone(),
             };
+            self.purge_deleted_profile_text(None, &deleted.note.data);
             self.delete_saved_profile(deleted, true);
         }
     }

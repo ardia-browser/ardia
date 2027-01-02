@@ -104,6 +104,7 @@ sync-protocol = { path = "crates/sync-protocol" }
 omnibox = { path = "crates/omnibox" }
 content-rules = { path = "crates/content-rules" }
 mobile-store = { path = "crates/mobile-store" }
+storage = { path = "crates/storage" }
 mobile-ux = { path = "crates/mobile-ux" }
 sync-core = { path = "crates/sync-core", default-features = false }
 import-readers = { path = "crates/import-readers" }

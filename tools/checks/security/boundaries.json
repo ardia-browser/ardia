@@ -5086,6 +5086,21 @@
         "tools/checks/invariants/cli-peer-pid-one-check.mjs#the ardia command compares a socket's peer pid only through servedByPid"
       ],
       "detected": false
+    },
+    {
+      "id": "page:history-full-text-extract",
+      "source": "page",
+      "guard": "The opt-in history index (historyFullTextEnabled, off by default) reads a page only from Ardia's own isolated world (ardia-history-index on Chromium, Ardia's content world on WebKit). collector.js leaves out text that isn't drawn, form fields, editable blocks, pages and single-page routes with a password, card or one-time-code field (also in hidden parts, open shadow roots and same-origin frames, or a visible payment frame from another site; a closed shadow root can't be read by any page script), error pages, pages whose own meta tag says no-store (not the HTTP header, which most signed-in sites send only for freshness) and documents that aren't HTML or plain text, reads no layout, works in 4 ms idle slices and bounds the text it keeps. parse_capture refuses an answer over 4 MiB or of another shape. index_capture trusts only what the browser knows: the tab must not be private and must still be in the profile it was read in, nothing may have been deleted since, and a captured address must share the tab's committed origin, be in that profile's history and pass the allow and block rules; a feed item's own address must share that origin and pass the rules too, and every link must pass the rules. Rules compile with the linear-time regex crate under a size limit, and a broken rule admits nothing. PageText clamps the text, drops control characters and keeps only http and https links. Everything stored is sealed with AES-256-GCM under a key that never leaves the device",
+      "checks": [
+        "crates/app/src/history_index/follow.rs#index_capture",
+        "crates/app/src/history_index/payload.rs#parse_capture",
+        "crates/app/src/history_index/tests.rs#captures_are_parsed_strictly_and_bounded",
+        "crates/app/src/history_index/tests.rs#private_tabs_other_origins_and_unvisited_pages_are_refused",
+        "crates/browsing/src/history_index/tests.rs#a_site_rule_cannot_be_dodged_through_the_path_or_user_info",
+        "crates/browsing/src/history_index/tests.rs#a_hostile_pattern_stays_linear",
+        "crates/storage/tests/full_text.rs#nothing_readable_reaches_the_disk"
+      ],
+      "detected": false
     }
   ]
 }

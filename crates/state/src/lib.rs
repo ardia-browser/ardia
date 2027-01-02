@@ -29,6 +29,7 @@ pub mod group_unload;
 pub mod groups;
 pub mod history;
 pub use ::omnibox::host_idn;
+pub use browsing::history_index;
 pub mod ids;
 pub mod import;
 pub mod json;

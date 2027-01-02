@@ -110,53 +110,8 @@ pub const DEFAULT_PAGE_ZOOM_STOPS: [(u16, f64); 11] = [
 pub const MAX_LAUNCH_ACTIONS: usize = 20;
 pub const COMMAND_BAR_START_MAX_TABS: u64 = 50;
 
-const LOCAL_ONLY_KEYS: [&str; 19] = [
-    "cliControl",
-    "cliPrivateWindows",
-    "allowJavaScriptFromAppleEvents",
-    "extensionSearchEngines",
-    "defaultProfileId",
-    "customSearchUrl",
-    "newTabUrl",
-    "customSearchEngines",
-    "customSiteSearches",
-    "engineMode",
-    "pageEngine",
-    "websiteEngines",
-    "protectedVideoInWebKit",
-    "offerWebKitForProtectedVideo",
-    "engineSwitchKeepsPage",
-    "engineSwitchAsksAboutUnsavedWork",
-    "engineSwitchCarriesSiteData",
-    "showCliPill",
-    "webKitFraudWarnings",
-];
-
-const fn same_text(a: &str, b: &str) -> bool {
-    let (a, b) = (a.as_bytes(), b.as_bytes());
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut i = 0;
-    while i < a.len() {
-        if a[i] != b[i] {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-const fn in_config_file(key: &str) -> bool {
-    let mut i = 0;
-    while i < LOCAL_ONLY_KEYS.len() {
-        if same_text(LOCAL_ONLY_KEYS[i], key) {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
+mod local_keys;
+use local_keys::in_config_file;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SettingInfo {
@@ -216,6 +171,22 @@ fn touches_search_shortcuts(key: &str) -> bool {
         key,
         "customSiteSearches" | "customSearchEngines" | "customSearchUrl"
     )
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "settings validators share the fn(&T) -> bool shape of the settings table"
+)]
+fn valid_history_full_text_retention_days(v: &u32) -> bool {
+    crate::history_index::valid_retention_setting(*v)
+}
+
+#[expect(
+    clippy::ptr_arg,
+    reason = "settings validators share the fn(&T) -> bool shape of the settings table"
+)]
+fn history_index_rules(rules: &Vec<String>) -> bool {
+    crate::history_index::check_rules(rules)
 }
 
 pub fn valid_default_page_zoom(v: &f64) -> bool {
@@ -511,6 +482,10 @@ settings! {
     omnibox_providers: "omniboxProviders" => Value = empty_array(), providers, false;
     reader_text_size: "readerTextSize" => ReaderTextSize = ReaderTextSize::Medium, any, true;
     reader_font: "readerFont" => ReaderFont = ReaderFont::Serif, any, true;
+    history_full_text_enabled: "historyFullTextEnabled" => bool = false, any, false;
+    history_full_text_retention_days: "historyFullTextRetentionDays" => u32 = crate::history_index::DEFAULT_RETENTION_DAYS, valid_history_full_text_retention_days, false;
+    history_full_text_allow_rules: "historyFullTextAllowRules" => Vec<String> = Vec::new(), history_index_rules, false;
+    history_full_text_block_rules: "historyFullTextBlockRules" => Vec<String> = Vec::new(), history_index_rules, false;
 }
 
 mod edits;
@@ -623,6 +598,16 @@ impl Settings {
                 self.adaptive_dark_mode_sites = crate::adaptive_dark::normalize_sites(
                     std::mem::take(&mut self.adaptive_dark_mode_sites),
                 );
+            }
+            "historyFullTextAllowRules" | "historyFullTextBlockRules" => {
+                let rules = if key == "historyFullTextAllowRules" {
+                    &mut self.history_full_text_allow_rules
+                } else {
+                    &mut self.history_full_text_block_rules
+                };
+                if let Ok(normalized) = crate::history_index::normalize_rules(rules) {
+                    *rules = normalized;
+                }
             }
             _ => {}
         }
@@ -836,8 +821,40 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 167);
-        assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 19);
+        assert_eq!(SETTINGS.len(), 171);
+        assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 23);
+    }
+
+    #[test]
+    fn history_full_text_settings_default_off_stay_local_and_validate() {
+        let mut settings = Settings::default();
+        assert!(!settings.history_full_text_enabled);
+        assert_eq!(
+            settings.history_full_text_retention_days,
+            crate::history_index::DEFAULT_RETENTION_DAYS
+        );
+        for key in [
+            "historyFullTextEnabled",
+            "historyFullTextRetentionDays",
+            "historyFullTextAllowRules",
+            "historyFullTextBlockRules",
+        ] {
+            let info = Settings::info(key).expect("setting info");
+            assert!(!info.synced && !info.config_file, "{key}");
+        }
+        for (days, taken) in [(0, true), (7, true), (3650, true), (3651, false)] {
+            let set = settings.set("historyFullTextRetentionDays", &json!(days));
+            assert_eq!(set.is_ok(), taken, "{days}");
+        }
+        for key in ["historyFullTextAllowRules", "historyFullTextBlockRules"] {
+            let rules = json!([" bank.example ", "glob:bank.example", "regex:^https://x"]);
+            settings.set(key, &rules).unwrap();
+            assert!(settings.set(key, &json!(["regex:("])).is_err());
+            assert_eq!(
+                settings.get(key),
+                Some(json!(["bank.example", "regex:^https://x"]))
+            );
+        }
     }
 
     #[test]

@@ -394,6 +394,10 @@ fn an_app_write_keeps_the_persons_choice_apart() {
 const WRITERS: &[(&str, &str)] = &[
     ("state/src/settings.rs", "the setting's own spec"),
     (
+        "state/src/settings/local_keys.rs",
+        "marks cliControl local-only, not written here",
+    ),
+    (
         "app/src/program_control.rs",
         "set_control_by_user and set_control_by_app",
     ),

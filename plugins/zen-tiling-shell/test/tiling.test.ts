@@ -275,3 +275,24 @@ test("remounting a window's view replaces its listener instead of adding one", (
   store.set({ panes: ["b"], focus: 0 });
   assert.deepEqual(seen, [4]);
 });
+
+test("adopt preserves focus across every subset of surviving panes", () => {
+  const start = ["a", "b", "c", "d"];
+  for (let mask = 1; mask < 1 << start.length; mask++) {
+    const surviving = start.filter((_, at) => (mask & (1 << at)) !== 0);
+    for (let focus = 0; focus < start.length; focus++) {
+      const next = adopt({ panes: start, focus }, surviving, null);
+      assert.deepEqual(next.panes, surviving);
+      const focusedId = start[focus];
+      if (surviving.includes(focusedId)) {
+        assert.equal(next.panes[next.focus], focusedId);
+      } else {
+        const expected = start.reduce(
+          (state, id) => (surviving.includes(id) ? state : forget(state, id)),
+          { panes: start, focus },
+        );
+        assert.deepEqual(next, expected);
+      }
+    }
+  }
+});

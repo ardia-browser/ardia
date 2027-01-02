@@ -1,7 +1,7 @@
 use crate::common::World;
 use serde_json::json;
 use state::actions::Action;
-use state::downloads::{Download, download_visible_in};
+use state::downloads::{Download, download_visible_in, downloads_on_close};
 use state::windows::WindowKind;
 use state::{DownloadId, ProfileId, WindowId};
 
@@ -72,6 +72,49 @@ fn two_profiles() -> (World, ProfileId, WindowId, WindowId) {
 }
 
 #[test]
+fn the_download_warning_matches_closing_each_window() {
+    for shared in [false, true] {
+        for active in 0u8..16 {
+            let (mut w, work, regular, _) = two_profiles();
+            let personal = w.default_profile();
+            let private = open(&mut w, WindowKind::Incognito, &personal);
+            let other = open(&mut w, WindowKind::Incognito, &work);
+            if shared {
+                open(&mut w, WindowKind::Incognito, &personal);
+            }
+            let engine_work = w.state.engine_profile(&work);
+            let rows = [
+                ("regular", "", false),
+                ("first", "", true),
+                ("second", "", true),
+                ("other", engine_work.as_str(), true),
+            ];
+            for (i, (id, profile, incognito)) in rows.into_iter().enumerate() {
+                let status = if active & (1 << i) == 0 {
+                    "finished"
+                } else {
+                    "downloading"
+                };
+                upsert(&mut w, download(id, Some(profile), Some(incognito), status));
+            }
+            for (window, visible) in [(&regular, 0b0001), (&private, 0b0111), (&other, 0b1001)] {
+                let counts = downloads_on_close(&w.state, window);
+                assert_eq!(counts.active, (active & visible).count_ones() as usize);
+                let mut copy = World::from_state(w.state.clone());
+                let out = copy.act(Action::CloseWindow {
+                    window: window.clone(),
+                });
+                assert_eq!(
+                    counts.cancelled,
+                    out.ended_downloads.len(),
+                    "{window} {shared} {active}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn a_private_sessions_downloads_go_with_its_last_window_and_late_events_stay_out() {
     let (mut w, work, a, b) = two_profiles();
     let personal = w.default_profile();
@@ -96,8 +139,21 @@ fn a_private_sessions_downloads_go_with_its_last_window_and_late_events_stay_out
     assert_eq!(ids(&w, &p1), ["private1"]);
     assert!(ids(&w, &a).is_empty());
     assert_eq!(ids(&w, &b), ["regular2"]);
+    assert_eq!(
+        [&p2, &p2b, &p1, &a, &b].map(|id| downloads_on_close(&w.state, id).cancelled),
+        [0; 5]
+    );
     let out = w.act(Action::CloseWindow { window: p2 });
     assert!(out.ended_downloads.is_empty());
+    assert_eq!(
+        downloads_on_close(&w.state, &p2b).cancelled,
+        1,
+        "the last private window of its session"
+    );
+    assert_eq!(
+        [&p1, &b].map(|id| downloads_on_close(&w.state, id).cancelled),
+        [0; 2]
+    );
     assert_eq!(ids(&w, &p2b), ["private2"]);
     let out = w.act(Action::CloseWindow { window: p2b });
     assert_eq!(

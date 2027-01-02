@@ -5933,12 +5933,6 @@ impl BrowserWindowView {
         ) {
             window.request_animation_frame();
         }
-        let active_downloads = state
-            .downloads
-            .items()
-            .iter()
-            .filter(|d| d.is_active())
-            .count();
         let resize_emit = self.emit.clone();
         let edge = layout.trailing;
         let sidebar_x = layout.peek.or(layout.sidebar).map_or(0.0, |s| s.x);
@@ -6647,8 +6641,7 @@ impl BrowserWindowView {
             )
             .when(self.confirm_close.is_some(), |this| {
                 this.child(
-                    deferred(close_with_downloads(&chrome, page, active_downloads.max(1)))
-                        .with_priority(MODAL_PRIORITY),
+                    deferred(close_with_downloads(&chrome, page)).with_priority(MODAL_PRIORITY),
                 )
             });
         let body = body.children(super::preview_hooks::pill_overlay(cx));

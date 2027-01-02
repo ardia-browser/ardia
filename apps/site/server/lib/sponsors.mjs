@@ -46,7 +46,7 @@ export function cleanSponsorName(raw) {
 }
 
 export function sponsorTier(monthlyCents) {
-  const cents = Number.isFinite(monthlyCents) ? monthlyCents : 0;
+  const cents = Number.isFinite(monthlyCents) ? Math.max(0, monthlyCents) : 0;
   return SPONSOR_TIERS.find((t) => cents >= t.minCents).tier;
 }
 

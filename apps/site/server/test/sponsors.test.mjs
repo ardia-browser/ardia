@@ -728,3 +728,13 @@ test("R5: names carrying identifying numbers are refused", () => {
   ]) assert.equal(cleanSponsorName(raw), null, JSON.stringify(raw));
   for (const kept of ["Studio 54", "Team 2026", "Version 1.2 fans", "Apollo 11 Club", "Route 66 Studio 54"]) assert.equal(cleanSponsorName(kept), kept);
 });
+
+test("sponsorTier clamps negative and non-finite amounts to friend instead of throwing", () => {
+  assert.equal(sponsorTier(-1), "friend");
+  assert.equal(sponsorTier(-50_000), "friend");
+  assert.equal(sponsorTier(-Infinity), "friend");
+  assert.equal(sponsorTier(Number.NaN), "friend");
+  assert.equal(sponsorTier(0), "friend");
+  assert.equal(sponsorTier(5_000), "backer");
+  assert.equal(sponsorTier(50_000), "patron");
+});

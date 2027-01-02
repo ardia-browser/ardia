@@ -305,14 +305,6 @@ impl crate::coordinator::AppCoordinator {
     }
 }
 
-pub const CHROMIUM_FINDS_IN_LINUX_PAGES: &[&str] = &[
-    "findInPage",
-    "findNext",
-    "findPrevious",
-    "findAndReplace",
-    "useSelectionForFind",
-];
-
 pub const CHROMIUM_RUNS_ON_LINUX_PAGES: &[&str] = &[
     "print",
     "printWithSystemDialog",
@@ -322,9 +314,7 @@ pub const CHROMIUM_RUNS_ON_LINUX_PAGES: &[&str] = &[
 ];
 
 pub fn chromium_keeps_unhandled(command: &str, keys: &[String]) -> bool {
-    let its_own = CHROMIUM_FINDS_IN_LINUX_PAGES.contains(&command)
-        || CHROMIUM_RUNS_ON_LINUX_PAGES.contains(&command);
-    its_own
+    CHROMIUM_RUNS_ON_LINUX_PAGES.contains(&command)
         && ui::keybindings::page_keys::is_default_key_on(
             state::shortcuts::Platform::Linux,
             command,
@@ -390,15 +380,12 @@ mod tests {
     #[test]
     fn chromium_runs_its_own_commands_only_on_the_keys_it_knows() {
         let keeps = |command, keys: &str| chromium_keeps_unhandled(command, &[keys.to_owned()]);
-        for (command, keys) in [
-            ("print", "ctrl-p"),
-            ("findInPage", "ctrl-f"),
-            ("findNext", "f3"),
-            ("caretBrowsing", "f7"),
-        ] {
+        for (command, keys) in [("print", "ctrl-p"), ("caretBrowsing", "f7")] {
             assert!(keeps(command, keys), "{command}");
             assert!(!keeps(command, "ctrl-t"), "{command} moved to Ctrl+T");
         }
+        assert!(!keeps("findInPage", "ctrl-f"));
+        assert!(!keeps("findNext", "f3"));
         assert!(!keeps("reload", "ctrl-r"));
         assert!(!keeps("savePage", "ctrl-t"));
     }

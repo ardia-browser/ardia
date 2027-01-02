@@ -15,7 +15,7 @@ import { Ctx, wantsShow } from "./ctx.ts";
 import { whileInFront } from "../state/front.ts";
 import { TimedOut, within } from "../changes/observe.ts";
 import { register } from "./index.ts";
-import { need, normalizeUrl, parse } from "./parse.ts";
+import { normalizeUrl, parse } from "./parse.ts";
 import { openingTab } from "./opening.ts";
 import { leanOffNotice, pageModes } from "./setup.ts";
 
@@ -481,7 +481,7 @@ function pyRound(value: number): number {
 
 export async function cmdFrame(ctx: Ctx, argv: string[]): Promise<Result> {
   const [, args] = parse(argv);
-  need(args, 1, "frame <selector|@ref|name|url|main>");
+  if (args.length !== 1) throw new Usage("Usage: ardia browse frame <selector|@ref|name|url|main>");
   const state = ctx.state;
   let page = await state.page();
   await page.refreshFrames();
@@ -545,7 +545,9 @@ function noDialogShowing(error: unknown): boolean {
 export async function cmdDialog(ctx: Ctx, argv: string[]): Promise<Result> {
   const [, args] = parse(argv);
   const action = args[0] ?? "status";
-  if (action !== "status" && action !== "accept" && action !== "dismiss") throw new Usage("Usage: ardia browse dialog accept [text] | dismiss | status");
+  if ((action !== "status" && action !== "accept" && action !== "dismiss") || (action !== "accept" && args.length > 1)) {
+    throw new Usage("Usage: ardia browse dialog accept [text] | dismiss | status");
+  }
   const page = await ctx.state.page(null, true);
   const dialog = page.dialog;
   if (action === "status") {

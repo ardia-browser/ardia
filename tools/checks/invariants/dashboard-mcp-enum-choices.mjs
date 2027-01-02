@@ -215,20 +215,98 @@ function containsEnumMembershipCall(root) {
   return found;
 }
 
-function hasFailClosedExit(root) {
+function hasDirectFailClosedExit(stmt) {
+  if (!stmt) return false;
+  if (ts.isThrowStatement(stmt)) return true;
+  if (ts.isReturnStatement(stmt) && stmt.expression) {
+    const errProp = findProperty(stmt.expression, "isError");
+    return Boolean(errProp && unwrap(errProp.initializer).kind === ts.SyntaxKind.TrueKeyword);
+  }
+  if (ts.isBlock(stmt)) return stmt.statements.some(hasDirectFailClosedExit);
+  return false;
+}
+
+function hasEarlySkip(stmt) {
+  if (!stmt) return false;
+  if (ts.isContinueStatement(stmt) || ts.isReturnStatement(stmt)) return true;
+  if (ts.isBlock(stmt)) {
+    return stmt.statements.some((inner) => ts.isContinueStatement(inner) || ts.isReturnStatement(inner));
+  }
+  return false;
+}
+
+function hasFollowingFailClosedExit(ifStmt) {
+  const parent = ifStmt.parent;
+  if (!parent || !Array.isArray(parent.statements)) return false;
+  const idx = parent.statements.indexOf(ifStmt);
+  if (idx < 0) return false;
+  return parent.statements.slice(idx + 1).some(hasDirectFailClosedExit);
+}
+
+function isNegatedExpr(node, matcher) {
+  const inner = unwrap(node);
+  if (!inner) return false;
+  if (ts.isPrefixUnaryExpression(inner) && inner.operator === ts.SyntaxKind.ExclamationToken) {
+    return matcher(inner.operand);
+  }
+  if (ts.isBinaryExpression(inner) && inner.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken) {
+    if (matcher(inner.left) && unwrap(inner.right).kind === ts.SyntaxKind.FalseKeyword) return true;
+    if (matcher(inner.right) && unwrap(inner.left).kind === ts.SyntaxKind.FalseKeyword) return true;
+  }
+  return false;
+}
+
+function isNonNullEnumMembershipCall(node) {
+  const inner = unwrap(node);
+  if (!isEnumMembershipCall(inner)) return false;
+  const firstArg = inner.arguments?.[0] ? unwrap(inner.arguments[0]) : null;
+  if (!firstArg) return false;
+  if (firstArg.kind === ts.SyntaxKind.NullKeyword) return false;
+  if (ts.isIdentifier(firstArg) && firstArg.text === "undefined") return false;
+  return true;
+}
+
+function isRequiredMembershipCall(node, aliases) {
+  const inner = unwrap(node);
+  if (!inner || !ts.isCallExpression(inner)) return false;
+  const name = calleeName(inner);
+  if (name !== "has" && name !== "includes") return false;
+  const expr = unwrap(inner.expression);
+  if (!expr || !ts.isPropertyAccessExpression(expr)) return false;
+  const target = unwrap(expr.expression);
+  if (ts.isIdentifier(target) && aliases.has(target.text)) return true;
+  return accessesNamedProp(target, "required");
+}
+
+function hasBranchWithExit(scope, matcher, invertPolarity) {
   let found = false;
-  eachNode(root, (node) => {
-    if (found) return;
-    if (ts.isThrowStatement(node)) {
+  eachNode(scope, (node) => {
+    if (found || !ts.isIfStatement(node)) return;
+    const terms = flattenAndTerms(node.expression);
+    const directMatch = invertPolarity
+      ? terms.some((term) => matcher(term))
+      : terms.some((term) => isNegatedExpr(term, matcher));
+    if (directMatch && hasDirectFailClosedExit(node.thenStatement)) {
       found = true;
       return;
     }
-    if (ts.isReturnStatement(node) && node.expression) {
-      const errProp = findProperty(node.expression, "isError");
-      if (errProp && unwrap(errProp.initializer).kind === ts.SyntaxKind.TrueKeyword) found = true;
+    const oppositeMatch = invertPolarity
+      ? terms.some((term) => isNegatedExpr(term, matcher))
+      : terms.some((term) => matcher(term));
+    if (oppositeMatch && (hasDirectFailClosedExit(node.elseStatement) || (hasEarlySkip(node.thenStatement) && hasFollowingFailClosedExit(node)))) {
+      found = true;
     }
   });
   return found;
+}
+
+function hasEnumFailClosedBranch(scope) {
+  return hasBranchWithExit(scope, isNonNullEnumMembershipCall, false);
+}
+
+function hasRequiredFailClosedBranch(scope, extraAliases = new Set()) {
+  const aliases = new Set([...extraAliases, ...collectRequiredAliases(scope, Infinity)]);
+  return hasBranchWithExit(scope, (term) => isRequiredMembershipCall(term, aliases), true);
 }
 
 function flattenAndTerms(node) {
@@ -279,28 +357,13 @@ function collectRequiredAliases(scope, limitPos) {
   return aliases;
 }
 
-function hasRequiredEnforcement(root, aliases = new Set()) {
-  if (hasRequiredCheck(root)) return true;
-  let found = false;
-  eachNode(root, (node) => {
-    if (found || !ts.isCallExpression(node)) return;
-    const name = calleeName(node);
-    if (name !== "has" && name !== "includes") return;
-    const expr = unwrap(node.expression);
-    if (expr && ts.isPropertyAccessExpression(expr) && ts.isIdentifier(unwrap(expr.expression)) && aliases.has(unwrap(expr.expression).text)) {
-      found = true;
-    }
-  });
-  return found;
-}
-
 function checkValidatorScope(scope, label, requiredAliases = new Set()) {
   const issues = [];
   if (!accessesNamedProp(scope, "properties")) issues.push(`${label} does not read tool.inputSchema.properties`);
   if (!accessesNamedProp(scope, "enum")) issues.push(`${label} does not read spec.enum`);
   if (!hasMembershipCall(scope) || !containsEnumMembershipCall(scope)) issues.push(`${label} does not check enum membership with includes/has`);
-  if (!hasFailClosedExit(scope)) issues.push(`${label} does not fail closed on invalid enum values`);
-  if (!hasRequiredEnforcement(scope, requiredAliases)) issues.push(`${label} does not enforce required enum parameters`);
+  if (!hasEnumFailClosedBranch(scope)) issues.push(`${label} enum-membership rejection branch does not fail closed`);
+  if (!hasRequiredFailClosedBranch(scope, requiredAliases)) issues.push(`${label} missing-required rejection branch does not fail closed`);
   if (hasBareTruthinessGuard(scope)) issues.push(`${label} gates enum validation on bare truthiness, skipping empty/falsy values`);
   return issues;
 }
@@ -313,60 +376,90 @@ function hasStatementBefore(scope, limitPos, predicate) {
   return found;
 }
 
-function mcpEnumChoiceViolations(source, filePath = DASHBOARD_MCP) {
-  const sourceFile = ts.createSourceFile(filePath, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-  const enums = collectEnumProperties(sourceFile);
-  const dispatch = findToolsCallDispatch(sourceFile);
-  if (enums.length === 0) return [];
+function mcpModuleEnumChoiceViolations(entries, moduleLabel = DASHBOARD_MCP) {
+  const parsed = entries.map(({ path, source }) => {
+    const sourceFile = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    return {
+      path,
+      sourceFile,
+      enums: collectEnumProperties(sourceFile),
+      dispatch: findToolsCallDispatch(sourceFile),
+      funcs: collectFunctions(sourceFile),
+    };
+  });
+  const allEnums = parsed.flatMap((entry) => entry.enums.map((item) => ({ ...item, path: entry.path })));
+  if (allEnums.length === 0) return [];
   const issues = [];
-  if (filePath === DASHBOARD_MCP) {
-    for (const entry of enums) {
-      if (entry.propName === "range" && !isRangesExpression(entry.enumNode)) {
-        issues.push(`${entry.toolName}.${entry.propName} must derive its enum from RANGES`);
-      }
+  for (const entry of allEnums) {
+    if (entry.path === DASHBOARD_MCP && entry.propName === "range" && !isRangesExpression(entry.enumNode)) {
+      issues.push(`${entry.toolName}.${entry.propName} must derive its enum from RANGES`);
     }
   }
-  if (!dispatch) {
-    issues.push(`${filePath} declares inputSchema enum choices without a tools/call dispatch handler`);
+  const dispatches = parsed.filter((entry) => entry.dispatch);
+  if (dispatches.length === 0) {
+    issues.push(`${moduleLabel} declares inputSchema enum choices without a tools/call dispatch handler`);
     return issues;
   }
-  const execCall = findExecutionCall(dispatch);
-  if (!execCall) {
-    issues.push(`${filePath} tools/call dispatch does not contain a tool execution call`);
-    return issues;
+  const moduleFuncs = new Map();
+  for (const entry of parsed) {
+    for (const [name, body] of entry.funcs) {
+      if (!moduleFuncs.has(name)) moduleFuncs.set(name, body);
+    }
   }
-  if (!hasArrayIsArrayBefore(dispatch, execCall.pos)) {
-    issues.push(`${filePath} tools/call must reject array arguments before tool execution`);
-  }
-  const funcs = collectFunctions(sourceFile);
-  const calledHelpers = [];
-  hasStatementBefore(dispatch, execCall.pos, (node) => {
-    if (ts.isCallExpression(node)) {
-      const name = calleeName(node);
-      if (name && funcs.has(name) && name !== "callTool" && name !== "runTool") {
-        calledHelpers.push({ name, body: funcs.get(name) });
+  for (const { path, dispatch, funcs } of dispatches) {
+    let handlerScope = dispatch;
+    let execCall = findExecutionCall(handlerScope);
+    if (!execCall) {
+      issues.push(`${path} tools/call dispatch does not contain a tool execution call`);
+      continue;
+    }
+    if (calleeName(execCall) === "callTool" && funcs.has("callTool")) {
+      const delegated = funcs.get("callTool");
+      const nestedExec = findExecutionCall(delegated);
+      if (nestedExec) {
+        handlerScope = delegated;
+        execCall = nestedExec;
       }
     }
-    return false;
-  });
-  const helperValidator = calledHelpers.find(({ body }) => accessesNamedProp(body, "enum") && accessesNamedProp(body, "properties"));
-  if (helperValidator) {
-    return [...issues, ...checkValidatorScope(helperValidator.body, `${filePath} ${helperValidator.name}`)];
-  }
-  const beforeExecNodes = [];
-  eachNode(dispatch, (node) => {
-    if (node.pos < execCall.pos && (ts.isForOfStatement(node) || ts.isForStatement(node) || ts.isIfStatement(node))) {
-      if (accessesNamedProp(node, "properties") && accessesNamedProp(node, "enum")) {
-        beforeExecNodes.push(node);
-      }
+    if (!hasArrayIsArrayBefore(handlerScope, execCall.pos)) {
+      issues.push(`${path} tools/call must reject array arguments before tool execution`);
     }
-  });
-  if (beforeExecNodes.length > 0) {
-    const requiredAliases = collectRequiredAliases(dispatch, execCall.pos);
-    return [...issues, ...checkValidatorScope(beforeExecNodes[0], `${filePath} inline tools/call validator`, requiredAliases)];
+    const calledHelpers = [];
+    hasStatementBefore(handlerScope, execCall.pos, (node) => {
+      if (ts.isCallExpression(node)) {
+        const name = calleeName(node);
+        const body = name ? (funcs.get(name) ?? moduleFuncs.get(name)) : null;
+        if (name && body && name !== "callTool" && name !== "runTool") {
+          calledHelpers.push({ name, body });
+        }
+      }
+      return false;
+    });
+    const requiredAliases = collectRequiredAliases(handlerScope, execCall.pos);
+    const helperValidator = calledHelpers.find(({ body }) => accessesNamedProp(body, "enum") && accessesNamedProp(body, "properties"));
+    if (helperValidator) {
+      issues.push(...checkValidatorScope(helperValidator.body, `${path} ${helperValidator.name}`, requiredAliases));
+      continue;
+    }
+    const beforeExecNodes = [];
+    eachNode(handlerScope, (node) => {
+      if (node.pos < execCall.pos && (ts.isForOfStatement(node) || ts.isForStatement(node) || ts.isIfStatement(node))) {
+        if (accessesNamedProp(node, "properties") && accessesNamedProp(node, "enum")) {
+          beforeExecNodes.push(node);
+        }
+      }
+    });
+    if (beforeExecNodes.length > 0) {
+      issues.push(...checkValidatorScope(beforeExecNodes[0], `${path} inline tools/call validator`, requiredAliases));
+      continue;
+    }
+    issues.push(`${path} tools/call dispatches tools with enum schemas without validating choices before execution`);
   }
-  issues.push(`${filePath} tools/call dispatches tools with enum schemas without validating choices before execution`);
   return issues;
+}
+
+function mcpEnumChoiceViolations(source, filePath = DASHBOARD_MCP) {
+  return mcpModuleEnumChoiceViolations([{ path: filePath, source }], filePath);
 }
 
 function repoMcpFiles(dir) {
@@ -382,16 +475,9 @@ test("dashboard and CLI MCP servers validate every declared enum choice before t
   );
   assert.deepEqual(mcpEnumChoiceViolations(dashboardSource, DASHBOARD_MCP), []);
 
-  const scannedDirs = ["apps/dashboard/src/server", "plugins/cli/ts/src/mcp"];
-  for (const dir of scannedDirs) {
-    for (const path of repoMcpFiles(dir)) {
-      if (path === DASHBOARD_MCP) continue;
-      const source = read(path);
-      const sf = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-      if (collectEnumProperties(sf).length > 0) {
-        assert.deepEqual(mcpEnumChoiceViolations(source, path), [], path);
-      }
-    }
+  for (const dir of ["apps/dashboard/src/server", "plugins/cli/ts/src/mcp"]) {
+    const entries = repoMcpFiles(dir).map((path) => ({ path, source: read(path) }));
+    assert.deepEqual(mcpModuleEnumChoiceViolations(entries, dir), [], dir);
   }
 });
 
@@ -435,9 +521,26 @@ async function dispatch(method: string) { if (method === "tools/call") return ca
   assert.notEqual(afterCall, current);
   assert.ok(mcpEnumChoiceViolations(afterCall, DASHBOARD_MCP).some((msg) => msg.includes("without validating")));
 
-  const droppedThrow = current.replace('if (!spec.enum.includes(value)) {\n      throw new Error(`${key} must be one of: ${spec.enum.join(", ")}`);\n    }', "if (!spec.enum.includes(value)) {\n      void key;\n    }").replace('if (required.has(key)) throw new Error(`${key} must be one of: ${spec.enum.join(", ")}`);', "if (required.has(key)) continue;");
-  assert.notEqual(droppedThrow, current);
-  assert.ok(mcpEnumChoiceViolations(droppedThrow, DASHBOARD_MCP).some((msg) => msg.includes("fail closed")));
+  const droppedInvalidChoiceThrow = current.replace(
+    'if (!spec.enum.includes(value)) {\n      throw new Error(`${key} must be one of: ${spec.enum.join(", ")}`);\n    }',
+    "if (!spec.enum.includes(value)) {\n      void key;\n    }",
+  );
+  assert.notEqual(droppedInvalidChoiceThrow, current);
+  assert.ok(mcpEnumChoiceViolations(droppedInvalidChoiceThrow, DASHBOARD_MCP).some((msg) => msg.includes("enum-membership rejection branch")));
+
+  const droppedRequiredBranch = current.replace(
+    '      if (required.has(key)) throw new Error(`${key} must be one of: ${spec.enum.join(", ")}`);\n',
+    "",
+  );
+  assert.notEqual(droppedRequiredBranch, current);
+  assert.ok(mcpEnumChoiceViolations(droppedRequiredBranch, DASHBOARD_MCP).some((msg) => msg.includes("missing-required rejection branch")));
+
+  const nonThrowingRequiredBranch = current.replace(
+    'if (required.has(key)) throw new Error(`${key} must be one of: ${spec.enum.join(", ")}`);',
+    "if (required.has(key)) continue;",
+  );
+  assert.notEqual(nonThrowingRequiredBranch, current);
+  assert.ok(mcpEnumChoiceViolations(nonThrowingRequiredBranch, DASHBOARD_MCP).some((msg) => msg.includes("missing-required rejection branch")));
 
   const truthyGuard = current.replace(
     "if (!spec.enum.includes(value)) {",
@@ -453,12 +556,6 @@ async function dispatch(method: string) { if (method === "tools/call") return ca
   assert.notEqual(truthyElementGuard, inlineValid);
   assert.ok(mcpEnumChoiceViolations(truthyElementGuard, "fixture.ts").some((msg) => msg.includes("bare truthiness")));
 
-  const droppedRequired = current
-    .replace('const required = new Set<string>("required" in tool.inputSchema ? tool.inputSchema.required : []);\n', "")
-    .replace("if (required.has(key)) throw new Error(`${key} must be one of: ${spec.enum.join(\", \")}`);\n", "");
-  assert.notEqual(droppedRequired, current);
-  assert.ok(mcpEnumChoiceViolations(droppedRequired, DASHBOARD_MCP).some((msg) => msg.includes("required")));
-
   const droppedArrayCheck = current.replace(
     "if (typeof rawArgs !== \"object\" || Array.isArray(rawArgs)) {",
     "if (typeof rawArgs !== \"object\") {",
@@ -472,4 +569,113 @@ async function dispatch(method: string) { if (method === "tools/call") return ca
   );
   assert.notEqual(hardcodedRange, current);
   assert.ok(mcpEnumChoiceViolations(hardcodedRange, DASHBOARD_MCP).some((msg) => msg.includes("RANGES")));
+
+  const splitTools = `export const TOOLS = [{ name: "t", inputSchema: { type: "object", properties: { mode: { type: "string", enum: ["a", "b"] } }, required: ["mode"] } }];
+export function validateEnumArgs(tool: { inputSchema: { properties: Record<string, { enum?: readonly unknown[] }>; required?: readonly string[] } }, args: Record<string, unknown>) {
+  const required = new Set<string>(tool.inputSchema.required ?? []);
+  for (const [key, spec] of Object.entries(tool.inputSchema.properties)) {
+    if (!spec.enum) continue;
+    const value = Object.hasOwn(args, key) ? args[key] : undefined;
+    if (value === undefined || value === null) {
+      if (required.has(key)) throw new Error("missing");
+      continue;
+    }
+    if (!spec.enum.includes(value)) throw new Error("bad");
+  }
+}`;
+  const splitServerHelper = `import { TOOLS, validateEnumArgs } from "./tools.ts";
+class Server {
+  dispatch(method: string, params: Record<string, unknown>) {
+    switch (method) {
+      case "tools/call":
+        return this.callTool(params);
+    }
+  }
+  callTool(params: Record<string, unknown>) {
+    const raw = params.arguments ?? {};
+    if (typeof raw !== "object" || Array.isArray(raw)) throw new Error("arguments must be an object");
+    const args = raw as Record<string, unknown>;
+    validateEnumArgs(TOOLS[0]!, args);
+    return this.runTool("t", args);
+  }
+  runTool(_name: string, _args: Record<string, unknown>) { return {}; }
+}`;
+  assert.deepEqual(
+    mcpModuleEnumChoiceViolations([
+      { path: "mcp/tools.ts", source: splitTools },
+      { path: "mcp/server.ts", source: splitServerHelper },
+    ], "mcp"),
+    [],
+  );
+
+  const splitServerInline = `import { TOOLS } from "./tools.ts";
+class Server {
+  dispatch(method: string, params: Record<string, unknown>) {
+    switch (method) {
+      case "tools/call":
+        return this.callTool(params);
+    }
+  }
+  callTool(params: Record<string, unknown>) {
+    const tool = TOOLS[0]!;
+    const raw = params.arguments ?? {};
+    if (typeof raw !== "object" || Array.isArray(raw)) throw new Error("arguments must be an object");
+    const args = raw as Record<string, unknown>;
+    const required = new Set<string>(tool.inputSchema.required ?? []);
+    for (const [key, spec] of Object.entries<{ enum?: readonly unknown[] }>(tool.inputSchema.properties)) {
+      if (!spec.enum) continue;
+      const value = Object.hasOwn(args, key) ? args[key] : undefined;
+      if (value === undefined || value === null) {
+        if (required.has(key)) throw new Error("missing");
+        continue;
+      }
+      if (!spec.enum.includes(value)) throw new Error("bad");
+    }
+    return this.runTool("t", args);
+  }
+  runTool(_name: string, _args: Record<string, unknown>) { return {}; }
+}`;
+  assert.deepEqual(
+    mcpModuleEnumChoiceViolations([
+      { path: "mcp/tools.ts", source: splitTools },
+      { path: "mcp/server.ts", source: splitServerInline },
+    ], "mcp"),
+    [],
+  );
+
+  const splitServerMissing = `class Server {
+  dispatch(method: string, params: Record<string, unknown>) {
+    switch (method) {
+      case "tools/call":
+        return this.callTool(params);
+    }
+  }
+  callTool(params: Record<string, unknown>) {
+    const raw = params.arguments ?? {};
+    if (typeof raw !== "object" || Array.isArray(raw)) throw new Error("arguments must be an object");
+    return this.runTool("t", raw as Record<string, unknown>);
+  }
+  runTool(_name: string, _args: Record<string, unknown>) { return {}; }
+}`;
+  assert.ok(
+    mcpModuleEnumChoiceViolations([
+      { path: "mcp/tools.ts", source: splitTools },
+      { path: "mcp/server.ts", source: splitServerMissing },
+    ], "mcp").some((msg) => msg.includes("without validating")),
+  );
+
+  const cliToolsPath = "plugins/cli/ts/src/mcp/tools.ts";
+  const cliServerPath = "plugins/cli/ts/src/mcp/server.ts";
+  const cliToolsSource = read(cliToolsPath);
+  const mutatedCliTools = cliToolsSource.replace(
+    'reset: { type: "boolean", description: "Fresh state" },',
+    'reset: { type: "boolean", description: "Fresh state" },\n        mode: { type: "string", enum: ["fast", "full"] },',
+  );
+  assert.notEqual(mutatedCliTools, cliToolsSource);
+  assert.ok(
+    mcpModuleEnumChoiceViolations([
+      { path: cliToolsPath, source: mutatedCliTools },
+      { path: cliServerPath, source: read(cliServerPath) },
+    ], "plugins/cli/ts/src/mcp").some((msg) => msg.includes("without validating")),
+  );
 });

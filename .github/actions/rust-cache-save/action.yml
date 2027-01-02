@@ -94,7 +94,7 @@ runs:
         if command -v zstd >/dev/null 2>&1; then
           bin="$RUNNER_TEMP/cargo-cache-zstd"
           mkdir -p "$bin"
-          printf '%s\n' '#!/bin/bash' 'exec zstd -T0 -1 --long=27 "$@"' > "$bin/zstdmt"
+          printf '%s\n' '#!/bin/bash' 'exec zstd -T0 -1 --long=27 --zstd=ldmHashRateLog=12 "$@"' > "$bin/zstdmt"
           chmod +x "$bin/zstdmt"
           echo "$bin" >> "$GITHUB_PATH"
         fi

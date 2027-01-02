@@ -147,6 +147,14 @@ pub fn capture_exception(
     )
 }
 
+fn panic_module(file: &str) -> String {
+    file.rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(".rs")
+        .to_owned()
+}
+
 pub fn install_panic_hook() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -157,14 +165,7 @@ pub fn install_panic_hook() {
                 .map(|s| (*s).to_owned())
                 .or_else(|| info.payload().downcast_ref::<String>().cloned())
                 .unwrap_or_default();
-            let module = info.location().map(|l| {
-                l.file()
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or_default()
-                    .trim_end_matches(".rs")
-                    .to_owned()
-            });
+            let module = info.location().map(|l| panic_module(l.file()));
             let entry = Exception {
                 kind: "panic".into(),
                 value: message,
@@ -187,4 +188,18 @@ pub fn install_panic_hook() {
         }
         previous(info);
     }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn panic_modules_match_across_path_separators() {
+        assert_eq!(panic_module("crates/ardia-ui/src/live/card.rs"), "card");
+        assert_eq!(panic_module(r"crates\ardia-ui\src\live\card.rs"), "card");
+        assert_eq!(panic_module(r"crates\ardia-ui/src\live/card.rs"), "card");
+        assert_eq!(panic_module("card.rs"), "card");
+        assert_eq!(panic_module(""), "");
+    }
 }

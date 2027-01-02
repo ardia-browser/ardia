@@ -40,6 +40,8 @@ errors, iOS 26 minimum, iPhone only.
     An alert or a confirmation dialog goes in `.asks { $0.alert(…) }`. It hangs the dialog on a clear view without the
     Space's tint, which iOS would use for the buttons' text (1.0 to 1 in dark mode over a light page, #17731).
   - `ArdiaShell`: `AppModel`, routes, the root view, toasts, link intake and the `CoreServices` protocol.
+    `Resources/public_suffix_list.dat` is a byte-for-byte copy of Android's, so update both together. `SiteBlockers` asks
+    it before a stored site covers subdomains: an entry named `com` or `co.uk` stands only for itself and its `www.` (#21292).
   - `ArdiaSystem`: App Group paths, outbox, share sheet views, widgets data, Spotlight, quick actions and debug screens.
   - `ArdiaIntegration`: the intent router, app link signer, Spotlight tab indexer and quick actions wiring.
   - `ArdiaWeb`: `WebTab` (one WKWebView per tab), navigation policy, page scripts, downloads, passwords, reader,

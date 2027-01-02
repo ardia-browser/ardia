@@ -41,6 +41,10 @@ internal class PublicSuffixes private constructor(
         return labels[suffixLabel - 1]
     }
 
+    fun isSuffix(hashes: LongArray, index: Int, count: Int): Boolean =
+        index == count - 1 || rules.contains(hashes[index]) || wildcards.contains(hashes[index]) ||
+            (wildcards.contains(hashes[index + 1]) && !exceptions.contains(hashes[index]))
+
     fun registrableDomain(host: String): String {
         val chars = host.lowercase().toCharArray()
         val start = registrableStart(chars, 0, chars.size, IntArray(RequestContext.MAX_LABELS))

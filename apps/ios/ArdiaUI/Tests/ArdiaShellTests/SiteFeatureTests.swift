@@ -162,10 +162,26 @@ struct SiteStoreTests {
     #expect(SiteStore.normalize(" www.Example.org. ") == "example.org")
   }
 
-  @Test func namesSitesAsTheSharedCoreDoes() throws {
+  func sharedTable<Table: Decodable>(_ name: String) throws -> Table {
     let root = (0..<6).reduce(URL(fileURLWithPath: #filePath)) { url, _ in url.deletingLastPathComponent() }
-    let table = root.appending(path: "crates/browsing/tests/vectors/site-spellings.json")
-    let spellings = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: table))
+    return try JSONDecoder().decode(Table.self, from: Data(contentsOf: root.appending(path: "crates/browsing/tests/vectors/\(name).json")))
+  }
+
+  @Test func blockingIsOffOnlyForTheSiteItWasTurnedOffOn() throws {
+    let rows: [[String: [String]]] = try sharedTable("site-coverage")
+    #expect(rows.count > 8)
+    for row in rows {
+      let (off, on) = (try #require(row["off"]), try #require(row["on"]))
+      for stored in try #require(row["stored"]) {
+        for host in off { #expect(!SiteBlockers(host: host, trustedHosts: [stored]).enabled, "\(stored) \(host)") }
+        for host in on { #expect(SiteBlockers(host: host, trustedHosts: [stored]).enabled, "\(stored) \(host)") }
+        #expect(SiteBlockers.setting(true, for: off[0], in: [stored, "b.example"]) == ["b.example"])
+      }
+    }
+  }
+
+  @Test func namesSitesAsTheSharedCoreDoes() throws {
+    let spellings: [String: String] = try sharedTable("site-spellings")
     #expect(spellings.count > 15)
     for (host, site) in spellings { #expect(SiteStore.normalize(host) == site, "\(host)") }
   }

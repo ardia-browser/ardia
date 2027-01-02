@@ -33,6 +33,7 @@ tasks.withType<Test>().configureEach {
         repository.resolve("tools/checks/security/hostile-inputs.mjs"),
         repository.resolve("crates/mobile-sync/tests/vectors/pure.json"),
         repository.resolve("crates/browsing/tests/vectors/site-spellings.json"),
+        repository.resolve("crates/browsing/tests/vectors/site-coverage.json"),
     ).withPropertyName("sharedTestSources").withPathSensitivity(PathSensitivity.RELATIVE)
     doFirst { systemProperty("robolectric.dependency.dir", stageRobolectricImages.get().destinationDir.path) }
 }

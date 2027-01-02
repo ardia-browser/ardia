@@ -135,7 +135,7 @@ class ContentBlocker(
         if (!context.loadRequest(requestUrl)) return false
         context.loadPage(pageUrl, isMainFrame)
         val snapshot = settings.snapshot
-        if (context.pageKnown && snapshot.isExempt(context.pageSuffixHashes, context.pageSuffixCount, isPrivate)) return false
+        if (context.pageKnown && snapshot.isExempt(context, isPrivate)) return false
         context.categoryMask = snapshot.categoryMask
         context.type = type ?: context.inferType(isMainFrame, accept)
         return engine.blocks(context)
@@ -188,7 +188,7 @@ class ContentBlocker(
         context.loadHost(host)
         if (!context.pageKnown) return null
         val snapshot = settings.snapshot
-        if (snapshot.isExempt(context.pageSuffixHashes, context.pageSuffixCount, isPrivate)) return null
+        if (snapshot.isExempt(context, isPrivate)) return null
         context.categoryMask = snapshot.categoryMask
         return context
     }

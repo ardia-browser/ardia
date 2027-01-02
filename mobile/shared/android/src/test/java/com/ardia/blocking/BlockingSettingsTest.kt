@@ -1,6 +1,7 @@
 package com.ardia.blocking
 
 import java.io.File
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -28,10 +29,34 @@ class BlockingSettingsTest {
         assertFalse(BlockingSettings(store).isExempt("news.example.com"))
     }
 
+    private fun sharedTable(name: String): String =
+        File(System.getProperty("ardia.phonePackage"), "../../crates/browsing/tests/vectors/$name.json").readText()
+
+    @Test
+    fun blockingIsOffOnlyForTheSiteItWasTurnedOffOn() {
+        fun JSONObject.hosts(key: String) = getJSONArray(key).let { list -> List(list.length(), list::getString) }
+        val rows = JSONArray(sharedTable("site-coverage"))
+        assertTrue(rows.length() > 8)
+        for (row in List(rows.length(), rows::getJSONObject)) for (stored in row.hosts("stored")) for (isPrivate in listOf(false, true)) {
+            val store = InMemoryBlockingStore()
+            if (!isPrivate) store.setStrings(BlockingSettings.KEY_EXEMPT, listOf(stored))
+            val settings = BlockingSettings(store)
+            if (isPrivate) settings.setExempt(stored, exempt = true, isPrivate = true)
+            fun check(host: String, exempt: Boolean) {
+                val page = RequestContext().apply { loadHost(host) }
+                assertEquals("$stored $host", exempt, settings.isExempt(host, isPrivate))
+                assertEquals("$stored $host as a page", exempt, settings.snapshot.isExempt(page, isPrivate))
+            }
+            row.hosts("off").forEach { check(it, exempt = true) }
+            row.hosts("on").forEach { check(it, exempt = false) }
+            settings.setExempt(row.hosts("off").first(), exempt = false, isPrivate)
+            row.hosts("off").forEach { check(it, exempt = false) }
+        }
+    }
+
     @Test
     fun hostsNameSitesAsTheSharedCoreDoes() {
-        val table = File(System.getProperty("ardia.phonePackage"), "../../crates/browsing/tests/vectors/site-spellings.json")
-        val spellings = JSONObject(table.readText())
+        val spellings = JSONObject(sharedTable("site-spellings"))
         val sites = spellings.keys().asSequence().associateWith(spellings::getString).filterValues { it.isNotEmpty() }
         assertTrue(sites.size > 10)
         for ((host, site) in sites) assertEquals(host, site, BlockingSettings.normalize(host))

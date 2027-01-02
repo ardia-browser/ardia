@@ -12,7 +12,7 @@ nonisolated public struct SiteBlockers {
       let parent = SiteStore.normalize(trusted)
       guard !parent.isEmpty else { continue }
       if key == parent { direct = true }
-      if key.hasSuffix("." + parent) {
+      if key.hasSuffix("." + parent), !PublicSuffixes.contains(parent) || key.hasSuffix(".www." + parent) {
         inherited = true
         break
       }

@@ -44,12 +44,39 @@ For NixOS:
 })
 ```
 
-For Home Manager:
+For Home Manager (using the `programs.ardia` module):
+
+```nix
+{ inputs, ... }:
+{
+  imports = [ inputs.ardia.homeManagerModules.default ];
+
+  programs.ardia = {
+    enable = true;
+    defaultBrowser = true;
+    # channel = "nightly";
+    # commandLineArgs = [ "--ozone-platform=x11" ];
+    # theme = "nord";
+    # settings = { tabLayout = "sidebar"; };
+  };
+}
+```
+
+Or add the package directly to `home.packages`:
 
 ```nix
 ({ pkgs, ... }: {
   home.packages = [ ardia.packages.${pkgs.stdenv.hostPlatform.system}.default ];
 })
+```
+
+You can also use the Nixpkgs overlay (`overlays.default`, which adds `pkgs.ardia` and `pkgs.ardia-nightly`):
+
+```nix
+{
+  nixpkgs.overlays = [ ardia.overlays.default ];
+  environment.systemPackages = [ pkgs.ardia ];
+}
 ```
 
 For Nightly, replace `.default` with `.nightly` in either example.
@@ -89,7 +116,7 @@ channel, change the Nix output and restart Ardia after rebuilding.
   for Stable or `nix run --refresh "github:ardia-browser/ardia?dir=packaging/nix#nightly"` for Nightly.
 
 For maintainers, the post-publish command
-`.agents/skills/release/scripts/site-version.mjs <version>` updates
+`scripts/release/site-version.mjs <version>` updates
 the matching channel's pin from the SHA-256 of the published Linux x64 and ARM64
 tarballs. A stable release also moves the nightly pin, unless that is on a newer nightly.
 A release without the x64 tarball leaves the pins unchanged, and one without

@@ -46,7 +46,7 @@ bool HiddenPictureInPictureBlocked(content::WebContents* contents,
       }
     }
   }
-  if (contents->GetVisibility() != content::Visibility::HIDDEN) {
+  if (contents->GetVisibility() == content::Visibility::VISIBLE) {
     return false;
   }
   if (g_ardia_auto_picture_in_picture_off) {

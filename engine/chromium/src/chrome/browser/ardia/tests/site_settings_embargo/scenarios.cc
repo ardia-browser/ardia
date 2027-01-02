@@ -242,7 +242,7 @@ void HiddenPageRequestsRespectTheBlock() {
               if (expired) base::TimeTicks::Advance(blink::kActivationLifespan);
               if (changed == 1) tab.frame = &other;
               if (changed == 2) original.CommitNewDocument();
-              const bool deny = visibility == Visibility::HIDDEN &&
+              const bool deny = visibility != Visibility::VISIBLE &&
                                 (g_ardia_auto_picture_in_picture_off || (blocked && same_site));
               const bool manual = requested && !expired && changed == 0;
               Expect(ardia::ShouldBlockHiddenPictureInPicture(&tab) == (deny && !manual), "peek", target);

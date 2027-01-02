@@ -59,6 +59,17 @@ test("auto PiP domain block and hidden-page guard stay wired across all desktop 
   );
 
   const autoPip = read("engine/chromium/src/chrome/browser/ardia/ac_auto_pip.cc");
+  const hiddenCheck = cppFunction(autoPip, "bool HiddenPictureInPictureBlocked(");
+  assert.match(
+    hiddenCheck,
+    /contents->GetVisibility\(\) == content::Visibility::VISIBLE/,
+    "HiddenPictureInPictureBlocked must guard both HIDDEN and OCCLUDED tabs by allowing only VISIBLE",
+  );
+  assert.doesNotMatch(
+    hiddenCheck,
+    /contents->GetVisibility\(\) != content::Visibility::HIDDEN/,
+    "HiddenPictureInPictureBlocked must not skip OCCLUDED tabs",
+  );
   assert.match(
     cppFunction(autoPip, "bool ShouldBlockHiddenPictureInPicture("),
     /return HiddenPictureInPictureBlocked\(contents, false\);/,

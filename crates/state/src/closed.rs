@@ -181,6 +181,12 @@ pub struct ClosedWindowFrame {
         deserialize_with = "json::lenient"
     )]
     pub emptied_profiles: Vec<crate::windows::EmptiedProfile>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "json::lenient_option"
+    )]
+    pub docks: Option<Box<crate::docks::Docks>>,
     #[serde(flatten)]
     pub extra: Fields,
 }

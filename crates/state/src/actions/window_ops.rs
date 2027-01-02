@@ -306,6 +306,7 @@ impl Tx<'_> {
                 auto_hide_tabs: w.auto_hide_tabs,
                 profiles_left_at: w.profiles_left_at.clone(),
                 emptied_profiles: w.emptied_profiles.clone(),
+                docks: (!w.docks.is_empty()).then(|| Box::new(w.docks.clone())),
                 extra: Default::default(),
             },
             tabs: regular

@@ -590,6 +590,9 @@ impl Tx<'_> {
         w.auto_hide_tabs = entry.window.auto_hide_tabs;
         w.profiles_left_at = entry.window.profiles_left_at.clone();
         w.emptied_profiles = entry.window.emptied_profiles.clone();
+        if let Some(docks) = &entry.window.docks {
+            w.docks.clone_from(docks);
+        }
         let mut made = Vec::with_capacity(entry.tabs.len());
         let tabs = Arc::make_mut(&mut self.s.tabs);
         for closed in &entry.tabs {

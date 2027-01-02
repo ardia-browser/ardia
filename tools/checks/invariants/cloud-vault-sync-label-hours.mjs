@@ -40,68 +40,136 @@ function staticString(node) {
   return expr && (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr)) ? expr.text : null;
 }
 
-function numericValue(node) {
+function numericValue(node, numConsts) {
   const expr = unwrap(node);
-  return expr && ts.isNumericLiteral(expr) ? Number(expr.text) : null;
+  if (!expr) return null;
+  if (ts.isNumericLiteral(expr)) return Number(expr.text);
+  if (ts.isIdentifier(expr) && numConsts?.has(expr.text)) return numConsts.get(expr.text);
+  if (ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.AsteriskToken) {
+    const left = numericValue(expr.left, numConsts);
+    const right = numericValue(expr.right, numConsts);
+    if (left !== null && right !== null) return left * right;
+  }
+  return null;
 }
 
-function containsLiteralText(node, needle) {
-  let found = false;
-  visit(node, (child) => {
-    if (
-      (ts.isStringLiteral(child) ||
-        ts.isNoSubstitutionTemplateLiteral(child) ||
-        ts.isTemplateHead(child) ||
-        ts.isTemplateMiddle(child) ||
-        ts.isTemplateTail(child)) &&
-      child.text.includes(needle)
-    ) {
-      found = true;
-    }
-  });
-  return found;
+function isConstDecl(decl) {
+  return Boolean(decl.parent && ts.isVariableDeclarationList(decl.parent) && (decl.parent.flags & ts.NodeFlags.Const) !== 0);
 }
 
-function isWholeDiv60(node, wholeHourVars) {
+function isMathCall(node, ...names) {
   const expr = unwrap(node);
-  if (!expr) return false;
-  if (ts.isIdentifier(expr) && wholeHourVars.has(expr.text)) return true;
-  if (!ts.isCallExpression(expr) || expr.arguments.length !== 1) return false;
+  if (!expr || !ts.isCallExpression(expr)) return false;
   const callee = unwrap(expr.expression);
   if (!callee || !ts.isPropertyAccessExpression(callee)) return false;
   const owner = unwrap(callee.expression);
-  if (!owner || !ts.isIdentifier(owner) || owner.text !== "Math") return false;
-  if (callee.name.text !== "floor" && callee.name.text !== "trunc") return false;
+  return Boolean(owner && ts.isIdentifier(owner) && owner.text === "Math" && names.includes(callee.name.text));
+}
+
+function collectNumericConsts(sf, fnBody) {
+  const numConsts = new Map();
+  const record = (decl) => {
+    if (!isConstDecl(decl) || !ts.isIdentifier(decl.name) || !decl.initializer) return;
+    const value = numericValue(decl.initializer, numConsts);
+    if (value !== null) numConsts.set(decl.name.text, value);
+  };
+  for (const stmt of sf.statements) {
+    if (!ts.isVariableStatement(stmt)) continue;
+    for (const decl of stmt.declarationList.declarations) record(decl);
+  }
+  visit(fnBody, (node) => {
+    if (ts.isVariableDeclaration(node)) record(node);
+  });
+  return numConsts;
+}
+
+function isLastSyncExpr(node, lastSyncParam) {
+  const expr = unwrap(node);
+  if (!expr) return false;
+  if (ts.isIdentifier(expr) && expr.text === lastSyncParam) return true;
+  return Boolean(
+    ts.isBinaryExpression(expr) &&
+      expr.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken &&
+      isLastSyncExpr(expr.left, lastSyncParam),
+  );
+}
+
+function isTimeDiff(node, ctx) {
+  const expr = unwrap(node);
+  if (!expr) return false;
+  if (ts.isIdentifier(expr) && ctx.diffVars.has(expr.text)) return true;
+  if (ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.MinusToken) {
+    const left = unwrap(expr.left);
+    return Boolean(left && ts.isIdentifier(left) && left.text === ctx.nowParam && isLastSyncExpr(expr.right, ctx.lastSyncParam));
+  }
+  if (isMathCall(expr, "max") && expr.arguments.length === 2) {
+    return (
+      (numericValue(expr.arguments[0], ctx.numConsts) === 0 && isTimeDiff(expr.arguments[1], ctx)) ||
+      (numericValue(expr.arguments[1], ctx.numConsts) === 0 && isTimeDiff(expr.arguments[0], ctx))
+    );
+  }
+  return false;
+}
+
+function isElapsedMinutesExpr(node, ctx) {
+  const expr = unwrap(node);
+  if (!expr) return false;
+  if (ts.isIdentifier(expr) && ctx.minuteVars.has(expr.text)) return true;
+  const ratio = isMathCall(expr, "floor", "trunc") && expr.arguments.length === 1 ? unwrap(expr.arguments[0]) : expr;
+  return Boolean(
+    ratio &&
+      ts.isBinaryExpression(ratio) &&
+      ratio.operatorToken.kind === ts.SyntaxKind.SlashToken &&
+      isTimeDiff(ratio.left, ctx) &&
+      numericValue(ratio.right, ctx.numConsts) === 60_000,
+  );
+}
+
+function isWholeDiv60(node, ctx) {
+  const expr = unwrap(node);
+  if (!expr) return false;
+  if (ts.isIdentifier(expr) && ctx.wholeHourVars.has(expr.text)) return true;
+  if (!isMathCall(expr, "floor", "trunc") || expr.arguments.length !== 1) return false;
   const arg = unwrap(expr.arguments[0]);
   return Boolean(
     arg &&
       ts.isBinaryExpression(arg) &&
       arg.operatorToken.kind === ts.SyntaxKind.SlashToken &&
-      numericValue(arg.right) === 60,
+      isElapsedMinutesExpr(arg.left, ctx) &&
+      numericValue(arg.right, ctx.numConsts) === 60,
   );
 }
 
-function collectWholeHourVars(body) {
-  const vars = new Set();
-  visit(body, (node) => {
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer && isWholeDiv60(node.initializer, vars)) {
-      vars.add(node.name.text);
-    }
+function collectElapsedBindings(sf, fn) {
+  if (fn.parameters.length < 3 || !ts.isIdentifier(fn.parameters[0].name) || !ts.isIdentifier(fn.parameters[2].name)) {
+    return null;
+  }
+  const ctx = {
+    lastSyncParam: fn.parameters[0].name.text,
+    nowParam: fn.parameters[2].name.text,
+    numConsts: collectNumericConsts(sf, fn.body),
+    diffVars: new Set(),
+    minuteVars: new Set(),
+    wholeHourVars: new Set(),
+  };
+  visit(fn.body, (node) => {
+    if (!ts.isVariableDeclaration(node) || !isConstDecl(node) || !ts.isIdentifier(node.name) || !node.initializer) return;
+    if (isTimeDiff(node.initializer, ctx)) ctx.diffVars.add(node.name.text);
+    else if (isElapsedMinutesExpr(node.initializer, ctx)) ctx.minuteVars.add(node.name.text);
+    else if (isWholeDiv60(node.initializer, ctx)) ctx.wholeHourVars.add(node.name.text);
   });
-  return vars;
+  return ctx;
 }
 
-function justNowCondition(node) {
+function justNowCondition(node, ctx) {
   const expr = unwrap(node);
   if (!expr || !ts.isBinaryExpression(expr)) return false;
   const op = expr.operatorToken.kind;
-  const left = numericValue(expr.left);
-  const right = numericValue(expr.right);
   return (
-    (op === ts.SyntaxKind.LessThanToken && right === 1) ||
-    (op === ts.SyntaxKind.GreaterThanToken && left === 1) ||
-    (op === ts.SyntaxKind.LessThanEqualsToken && right === 0) ||
-    (op === ts.SyntaxKind.GreaterThanEqualsToken && left === 0)
+    (op === ts.SyntaxKind.LessThanToken && isElapsedMinutesExpr(expr.left, ctx) && numericValue(expr.right, ctx.numConsts) === 1) ||
+    (op === ts.SyntaxKind.GreaterThanToken && numericValue(expr.left, ctx.numConsts) === 1 && isElapsedMinutesExpr(expr.right, ctx)) ||
+    (op === ts.SyntaxKind.LessThanEqualsToken && isElapsedMinutesExpr(expr.left, ctx) && numericValue(expr.right, ctx.numConsts) === 0) ||
+    (op === ts.SyntaxKind.GreaterThanEqualsToken && numericValue(expr.left, ctx.numConsts) === 0 && isElapsedMinutesExpr(expr.right, ctx))
   );
 }
 
@@ -121,16 +189,37 @@ function containsReturn(node) {
   return found;
 }
 
-function hourSplitCondition(node) {
+function containsLiteralText(node, needle) {
+  let found = false;
+  visit(node, (child) => {
+    if (
+      (ts.isStringLiteral(child) ||
+        ts.isNoSubstitutionTemplateLiteral(child) ||
+        ts.isTemplateHead(child) ||
+        ts.isTemplateMiddle(child) ||
+        ts.isTemplateTail(child)) &&
+      child.text.includes(needle)
+    ) {
+      found = true;
+    }
+  });
+  return found;
+}
+
+function hourSplitCondition(node, ctx) {
   const expr = unwrap(node);
   if (!expr || !ts.isBinaryExpression(expr)) return null;
   const op = expr.operatorToken.kind;
-  const left = numericValue(expr.left);
-  const right = numericValue(expr.right);
-  if ((op === ts.SyntaxKind.LessThanToken && right === 60) || (op === ts.SyntaxKind.GreaterThanToken && left === 60)) {
+  if (
+    (op === ts.SyntaxKind.LessThanToken && isElapsedMinutesExpr(expr.left, ctx) && numericValue(expr.right, ctx.numConsts) === 60) ||
+    (op === ts.SyntaxKind.GreaterThanToken && numericValue(expr.left, ctx.numConsts) === 60 && isElapsedMinutesExpr(expr.right, ctx))
+  ) {
     return "lt60";
   }
-  if ((op === ts.SyntaxKind.GreaterThanEqualsToken && right === 60) || (op === ts.SyntaxKind.LessThanEqualsToken && left === 60)) {
+  if (
+    (op === ts.SyntaxKind.GreaterThanEqualsToken && isElapsedMinutesExpr(expr.left, ctx) && numericValue(expr.right, ctx.numConsts) === 60) ||
+    (op === ts.SyntaxKind.LessThanEqualsToken && numericValue(expr.left, ctx.numConsts) === 60 && isElapsedMinutesExpr(expr.right, ctx))
+  ) {
     return "gte60";
   }
   return null;
@@ -140,27 +229,27 @@ function isMinBranch(node) {
   return containsLiteralText(node, " min ago") && !containsLiteralText(node, " hr ago");
 }
 
-function hasWholeHourSpan(node, wholeHourVars) {
+function hasWholeHourSpan(node, ctx) {
   let found = false;
   visit(node, (child) => {
     if (ts.isTemplateExpression(child)) {
       for (const span of child.templateSpans) {
-        if (isWholeDiv60(span.expression, wholeHourVars)) found = true;
+        if (isWholeDiv60(span.expression, ctx)) found = true;
       }
     } else if (ts.isBinaryExpression(child) && child.operatorToken.kind === ts.SyntaxKind.PlusToken) {
-      if (isWholeDiv60(child.left, wholeHourVars) || isWholeDiv60(child.right, wholeHourVars)) found = true;
+      if (isWholeDiv60(child.left, ctx) || isWholeDiv60(child.right, ctx)) found = true;
     }
   });
   return found;
 }
 
-function isHrBranch(node, wholeHourVars) {
-  return containsLiteralText(node, " hr ago") && !containsLiteralText(node, " min ago") && hasWholeHourSpan(node, wholeHourVars);
+function isHrBranch(node, ctx) {
+  return containsLiteralText(node, " hr ago") && !containsLiteralText(node, " min ago") && hasWholeHourSpan(node, ctx);
 }
 
-function hasValidBranchPair(kind, thenNode, elseNode, wholeHourVars) {
-  if (kind === "lt60") return isMinBranch(thenNode) && isHrBranch(elseNode, wholeHourVars);
-  if (kind === "gte60") return isHrBranch(thenNode, wholeHourVars) && isMinBranch(elseNode);
+function hasValidBranchPair(kind, thenNode, elseNode, ctx) {
+  if (kind === "lt60") return isMinBranch(thenNode) && isHrBranch(elseNode, ctx);
+  if (kind === "gte60") return isHrBranch(thenNode, ctx) && isMinBranch(elseNode);
   return false;
 }
 
@@ -179,32 +268,34 @@ function checkSyncLabel(source) {
   }
   if (!fn) return [`${MASK_FILE}: missing exported syncLabel function`];
 
-  const wholeHourVars = collectWholeHourVars(fn.body);
+  const ctx = collectElapsedBindings(sf, fn);
+  if (!ctx) return [`${MASK_FILE}: syncLabel must accept lastSyncAt and now parameters`];
+
   let hasJustNow = false;
   let hasHourSplit = false;
 
   visit(fn.body, (node) => {
-    if (ts.isIfStatement(node) && justNowCondition(node.expression)) {
+    if (ts.isIfStatement(node) && justNowCondition(node.expression, ctx)) {
       if (staticString(returnExprOf(node.thenStatement) ?? node) === "Synced just now") hasJustNow = true;
     }
     if (ts.isConditionalExpression(node)) {
-      if (justNowCondition(node.condition) && staticString(node.whenTrue) === "Synced just now") hasJustNow = true;
-      const kind = hourSplitCondition(node.condition);
-      if (kind && hasValidBranchPair(kind, node.whenTrue, node.whenFalse, wholeHourVars)) hasHourSplit = true;
+      if (justNowCondition(node.condition, ctx) && staticString(node.whenTrue) === "Synced just now") hasJustNow = true;
+      const kind = hourSplitCondition(node.condition, ctx);
+      if (kind && hasValidBranchPair(kind, node.whenTrue, node.whenFalse, ctx)) hasHourSplit = true;
     }
     if (ts.isIfStatement(node) && node.elseStatement) {
-      const kind = hourSplitCondition(node.expression);
-      if (kind && hasValidBranchPair(kind, node.thenStatement, node.elseStatement, wholeHourVars)) hasHourSplit = true;
+      const kind = hourSplitCondition(node.expression, ctx);
+      if (kind && hasValidBranchPair(kind, node.thenStatement, node.elseStatement, ctx)) hasHourSplit = true;
     }
     if (ts.isBlock(node)) {
       const stmts = node.statements;
       for (let i = 0; i < stmts.length - 1; i++) {
         const stmt = stmts[i];
         if (!ts.isIfStatement(stmt) || stmt.elseStatement || !containsReturn(stmt.thenStatement)) continue;
-        const kind = hourSplitCondition(stmt.expression);
+        const kind = hourSplitCondition(stmt.expression, ctx);
         if (!kind) continue;
         const rest = ts.factory.createBlock(stmts.slice(i + 1));
-        if (hasValidBranchPair(kind, stmt.thenStatement, rest, wholeHourVars)) hasHourSplit = true;
+        if (hasValidBranchPair(kind, stmt.thenStatement, rest, ctx)) hasHourSplit = true;
       }
     }
   });
@@ -259,8 +350,25 @@ test("cloud-vault syncLabel invariant accepts valid forms and rejects regression
       return \`Synced \${minutes} min ago\`;
     }
   `;
+  const validAlias = `
+    const MINUTE = 60_000;
+    export function syncLabel(lastSyncAt: number | null, pending: number, now: number): string {
+      if (pending > 0) return \`\${pending} change waiting to sync\`;
+      if (lastSyncAt === null) return "Not synced yet";
+      const diff = now - lastSyncAt;
+      const minutes = Math.floor(diff / MINUTE);
+      const elapsed = minutes;
+      if (elapsed < 1) return "Synced just now";
+      if (elapsed >= 60) {
+        const hours = Math.floor(elapsed / 60);
+        return \`Synced \${hours} hr ago\`;
+      }
+      return \`Synced \${elapsed} min ago\`;
+    }
+  `;
   assert.deepEqual(checkSyncLabel(validTernary), []);
   assert.deepEqual(checkSyncLabel(validEarlyReturn), []);
+  assert.deepEqual(checkSyncLabel(validAlias), []);
 
   const invalidFixtures = [
     `export function syncLabel(lastSyncAt: number | null, pending: number, now: number): string {
@@ -295,6 +403,28 @@ test("cloud-vault syncLabel invariant accepts valid forms and rejects regression
     `export function syncLabel(lastSyncAt: number | null, pending: number, now: number): string {
       const minutes = Math.floor((now - (lastSyncAt ?? now)) / 60_000);
       return minutes < 60 ? \`Synced \${minutes} min ago\` : \`Synced \${Math.floor(minutes / 60)} hr ago\`;
+    }`,
+    `export function syncLabel(lastSyncAt: number | null, pending: number, now: number): string {
+      const minutes = Math.floor((now - (lastSyncAt ?? now)) / 60_000);
+      if (minutes < 1) return "Synced just now";
+      return minutes < 60 ? \`Synced \${minutes} min ago\` : \`Synced \${Math.floor(pending / 60)} hr ago\`;
+    }`,
+    `export function syncLabel(lastSyncAt: number | null, pending: number, now: number): string {
+      const minutes = Math.floor((now - (lastSyncAt ?? now)) / 60_000);
+      if (minutes < 1) return "Synced just now";
+      if (pending >= 60) return \`Synced \${Math.floor(minutes / 60)} hr ago\`;
+      return \`Synced \${minutes} min ago\`;
+    }`,
+    `export function syncLabel(lastSyncAt: number | null, pending: number, now: number): string {
+      const minutes = Math.floor((now - (lastSyncAt ?? now)) / 60_000);
+      if (minutes < 1) return "Synced just now";
+      return pending < 60 ? \`Synced \${minutes} min ago\` : \`Synced \${Math.floor(minutes / 60)} hr ago\`;
+    }`,
+    `export function syncLabel(lastSyncAt: number | null, pending: number, now: number): string {
+      const minutes = Math.floor((now - (lastSyncAt ?? now)) / 60_000);
+      const wrong = pending;
+      if (minutes < 1) return "Synced just now";
+      return minutes < 60 ? \`Synced \${minutes} min ago\` : \`Synced \${Math.floor(wrong / 60)} hr ago\`;
     }`,
   ];
   for (const fixture of invalidFixtures) {

@@ -283,7 +283,7 @@ object DownloadRules {
         val fields = extended.split('\'', limit = 3)
         if (fields.size < 3) return null
         val charset = runCatching { java.nio.charset.Charset.forName(fields[0].trim()) }.getOrNull() ?: return null
-        return percentDecoded(fields[2], charset)?.trim()?.ifEmpty { null }
+        return BrowserUrl.percentDecoded(fields[2], charset)?.trim()?.ifEmpty { null }
     }
 
     private fun parameters(header: String): List<Pair<String, String>> {
@@ -321,12 +321,8 @@ object DownloadRules {
         val afterScheme = url.substringAfter("://", "")
         val path = afterScheme.substringAfter('/', "").substringBefore('?').substringBefore('#')
         val segment = path.trimEnd('/').substringAfterLast('/')
-        return percentDecoded(segment)?.trim()?.ifEmpty { null }
+        return BrowserUrl.percentDecoded(segment)?.trim()?.ifEmpty { null }
     }
-
-    private fun percentDecoded(value: String, charset: java.nio.charset.Charset = Charsets.UTF_8): String? = runCatching {
-        java.net.URLDecoder.decode(value.replace("+", "%2B"), charset.name())
-    }.getOrNull()
 
     private val commonExtensions = mapOf(
         "text/html" to "html",

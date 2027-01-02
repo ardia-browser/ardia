@@ -95,6 +95,17 @@ class ExternalLinksTest {
     }
 
     @Test
+    fun intentFallbacksKeepAPlusSign() {
+        fun fallback(encoded: String) =
+            ExternalLinks.parseIntent("intent://x#Intent;scheme=foo;S.browser_fallback_url=$encoded;end")!!.fallbackUrl
+        assertEquals("https://example.com/c++", fallback("https%3A%2F%2Fexample.com%2Fc++"))
+        assertEquals("https://example.com/c++", fallback("https%3A%2F%2Fexample.com%2Fc%2B%2B"))
+        assertEquals("https://example.com/?q=a+b", fallback("https%3A%2F%2Fexample.com%2F%3Fq%3Da+b"))
+        assertEquals("https://example.com/a b", fallback("https%3A%2F%2Fexample.com%2Fa%20b"))
+        assertNull(fallback("https%3A%2F%2Fexample.com%2F%zz"))
+    }
+
+    @Test
     fun intentFallbacksThatAreNotWebAddressesAreDropped() {
         val url = "intent://x#Intent;scheme=foo;S.browser_fallback_url=javascript%3Aalert(1);end"
         assertNull(ExternalLinks.parseIntent(url)!!.fallbackUrl)

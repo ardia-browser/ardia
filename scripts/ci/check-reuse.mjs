@@ -26,7 +26,10 @@ export const queryFor = (scopeJob) => `query($owner: String!, $name: String!, $n
 }
 fragment Record on CheckRunConnection { nodes { annotations(first: 10) { nodes { title message } } } }`;
 
-export const fingerprint = (covers) => createHash("sha256").update(JSON.stringify(covers)).digest("hex").slice(0, 16);
+export function fingerprint(merge, covers) {
+  if (!/^[0-9a-f]{40}$/.test(merge)) throw new Error("the merge commit these jobs run on is unknown");
+  return createHash("sha256").update(JSON.stringify({ merge, covers })).digest("hex").slice(0, 16);
+}
 
 export const notice = (title, scopes, empty = "") => `::notice title=${title}::${scopes.map((entry) => entry.join("=")).join(" ") || empty}`;
 

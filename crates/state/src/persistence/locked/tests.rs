@@ -3,6 +3,7 @@ use crate::launch_rescue::{self, GuardNote, RECOVERY_FOLDER};
 use crate::persistence::DataDir;
 use crate::persistence::session::{
     BACKUP_EVERY_MS, LoadOptions, Loaded, SESSION, SessionData, SessionSource, load,
+    older_build_document,
 };
 use parking_lot::Mutex;
 use serde_json::json;
@@ -17,6 +18,7 @@ const RECOVERY: &str = "session-recovery.json";
 
 type Release = Box<dyn FnOnce() + Send>;
 type Lock = fn(&Path) -> Release;
+type Place = fn(&Path);
 
 #[cfg(windows)]
 fn whole_file(path: &Path) -> Release {
@@ -116,6 +118,11 @@ fn locked(files: &[(&str, &str)], name: &str, lock: (Lock, i32), released_at: us
                 release();
             }
         }),
+        clock: {
+            let start = Instant::now();
+            let pauses = Arc::clone(&pauses);
+            Arc::new(move || start + pauses.lock().iter().sum::<Duration>())
+        },
     };
     Locked {
         _dir: dir,
@@ -150,23 +157,26 @@ fn a_session_locked_for_a_moment_still_opens_and_is_not_replaced() {
 }
 
 #[test]
-fn a_lock_that_outlasts_the_wait_opens_the_backup_and_keeps_the_session_aside() {
+fn a_read_error_or_lock_that_outlasts_the_wait_opens_the_backup_and_keeps_the_session_aside() {
     let (newest, older) = (session("newest"), backup("older"));
     let files = [(SESSION, newest.as_str()), (BACKUP, older.as_str())];
     for lock in LOCKS {
-        let locked = locked(&files, SESSION, lock, usize::MAX);
-        let (url, mut loaded) = open(&locked.data);
-        assert_eq!(url, "https://older.example/");
-        assert_eq!(loaded.report.problem, Some("unreadable"));
-        let waited: Duration = locked.pauses.lock().iter().sum();
-        assert_eq!(waited, Duration::from_secs(1));
-        assert!(loaded.files.save(&session("next"), NOW).is_err());
-        locked.release.lock().take().unwrap()();
-        loaded.files.save(&session("next"), NOW).unwrap();
-        let aside = locked.data.list("session-unreadable-");
-        assert_eq!(aside.len(), 1);
-        let kept = locked.data.read(&aside[0], newest.len()).unwrap();
-        assert_eq!(kept, Some(newest.clone().into_bytes()));
+        for held in [HELD, |_| false] {
+            let mut locked = locked(&files, SESSION, lock, usize::MAX);
+            locked.data.locks.held = held;
+            let (url, mut loaded) = open(&locked.data);
+            assert_eq!(url, "https://older.example/");
+            assert_eq!(loaded.report.problem, Some("unreadable"));
+            let waited: Duration = locked.pauses.lock().iter().sum();
+            assert_eq!(waited, Duration::from_secs(1));
+            assert!(loaded.files.save(&session("next"), NOW).is_err());
+            locked.release.lock().take().unwrap()();
+            loaded.files.save(&session("next"), NOW).unwrap();
+            let aside = locked.data.list("session-unreadable-");
+            assert_eq!(aside.len(), 1);
+            let kept = locked.data.read(&aside[0], newest.len()).unwrap();
+            assert_eq!(kept, Some(newest.clone().into_bytes()));
+        }
     }
 }
 
@@ -244,10 +254,185 @@ fn a_rescued_session_keeps_the_tab_choice_of_the_backup_it_opened() {
 }
 
 #[test]
-fn only_a_windows_lock_is_waited_out() {
+fn a_session_file_that_fails_to_read_for_a_moment_still_opens() {
+    let (newest, older, older_build) = (session("newest"), backup("older"), older_build_document());
+    let recovery = SessionSource::Backup {
+        name: RECOVERY.to_owned(),
+        age_days: 0,
+    };
+    for (first, name, source) in [
+        (newest.as_str(), SESSION, SessionSource::Primary),
+        (
+            "{\"version\":999}",
+            older_build.as_str(),
+            SessionSource::OlderBuild,
+        ),
+        ("{ cut", RECOVERY, recovery),
+    ] {
+        let files = [
+            (SESSION, first),
+            (name, newest.as_str()),
+            (BACKUP, older.as_str()),
+        ];
+        for lock in LOCKS {
+            for released_at in 1..=PAUSES {
+                let mut locked = locked(&files, name, lock, released_at);
+                locked.data.locks.held = |_| false;
+                assert!(locked.data.read(name, newest.len()).is_err());
+                assert!(locked.pauses.lock().is_empty());
+                let (url, mut loaded) = open(&locked.data);
+                assert_eq!(url, "https://newest.example/");
+                assert_eq!(loaded.report.source, source);
+                assert_eq!(locked.pauses.lock().len(), released_at);
+                loaded.files.save(&session("next"), NOW).unwrap();
+                let aside = locked.data.list("session-unreadable-");
+                assert_eq!(aside.len(), usize::from(name == RECOVERY));
+            }
+        }
+    }
+}
+
+fn simulated_wait() -> (LockWait, Arc<Mutex<Instant>>) {
+    let time = Arc::new(Mutex::new(Instant::now()));
+    let (now, paused) = (Arc::clone(&time), Arc::clone(&time));
+    let wait = LockWait {
+        held: |error| error.kind() == io::ErrorKind::WouldBlock,
+        clock: Arc::new(move || *now.lock()),
+        pause: Arc::new(move |pause| *paused.lock() += pause),
+    };
+    (wait, time)
+}
+
+#[test]
+fn a_session_that_never_reads_is_not_tried_past_the_limit() {
+    assert_eq!(LIMIT, Duration::from_secs(1));
+    let file = tempfile::NamedTempFile::new().unwrap();
+    for (slow, tries) in [
+        (Duration::ZERO, PAUSES + 1),
+        (Duration::from_millis(300), 4),
+        (Duration::from_secs(10), 2),
+    ] {
+        let (wait, time) = simulated_wait();
+        let mut attempts = 0;
+        let result = wait.retry_session(file.path(), || {
+            attempts += 1;
+            *time.lock() += slow;
+            Err::<Option<()>, _>(io::ErrorKind::PermissionDenied.into())
+        });
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(attempts, tries, "{slow:?}");
+    }
+}
+
+#[test]
+fn a_late_wakeup_stops_read_retries_but_keeps_the_windows_lock_wait() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    for (error, tries) in [
+        (io::ErrorKind::PermissionDenied, 1),
+        (io::ErrorKind::WouldBlock, PAUSES + 1),
+    ] {
+        let (mut wait, time) = simulated_wait();
+        wait.pause = Arc::new(move |pause| *time.lock() += LIMIT + pause);
+        let mut attempts = 0;
+        let result = wait.retry_session(file.path(), || {
+            attempts += 1;
+            Err::<Option<()>, _>(error.into())
+        });
+        assert_eq!(result.unwrap_err().kind(), error);
+        assert_eq!(attempts, tries);
+    }
+}
+
+#[test]
+fn a_lock_after_a_read_failure_cannot_extend_the_deadline() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let (wait, time) = simulated_wait();
+    let mut attempts = 0;
+    let result = wait.retry_session(file.path(), || {
+        attempts += 1;
+        match attempts {
+            1 => Err(io::ErrorKind::PermissionDenied.into()),
+            2 => {
+                *time.lock() += LIMIT;
+                Err(io::ErrorKind::WouldBlock.into())
+            }
+            _ => Ok(Some(())),
+        }
+    });
+    assert!(result.is_err());
+    assert_eq!(attempts, 2);
+}
+
+#[test]
+fn every_mix_of_read_errors_locks_and_missing_files_preserves_the_session_outcome() {
+    use io::ErrorKind::{PermissionDenied, WouldBlock};
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let events = [
+        Ok(None),
+        Err(WouldBlock),
+        Err(PermissionDenied),
+        Ok(Some(())),
+    ];
+    for case in 0..events.len().pow(4) {
+        let mut reads = [Ok(None); PAUSES + 1];
+        for (index, read) in reads.iter_mut().take(4).enumerate() {
+            *read = events[case / events.len().pow(index as u32) % events.len()];
+        }
+        let (wait, _) = simulated_wait();
+        let mut attempts = 0;
+        let outcome = wait.retry_session(file.path(), || {
+            attempts += 1;
+            reads[attempts - 1].map_err(io::Error::from)
+        });
+        let first = reads
+            .iter()
+            .position(|read| *read != Err(WouldBlock))
+            .unwrap();
+        let expected = if reads[first] == Err(PermissionDenied) {
+            reads.iter().position(|read| *read == Ok(Some(())))
+        } else {
+            Some(first)
+        };
+        assert_eq!(
+            attempts,
+            expected.map_or(PAUSES + 1, |index| index + 1),
+            "{reads:?}"
+        );
+        assert_eq!(
+            outcome.ok(),
+            expected.map(|index| reads[index].unwrap()),
+            "{reads:?}"
+        );
+    }
+}
+
+#[test]
+fn a_damaged_missing_or_irregular_session_is_not_waited_for() {
+    let cases: [(Place, Option<&str>); 3] = [
+        (|path| fs::write(path, "{ cut").unwrap(), Some("invalid")),
+        (|path| fs::create_dir(path).unwrap(), Some("unreadable")),
+        (|_| {}, None),
+    ];
+    for (place, problem) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(BACKUP), backup("older")).unwrap();
+        place(&dir.path().join(SESSION));
+        let mut data = DataDir::new(dir.path());
+        data.locks.pause = Arc::new(move |_| panic!("waited for {problem:?}"));
+        let loaded = load(&data, LoadOptions::default(), NOW, |data| (data, 0));
+        assert_eq!(loaded.report.problem, problem);
+        assert!(
+            matches!(loaded.report.source, SessionSource::Backup { name, .. } if name == BACKUP)
+        );
+    }
+}
+
+#[test]
+fn ordinary_reads_wait_only_for_a_windows_lock() {
     let wait = LockWait {
         held: platform::held_by_another_program,
         pause: Arc::new(|_| {}),
+        ..LockWait::default()
     };
     for code in 0..2000 {
         let mut attempts = 0;

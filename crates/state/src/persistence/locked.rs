@@ -4,18 +4,20 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[cfg(test)]
 mod tests;
 
 const PAUSE: Duration = Duration::from_millis(50);
 const PAUSES: usize = 20;
+const LIMIT: Duration = PAUSE.saturating_mul(PAUSES as u32);
 
 #[derive(Clone)]
 pub(super) struct LockWait {
     held: fn(&io::Error) -> bool,
     pause: Arc<dyn Fn(Duration) + Send + Sync>,
+    clock: Arc<dyn Fn() -> Instant + Send + Sync>,
 }
 
 impl Default for LockWait {
@@ -23,6 +25,7 @@ impl Default for LockWait {
         LockWait {
             held: platform::held_by_another_program,
             pause: Arc::new(std::thread::sleep),
+            clock: Arc::new(Instant::now),
         }
     }
 }
@@ -45,6 +48,19 @@ fn open_regular(path: &Path) -> io::Result<Option<File>> {
     }
 }
 
+fn read_regular(path: &Path, up_to: u64) -> io::Result<Option<Vec<u8>>> {
+    let Some(file) = open_regular(path)? else {
+        return Ok(None);
+    };
+    let mut bytes = Vec::new();
+    file.take(up_to).read_to_end(&mut bytes)?;
+    Ok(Some(bytes))
+}
+
+fn not_a_regular_file(path: &Path) -> bool {
+    path.metadata().is_ok_and(|found| !found.is_file())
+}
+
 impl LockWait {
     fn retry<T>(&self, mut attempt: impl FnMut() -> io::Result<T>) -> io::Result<T> {
         for _ in 0..PAUSES {
@@ -61,13 +77,45 @@ impl LockWait {
     }
 
     pub(super) fn read(&self, path: &Path, up_to: u64) -> io::Result<Option<Vec<u8>>> {
-        self.retry(|| {
-            let Some(file) = open_regular(path)? else {
-                return Ok(None);
-            };
-            let mut bytes = Vec::new();
-            file.take(up_to).read_to_end(&mut bytes)?;
-            Ok(Some(bytes))
-        })
+        self.retry(|| read_regular(path, up_to))
+    }
+
+    pub(super) fn read_session(&self, path: &Path, up_to: u64) -> io::Result<Option<Vec<u8>>> {
+        self.retry_session(path, || read_regular(path, up_to))
+    }
+
+    fn retry_session<T>(
+        &self,
+        path: &Path,
+        mut attempt: impl FnMut() -> io::Result<Option<T>>,
+    ) -> io::Result<Option<T>> {
+        let mut error = match attempt() {
+            Err(error) => error,
+            result => return result,
+        };
+        let started = (self.clock)();
+        let elapsed = || (self.clock)().saturating_duration_since(started);
+        let mut read_failed = false;
+        for _ in 0..PAUSES {
+            if !(self.held)(&error) {
+                if not_a_regular_file(path) {
+                    break;
+                }
+                read_failed = true;
+            }
+            if read_failed && elapsed() > LIMIT - PAUSE {
+                break;
+            }
+            (self.pause)(PAUSE);
+            if read_failed && elapsed() > LIMIT {
+                break;
+            }
+            match attempt() {
+                Ok(None) if read_failed => {}
+                Err(next) => error = next,
+                result => return result,
+            }
+        }
+        Err(error)
     }
 }

@@ -213,7 +213,7 @@ impl Tx<'_> {
     ) -> Option<ClosedWindow> {
         let group_index = groups::group_index_arc(&self.s.groups);
         let shares = crate::tab_share::shares_tabs(self.s) && w.kind == WindowKind::Main;
-        let other_shared: HashSet<(&ProfileId, &str)> = if shares {
+        let other_shared: HashSet<(&ProfileId, &str, &str)> = if shares {
             self.s
                 .tabs
                 .values()
@@ -225,7 +225,7 @@ impl Tx<'_> {
                             .get(&x.window_id)
                             .is_some_and(|other| other.kind == WindowKind::Main)
                 })
-                .map(|x| (&x.profile_id, x.pin_key()))
+                .map(|x| (&x.profile_id, x.pin_key(), x.url.as_str()))
                 .collect()
         } else {
             HashSet::new()
@@ -244,7 +244,7 @@ impl Tx<'_> {
                         && !t.url.is_empty()
                         && t.live_item.is_none()
                         && !t.live.peek
-                        && other_shared.contains(&(&t.profile_id, t.pin_key())))
+                        && other_shared.contains(&(&t.profile_id, t.pin_key(), t.url.as_str())))
                 }
             })
             .cloned()

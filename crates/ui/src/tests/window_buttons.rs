@@ -5,7 +5,6 @@ use state::settings::SettingsPatch;
 use state::shortcuts::Platform;
 use state::{Action, DownloadId, ProfilePatch};
 use theme::ProfileColor;
-use theme::theme_look::{ThemeLook, ThreadLook};
 
 use super::support::{AnyWindow, Browser, OpenWindow};
 use crate::UiHost;
@@ -1242,32 +1241,20 @@ fn windows_buttons_clear_everything_in_the_sidebar_header(cx: &mut TestAppContex
     }
 }
 
-struct ThemedLook;
-
-impl Drop for ThemedLook {
-    fn drop(&mut self) {
-        theme::theme_look::set_thread_look(ThreadLook::Inherit);
-    }
-}
-
 #[gpui::test]
 fn windows_buttons_leave_the_incognito_cue_its_room(cx: &mut TestAppContext) {
     let _windows = super::support::DrawnPlatform::on(cx, Platform::Windows);
     let browser = Browser::open_kind(cx, state::windows::WindowKind::Incognito, |_| {});
     browser.new_tab(cx, "https://example.com/");
-    let _themed = ThemedLook;
     for (address, minimal, hides_profile) in [
         ("toolbar", false, false),
         ("sidebar", true, false),
         ("sidebar", true, true),
     ] {
-        theme::theme_look::set_thread_look(ThreadLook::from_override(Some(ThemeLook {
-            hidden: hides_profile
-                .then(|| "profile".to_owned())
-                .into_iter()
-                .collect(),
-            ..ThemeLook::default()
-        })));
+        let _look = hides_profile.then(|| {
+            super::theme_layout::wear(serde_json::json!({"layout": {"hide": ["profile"]}}))
+        });
+
         set(&browser, cx, "addressBar", address);
         for width in [160.0, 190.0, 240.0] {
             browser.patch(

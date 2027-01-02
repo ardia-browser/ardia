@@ -185,7 +185,7 @@ pub(super) fn schedule_tick(
 }
 
 pub fn ticker(key: String, every: u64) -> AnyElement {
-    let redraw = crate::window::panes::redraw_here();
+    let redraw = crate::window::panes::redraw_part();
     canvas(
         |_, _, _| {},
         move |_, _, window, cx| schedule_tick(&key, redraw, every, window, cx),

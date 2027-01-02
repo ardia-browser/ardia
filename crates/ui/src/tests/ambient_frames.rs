@@ -155,6 +155,40 @@ fn a_scrolling_marquee_redraws_only_itself_beside_a_hundred_tabs(cx: &mut TestAp
     );
 }
 
+fn counts_without_building_a_tab_row(browser: &Browser, cx: &mut TestAppContext, times: [&str; 3]) {
+    use crate::sidebar::tab_row::rows_built;
+    browser.update(cx, |_, window, _| window.activate_a11y_for_tests());
+    browser.redraw(cx);
+    step(browser, cx, Duration::from_millis(500));
+    let rows = rows_built();
+    for time in times {
+        step(browser, cx, Duration::from_secs(1));
+        let tree = browser.update(cx, |_, window, _| window.a11y_tree_for_tests());
+        let nodes = tree.expect("an accessibility tree").nodes;
+        let mut texts = nodes.iter().flat_map(|(_, n)| [n.label(), n.value()]);
+        assert!(texts.any(|text| text == Some(time)), "no {time}");
+    }
+    assert_eq!(rows_built(), rows, "a tab row was built");
+}
+
+#[gpui::test]
+fn the_sidebar_player_counts_down_without_building_a_tab_row(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = crowded_with_a_marquee(cx);
+    counts_without_building_a_tab_row(&browser, cx, ["3:28 left", "3:27 left", "3:26 left"]);
+}
+
+#[gpui::test]
+fn the_hover_player_counts_without_building_a_tab_row(cx: &mut TestAppContext) {
+    use super::mini_player_controls::{open_hover_player, pinned_playing};
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    let tab = pinned_playing(&browser, cx, "https://video.example.com/watch", true);
+    browser.settle_rows(cx);
+    open_hover_player(&browser, cx, &tab);
+    counts_without_building_a_tab_row(&browser, cx, ["0:32", "0:33", "0:34"]);
+}
+
 #[gpui::test]
 fn a_marquee_holds_still_through_a_gesture_and_resumes_after_it(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();

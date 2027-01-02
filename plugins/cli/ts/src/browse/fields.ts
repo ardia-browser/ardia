@@ -95,7 +95,7 @@ export function normalize(kind: string, text: string): string {
   if (kind === "range") {
     const number = tryParseFloat(value);
     if (number === undefined || !Number.isFinite(number)) refuse(kind, text);
-    return value;
+    return String(number);
   }
   throw new BrowseError(`${kind} inputs aren't set directly`);
 }

@@ -1,5 +1,6 @@
 use super::*;
 use crate::actions::pin_homes::{same_address, went_on_in};
+use crate::actions::tab_mirror::owns_native_page;
 
 pub(super) fn outlives_its_pin(w: &BrowserWindow, t: &Tab) -> bool {
     let shown = w.active_tab_ids.values().any(|active| *active == t.id);
@@ -214,6 +215,39 @@ impl Tx<'_> {
             }
         }
         self.record_pages(&lost, true);
+    }
+
+    pub(in crate::actions) fn record_listed_pages_replaced_by_pins<'a>(
+        &mut self,
+        profile: &ProfileId,
+        listed: impl Iterator<Item = &'a Arc<Tab>>,
+    ) {
+        let mut dropped: Vec<_> = listed
+            .filter(|t| !self.s.tabs.contains_key(&t.id) && holds_address(t))
+            .collect();
+        if dropped.is_empty() {
+            return;
+        }
+        dropped.sort_by_key(|t| std::cmp::Reverse((owns_native_page(t), t.last_active_at)));
+        let keys: HashSet<_> = dropped.iter().map(|t| t.pin_key()).collect();
+        let mut pinned = HashSet::new();
+        let mut open = HashSet::new();
+        for t in self.s.tabs.values() {
+            if t.profile_id != *profile || !keys.contains(t.pin_key()) {
+                continue;
+            }
+            if self.s.in_pinned_container(t.id.as_str()) {
+                pinned.insert(t.pin_key());
+            }
+            open.insert((t.pin_key(), address_form(&t.url)));
+        }
+        let lost: Vec<_> = dropped
+            .into_iter()
+            .filter(|t| pinned.contains(t.pin_key()) && !is_listed(self.s, t, self.now))
+            .filter(|t| open.insert((t.pin_key(), address_form(&t.url))))
+            .cloned()
+            .collect();
+        self.record_pages(&lost, false);
     }
 
     pub(in crate::actions) fn record_replaced_page(&mut self, was: Arc<Tab>) {

@@ -1,7 +1,8 @@
-use crate::common::{World, check_invariants};
-use state::actions::Action;
+use crate::common::{World, check_invariants, lost_for_good, reloaded};
+use state::actions::{Action, same_address};
 use state::ids::SplitId;
 use state::model::{Orientation, TabPin};
+use state::state::BrowserState;
 use state::{TabId, WindowId};
 
 const OWN: &str = "https://own.test/";
@@ -296,4 +297,159 @@ fn a_split_that_ends_keeps_its_page_and_the_one_its_tab_shows_in_the_list() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+const TILE: &str = "https://tile.test/";
+
+fn group(tab: &TabId, name: &str, pinned: bool) -> Action {
+    Action::GroupTabs {
+        tabs: vec![tab.clone()],
+        name: name.into(),
+        pinned,
+    }
+}
+
+fn after_split(other: &str, third: bool, in_folder: bool) -> (World, TabId, TabId) {
+    let mut w = World::new();
+    w.set_setting("shareTabsAcrossWindows", true);
+    let one = w.open();
+    let filed = w.open_tab(&one, "https://filed.test/");
+    w.act(group(&filed, "Pinned", true));
+    let tile = w.open_tab(&one, TILE);
+    w.set_pin(&tile, Some(TabPin::TILE));
+    let tab = w.open_tab(&one, OWN);
+    w.set_pin(&tab, Some(TabPin::TILE));
+    let two = w.open();
+    let copy = rows_of(&w, &two, tab.as_str()).remove(0);
+    if third {
+        w.open();
+    }
+    let beside = w.open_tab(&one, OTHER);
+    w.act(Action::SplitTabs {
+        tabs: vec![tab.clone(), beside],
+        orientation: Orientation::Horizontal,
+    });
+    w.set_pin(&copy, None);
+    w.act(Action::ActivateTab { tab: copy.clone() });
+    let split = w.state.split_of(tab.as_str()).unwrap().id.clone();
+    w.act(Action::Unsplit { split });
+    if in_folder {
+        w.act(group(&copy, "Open", false));
+    }
+    w.act(Action::SleepTabs {
+        tabs: vec![tab.clone()],
+    });
+    w.report_url(&copy, other);
+
+    assert_eq!(w.state.tabs[&tab].url, OWN);
+    assert_eq!(w.state.tabs[&copy].url, other);
+    assert_eq!(w.state.tabs[&tab].pin_key(), w.state.tabs[&copy].pin_key());
+    (w, tab, copy)
+}
+
+fn ways_to_pin(s: &BrowserState, id: &TabId) -> Vec<Action> {
+    let tab = id.clone();
+    let tabs = vec![id.clone()];
+    let window = &s.tabs[id].window_id;
+    let mut here = s.groups.values().filter(|g| g.window_id == *window);
+    let folder = here.find(|g| g.pinned).unwrap().id.clone();
+    let mut order = s.windows[window].tab_ids.iter();
+    let onto = order.find(|t| s.tabs[*t].url == TILE).unwrap().clone();
+    let mut ways = vec![
+        Action::SetPin {
+            tab: tab.clone(),
+            pin: Some(TabPin::TILE),
+        },
+        Action::PinTabs {
+            tabs: tabs.clone(),
+            pin: Some(TabPin::Row),
+        },
+        Action::DropPinnedRows {
+            tabs: tabs.clone(),
+            before: None,
+        },
+        Action::AddToGroup {
+            group: folder.clone(),
+            tabs: tabs.clone(),
+        },
+        Action::MoveIntoFolder {
+            tab,
+            group: folder,
+            before: None,
+        },
+        Action::AddToTileFolder {
+            tabs,
+            onto,
+            before: None,
+        },
+    ];
+    ways.push(match s.group_of(id.as_str()) {
+        None => group(id, "Docs", true),
+        Some(open) => Action::MoveGroup {
+            group: open.id.clone(),
+            before: None,
+            pinned: true,
+            parent: None,
+        },
+    });
+    ways
+}
+
+fn check_repin(w: &mut World, action: &Action, id: &TabId, displaced: &TabId, case: &str) {
+    let before = w.state.clone();
+    let kept = &before.tabs[id].url;
+    let left = &before.tabs[displaced];
+    w.act(action.clone());
+    check_invariants(&w.state);
+    assert_eq!(&w.state.tabs[id].url, kept, "{case}");
+    let lost = lost_for_good(&before, action, &w.state, w.now);
+    assert!(lost.is_empty(), "{lost:?} lost by {case}");
+    if same_address(kept, &left.url) {
+        assert!(w.state.closed.tabs.is_empty(), "{case}");
+        return;
+    }
+    assert_eq!(w.state.closed.tabs.len(), 1, "{case}");
+    let entry = &w.state.closed.tabs[0];
+    assert_eq!(entry.tab.url, left.url, "{case}");
+    assert_eq!(entry.tab_id.as_ref(), Some(displaced), "{case}");
+    let restore = Action::RestoreClosed {
+        id: entry.id.clone(),
+        window: None,
+    };
+    w.state = reloaded(&w.state, w.now);
+    w.act(restore);
+    check_invariants(&w.state);
+    assert_eq!(&w.state.tabs[id].url, kept, "{case}");
+    assert!(w.state.in_pinned_container(id.as_str()), "{case}");
+    let back = w.state.active_tab(left.window_id.as_str()).expect(case);
+    assert_eq!(back.url, left.url, "{case}");
+    assert_eq!(back.history_key(), left.history_key(), "{case}");
+    assert!(!w.state.in_pinned_container(back.id.as_str()), "{case}");
+}
+
+#[test]
+fn repinning_after_a_split_keeps_both_pages() {
+    let mut checked = 0;
+    for other in [
+        AWAY,
+        OTHER,
+        OWN,
+        "https://own.test",
+        "https://own.test/#notes",
+        "https://own.test/?q=2",
+    ] {
+        for (third, in_folder) in [(false, false), (false, true), (true, false), (true, true)] {
+            let (mut w, tab, copy) = after_split(other, third, in_folder);
+            let before = w.state.clone();
+            for (id, displaced) in [(&tab, &copy), (&copy, &tab)] {
+                for action in ways_to_pin(&before, id) {
+                    let case = format!("{action:?}, {other}, third: {third}, folder: {in_folder}");
+                    w.state = before.clone();
+                    check_repin(&mut w, &action, id, displaced, &case);
+                    checked += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(checked, 336);
 }

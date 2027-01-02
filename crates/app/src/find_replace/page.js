@@ -34,7 +34,7 @@
   const fold = (text) => Array.from(text, (c) => (c.toLowerCase().length === c.length ? c.toLowerCase() : c)).join("").replaceAll("\u03c2", "\u03c3");
   const replace = (query, replacement, all) => {
     const el = field();
-    const done = (found, count) => ({ field: found, count });
+    const done = (found, count, left) => ({ field: found, count, left: left > 0 ? left : undefined });
     const q = fold(query);
     if (!el || !q) return done(false, 0);
     const doc = el.ownerDocument, win = doc.defaultView;
@@ -102,16 +102,22 @@
         r.insertNode(doc.createTextNode(replacement));
       }
     };
+    const plain = (text) => fold(text).replaceAll("\u00a0", " ");
+    const shown = () => {
+      if (/[\n\t]/.test(query) || !Element.prototype.checkVisibility.call(el)) return 0;
+      return plain(Object.getOwnPropertyDescriptor(HTMLElement.prototype, "innerText").get.call(el)).split(plain(query)).length - 1;
+    };
     el.focus();
     const found = matches();
     if (all) {
+      const skipped = shown() - found.length;
       for (const r of found.reverse()) replace(r);
-      return done(true, found.length);
+      return done(true, found.length, skipped > 0 && found.length ? Math.min(skipped, shown()) : skipped);
     }
     const current = sel.rangeCount ? sel.getRangeAt(0) : null;
     const isCurrent = (r) => current && r.compareBoundaryPoints(Range.START_TO_START, current) === 0 && r.compareBoundaryPoints(Range.END_TO_END, current) === 0;
     const target = found.find(isCurrent) || (current && found.find((r) => r.compareBoundaryPoints(Range.START_TO_START, current) >= 0)) || found[0];
-    if (!target) return done(true, 0);
+    if (!target) return done(true, 0, shown());
     replace(target);
     const caret = sel.rangeCount ? sel.getRangeAt(0) : null;
     const rest = matches();

@@ -32,7 +32,7 @@ pub enum SiteMsg {
     Guarded { key: String, then: Vec<Msg> },
     ChooseUsername { key: String, name: String },
     ExternalAlways { id: String, on: bool },
-    SelectDevice { chooser: i32, index: usize },
+    SelectDevice { chooser: i32, device: String },
     OfferRemember(bool),
     ZoomHover(bool),
     ZoomChanged(TabId),
@@ -75,7 +75,7 @@ pub struct SiteUi {
     controls_scroll: gpui::ScrollHandle,
     pub chosen_username: Option<(String, String)>,
     pub external_always: Option<(String, bool)>,
-    pub device_selected: Option<(i32, usize)>,
+    pub device_selected: Option<(i32, String)>,
     pub offer_remember: bool,
     zoom_bubble: Option<SitePanelAnimation>,
     zoom_target: Option<TabId>,
@@ -181,10 +181,11 @@ impl SiteUi {
             .is_some_and(|(known, on)| known == id && *on)
     }
 
-    pub fn device_selected(&self, chooser: i32) -> Option<usize> {
-        self.device_selected
-            .filter(|(known, _)| *known == chooser)
-            .map(|(_, index)| index)
+    pub fn device_selected(&self, chooser: &model::DeviceAsk) -> Option<usize> {
+        let (known, device) = self.device_selected.as_ref()?;
+        let keys = chooser.option_keys();
+        keys.iter()
+            .position(|key| *known == chooser.id && key == device)
     }
 
     fn millis(&self, at: Instant) -> u64 {
@@ -252,8 +253,8 @@ impl SiteUi {
                     self.external_always = Some((id, on));
                 }
             }
-            SiteMsg::SelectDevice { chooser, index } => {
-                self.device_selected = Some((chooser, index));
+            SiteMsg::SelectDevice { chooser, device } => {
+                self.device_selected = Some((chooser, device));
             }
             SiteMsg::OfferRemember(on) => self.offer_remember = on,
             SiteMsg::OpenIn(tab, Some(engine)) => {

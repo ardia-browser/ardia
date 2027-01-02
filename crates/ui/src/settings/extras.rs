@@ -1553,7 +1553,9 @@ pub fn password_manager_popup(view: &SettingsWindowView, profile: &ProfileId) ->
                 .into_iter()
                 .enumerate()
                 .map(|(index, (choice, title, split))| panes::FittedItem {
-                    id: SharedString::from(format!("popup-item:passwordManager:{index}")),
+                    selector: Some(SharedString::from(format!(
+                        "popup-item:passwordManager:{index}"
+                    ))),
                     label: title.into(),
                     checked: choice == value,
                     msgs: vec![cmd(format!("manager:{}:{choice}", id.as_str()))],

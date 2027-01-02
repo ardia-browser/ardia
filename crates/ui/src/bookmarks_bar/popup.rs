@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use crate::scale::px;
 use gpui::{
-    AnyElement, App, IntoElement, ParentElement, Pixels, Point, Styled, Window, anchored, deferred,
-    div, prelude::*,
+    AnyElement, App, IntoElement, ParentElement, Pixels, Point, SharedString, Styled, Window,
+    anchored, deferred, div, prelude::*,
 };
 use theme::tokens::space;
 
@@ -67,22 +67,15 @@ pub fn render(
 ) -> AnyElement {
     let p = *p;
     let mut rows: Vec<AnyElement> = Vec::new();
-    for (index, item) in visible(items, alternate).into_iter().enumerate() {
+    for item in visible(items, alternate) {
         if item.separator {
             rows.push(separator(&p).into_any_element());
             continue;
         }
-        rows.push(row(item, index, false, &p, &on_choice, &on_toggle));
+        rows.push(row(item, false, &p, &on_choice, &on_toggle));
         if !item.children.is_empty() && expanded {
-            for (child, entry) in item.children.iter().enumerate() {
-                rows.push(row(
-                    entry,
-                    100 + index * 10 + child,
-                    true,
-                    &p,
-                    &on_choice,
-                    &on_toggle,
-                ));
+            for entry in &item.children {
+                rows.push(row(entry, true, &p, &on_choice, &on_toggle));
             }
         }
     }
@@ -105,7 +98,6 @@ pub fn render(
 
 fn row(
     item: &NativeMenuItem,
-    index: usize,
     nested: bool,
     p: &Palette,
     on_choice: &OnChoice,
@@ -115,16 +107,20 @@ fn row(
     let parent = !item.children.is_empty();
     let run = on_choice.clone();
     let toggle = on_toggle.clone();
-    let mut menu_row = MenuRow::new(("bookmark-popup-row", index), item.title.clone(), p)
-        .disabled(!item.enabled)
-        .checked(item.checked)
-        .on_click(move |_, window, cx| {
-            if parent {
-                toggle(cx);
-            } else {
-                run(choice.clone(), window, cx);
-            }
-        });
+    let mut menu_row = MenuRow::new(
+        SharedString::from(format!("bookmark-popup-row:{}", item.id)),
+        item.title.clone(),
+        p,
+    )
+    .disabled(!item.enabled)
+    .checked(item.checked)
+    .on_click(move |_, window, cx| {
+        if parent {
+            toggle(cx);
+        } else {
+            run(choice.clone(), window, cx);
+        }
+    });
     if let Some(glyph) = glyph_for(item.symbol.as_deref()) {
         menu_row = menu_row.icon(glyph);
     }

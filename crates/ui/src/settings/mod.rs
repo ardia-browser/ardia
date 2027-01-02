@@ -2243,7 +2243,7 @@ impl SettingsWindowView {
                     })
                     .when(selected, |row| row.font_weight(gpui::FontWeight::SEMIBOLD))
                     .child(
-                        ListRow::new(("settings-pane", index), &p)
+                        ListRow::new(SharedString::from(format!("pane:{}", pane.title())), &p)
                             .label(pane.label())
                             .height(PANE_ROW_HEIGHT)
                             .selected(selected)

@@ -924,7 +924,7 @@ fn popup_control(
             .iter()
             .enumerate()
             .map(|(index, item)| FittedItem {
-                id: SharedString::from(format!("popup-item:{id}:{index}")),
+                selector: Some(SharedString::from(format!("popup-item:{id}:{index}"))),
                 label: item.title.clone(),
                 checked: item.checked,
                 verbatim: true,

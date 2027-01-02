@@ -52,7 +52,7 @@ test("a * hook gets the broadcast events and never a named-only one another hook
 });
 
 test("the runner asks for named-only events beside *", () => {
-  const service = new Service("/nowhere", { write() {} } as never, true, () => Promise.reject(new Error("unused")));
+  const service = new Service("/nowhere", { write() {}, close() {} }, true, () => Promise.reject(new Error("unused")));
   service.setHooks([hook("all", ["*"]), hook("named", NAMED_ONLY)]);
   assert.deepEqual(new Set(service.eventNames()), new Set(["*", ...NAMED_ONLY]));
 });

@@ -13,10 +13,11 @@ function checkClipboardPeerBounds(source) {
     /\.insert_source\b[^;]*\.unwrap\s*\(/,
     "non-epollable Wayland clipboard fds must not panic on insert_source",
   );
-  const sendBytes = functionBody(clipboard, "send_bytes") ?? "";
+  const sendBytes = functionBody(clipboard, "send_bytes_inner") ?? "";
   assert.match(sendBytes, /let Err\(InsertError \{ inserted, error \}\) = inserted else \{/);
   assert.match(sendBytes, /MAX_FALLBACK_SENDS/);
-  assert.match(sendBytes, /self\.background_executor\s*\.spawn\(/);
+  assert.match(sendBytes, /std::thread::Builder::new\(\)/);
+  assert.doesNotMatch(sendBytes, /background_executor/);
   assert.match(sendBytes, /write_all_until\(&mut fd, &bytes, deadline\)/);
   const readBytes = functionBody(clipboard, "read_bytes") ?? "";
   assert.match(readBytes, /if Instant::now\(\) >= deadline \{\s*return None;\s*\}/);
@@ -44,13 +45,18 @@ test("Wayland clipboard transfers stay bounded and fall back off epoll, and old 
   for (const source of [
     changed(
       clipboardPath,
-      "        let Err(InsertError { inserted, error }) = inserted else {\n            return;\n        };",
+      "        let Err(InsertError { inserted, error }) = inserted else {\n            return None;\n        };",
       "        inserted.unwrap();",
     ),
     changed(
       clipboardPath,
       "(count < MAX_FALLBACK_SENDS).then_some(count + 1)",
       "Some(count + 1)",
+    ),
+    changed(
+      clipboardPath,
+      "std::thread::Builder::new()",
+      "self.background_executor.spawn()",
     ),
     changed(
       clipboardPath,

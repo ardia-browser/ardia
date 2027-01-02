@@ -18,7 +18,7 @@ use crate::linux::external_drop::{DropReader, TEXT_MIME_TYPES};
 use crate::linux::platform::{
     MAX_PIPE_READ_BYTES, PIPE_READ_TIMEOUT, clipboard_image, read_fd_up_to,
 };
-use gpui::{BackgroundExecutor, ClipboardEntry, ClipboardItem, Image, ImageFormat, hash};
+use gpui::{ClipboardEntry, ClipboardItem, Image, ImageFormat, hash};
 
 /// Text mime types that we'll accept from other programs.
 pub(crate) const ALLOWED_TEXT_MIME_TYPES: [&str; 2] = ["text/plain;charset=utf-8", "UTF8_STRING"];
@@ -28,7 +28,6 @@ const FALLBACK_WRITE_CHUNK: usize = 64 * 1024;
 pub(crate) struct Clipboard {
     connection: Connection,
     loop_handle: LoopHandle<'static, ()>,
-    background_executor: BackgroundExecutor,
     fallback_sends: Arc<AtomicUsize>,
     self_mime: String,
 
@@ -157,15 +156,10 @@ impl<T: ReceiveData> DataOffer<T> {
 }
 
 impl Clipboard {
-    pub fn new(
-        connection: Connection,
-        loop_handle: LoopHandle<'static, ()>,
-        background_executor: BackgroundExecutor,
-    ) -> Self {
+    pub fn new(connection: Connection, loop_handle: LoopHandle<'static, ()>) -> Self {
         Self {
             connection,
             loop_handle,
-            background_executor,
             fallback_sends: Arc::new(AtomicUsize::new(0)),
             self_mime: format!("pid/{}", std::process::id()),
 
@@ -275,10 +269,14 @@ impl Clipboard {
     }
 
     pub fn send_bytes(&self, fd: OwnedFd, bytes: Vec<u8>) {
+        let _ = self.send_bytes_inner(fd, bytes);
+    }
+
+    fn send_bytes_inner(&self, fd: OwnedFd, bytes: Vec<u8>) -> Option<std::thread::JoinHandle<()>> {
         let mut file = FileDescriptor::new(fd);
         if let Err(error) = file.set_non_blocking(true) {
             log::warn!("Failed to make Wayland transfer nonblocking: {error}");
-            return;
+            return None;
         }
         let bytes = Arc::new(bytes);
         let mut written = 0;
@@ -293,7 +291,7 @@ impl Clipboard {
             },
         );
         let Err(InsertError { inserted, error }) = inserted else {
-            return;
+            return None;
         };
         if self
             .fallback_sends
@@ -303,15 +301,16 @@ impl Clipboard {
             .is_err()
         {
             log::warn!("dropping Wayland clipboard fallback write: too many concurrent transfers");
-            return;
+            return None;
         }
-        log::debug!("writing clipboard contents in the background: {error}");
+        log::debug!("writing clipboard contents on a dedicated thread: {error}");
         let mut fd = inserted.unwrap();
-        let fallback_sends = self.fallback_sends.clone();
+        let guard = FallbackSendGuard(self.fallback_sends.clone());
         let deadline = Instant::now() + PIPE_READ_TIMEOUT;
-        self.background_executor
-            .spawn(async move {
-                let _guard = FallbackSendGuard(fallback_sends);
+        match std::thread::Builder::new()
+            .name("wayland-clipboard-send".into())
+            .spawn(move || {
+                let _guard = guard;
                 let result = fd
                     .set_non_blocking(false)
                     .map_err(anyhow::Error::from)
@@ -319,8 +318,13 @@ impl Clipboard {
                 if let Err(err) = result {
                     log::error!("error writing clipboard contents: {err:?}");
                 }
-            })
-            .detach();
+            }) {
+            Ok(handle) => Some(handle),
+            Err(err) => {
+                log::error!("failed to spawn clipboard writer thread: {err:?}");
+                None
+            }
+        }
     }
 }
 
@@ -367,10 +371,7 @@ mod tests {
     use std::{
         io::{ErrorKind, Read, Seek, Write, pipe},
         os::{fd::AsRawFd, fd::BorrowedFd, unix::net::UnixStream},
-        sync::{
-            Arc,
-            atomic::{AtomicUsize, Ordering},
-        },
+        sync::atomic::{AtomicUsize, Ordering},
         time::Instant,
     };
 
@@ -381,14 +382,13 @@ mod tests {
     };
     use calloop::{EventLoop, PostAction};
     use filedescriptor::FileDescriptor;
-    use gpui::{BackgroundExecutor, ClipboardItem, Image, ImageFormat, TestDispatcher};
+    use gpui::{ClipboardItem, Image, ImageFormat};
 
     fn clipboard(events: &EventLoop<'static, ()>) -> Clipboard {
         let (client, _server) = UnixStream::pair().unwrap();
         Clipboard::new(
             wayland_client::Connection::from_socket(client).unwrap(),
             events.handle(),
-            BackgroundExecutor::new(Arc::new(TestDispatcher::new(0))),
         )
     }
 
@@ -433,17 +433,14 @@ mod tests {
     #[test]
     fn sending_to_a_regular_file_does_not_panic() {
         let events = EventLoop::try_new().unwrap();
-        let dispatcher = Arc::new(TestDispatcher::new(0));
-        let (client, _server) = UnixStream::pair().unwrap();
-        let clipboard = Clipboard::new(
-            wayland_client::Connection::from_socket(client).unwrap(),
-            events.handle(),
-            BackgroundExecutor::new(dispatcher.clone()),
-        );
+        let clipboard = clipboard(&events);
         let mut file = tempfile::tempfile().unwrap();
         let payload = b"from clipboard";
-        clipboard.send_bytes(file.try_clone().unwrap().into(), payload.to_vec());
-        dispatcher.run_until_parked();
+        clipboard
+            .send_bytes_inner(file.try_clone().unwrap().into(), payload.to_vec())
+            .unwrap()
+            .join()
+            .unwrap();
         let mut contents = Vec::new();
         file.rewind().unwrap();
         file.read_to_end(&mut contents).unwrap();
@@ -462,19 +459,16 @@ mod tests {
         assert_eq!(out, payload);
 
         let events = EventLoop::try_new().unwrap();
-        let dispatcher = Arc::new(TestDispatcher::new(0));
-        let (client, _server) = UnixStream::pair().unwrap();
-        let clipboard = Clipboard::new(
-            wayland_client::Connection::from_socket(client).unwrap(),
-            events.handle(),
-            BackgroundExecutor::new(dispatcher.clone()),
-        );
+        let clipboard = clipboard(&events);
         clipboard
             .fallback_sends
             .store(MAX_FALLBACK_SENDS, Ordering::SeqCst);
         let mut dropped = tempfile::tempfile().unwrap();
-        clipboard.send_bytes(dropped.try_clone().unwrap().into(), b"dropped".to_vec());
-        dispatcher.run_until_parked();
+        assert!(
+            clipboard
+                .send_bytes_inner(dropped.try_clone().unwrap().into(), b"dropped".to_vec())
+                .is_none()
+        );
         let mut contents = Vec::new();
         dropped.rewind().unwrap();
         dropped.read_to_end(&mut contents).unwrap();
@@ -488,8 +482,11 @@ mod tests {
             .fallback_sends
             .store(MAX_FALLBACK_SENDS - 1, Ordering::SeqCst);
         let mut written = tempfile::tempfile().unwrap();
-        clipboard.send_bytes(written.try_clone().unwrap().into(), b"accepted".to_vec());
-        dispatcher.run_until_parked();
+        clipboard
+            .send_bytes_inner(written.try_clone().unwrap().into(), b"accepted".to_vec())
+            .unwrap()
+            .join()
+            .unwrap();
         let mut contents = Vec::new();
         written.rewind().unwrap();
         written.read_to_end(&mut contents).unwrap();

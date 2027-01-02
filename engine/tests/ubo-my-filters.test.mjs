@@ -208,3 +208,57 @@ test("text that isn't a string or is too long never reaches uBlock Origin", asyn
 test("the editor's limit matches the one the save script is given", () => {
   assert.match(data, /pub const USER_FILTERS_LIMIT: usize = 1 << 18;/);
 });
+
+function filterSelection(available, assets) {
+  const blocker = extension({ content: "example.org##.ad" });
+  const { chrome, vAPI } = blocker.context;
+  chrome.i18n = { getUILanguage: () => "en-US" };
+  blocker.context.navigator = { languages: ["fr-CA"] };
+  blocker.context.fetch = async () => ({ json: async () => assets });
+  const send = vAPI.messaging.send;
+  vAPI.messaging.send = async (channel, message) => {
+    if (message.what === "getLists") return { available };
+    if (message.what === "applyFilterListSelection") {
+      blocker.calls.push(JSON.parse(JSON.stringify(message)));
+      return {};
+    }
+    return send(channel, message);
+  };
+  return blocker;
+}
+
+test("reset restores built-in and regional defaults in one write and keeps personal selections", async () => {
+  const filters = { content: "filters" };
+  const blocker = filterSelection({
+    easylist: { ...filters, off: true },
+    optional: filters,
+    french: { ...filters, off: true },
+    custom: { ...filters, group: "custom" },
+    disabled: { ...filters, group: "custom", off: true },
+    [PATH]: { ...filters, group: "user" },
+  }, { easylist: {}, optional: { off: true }, french: { off: true, lang: "fr" } });
+  const result = await run(blocker, rawString("RESET_BUILTIN_LISTS"), 50);
+  assert.equal(result.error, undefined);
+  assert.deepEqual(blocker.calls, [
+    { what: "applyFilterListSelection", toSelect: ["easylist", "french", "custom", PATH] },
+    ["reloadAllFilters"],
+  ]);
+  assert.equal(blocker.storage.get(PATH), "example.org##.ad");
+});
+
+test("reset at defaults leaves disabled My filters off and skips the reload", async () => {
+  const blocker = filterSelection({
+    easylist: { content: "filters" },
+    [PATH]: { content: "filters", group: "user", off: true },
+  }, { easylist: {} });
+  const result = await run(blocker, rawString("RESET_BUILTIN_LISTS"), 50);
+  assert.equal(result.error, undefined);
+  assert.deepEqual(blocker.calls, []);
+});
+
+test("an empty default catalog cannot clear the current selection", async () => {
+  const blocker = filterSelection({ easylist: { content: "filters" } }, {});
+  const result = await run(blocker, rawString("RESET_BUILTIN_LISTS"), 50);
+  assert.match(result.error, /No filter list defaults available/);
+  assert.deepEqual(blocker.calls, []);
+});

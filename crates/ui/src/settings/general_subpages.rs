@@ -433,6 +433,13 @@ fn checkbox_title(
         .into_any_element()
 }
 
+fn changed_built_in_lists(blocker: &ContentBlockerView) -> bool {
+    blocker
+        .lists
+        .iter()
+        .any(|list| list.category != "custom" && list.enabled != list.default_on)
+}
+
 pub fn filter_lists_page(view: &SettingsWindowView) -> AnyElement {
     let p = view.look.p;
     let blocker = frame_blocker(view);
@@ -512,6 +519,28 @@ pub fn filter_lists_page(view: &SettingsWindowView) -> AnyElement {
                 })
                 .child(text)
                 .into_any_element(),
+        );
+    }
+    if let Some(blocker) = available
+        && lists.iter().any(|list| list.category != "custom")
+    {
+        let reset = button(
+            view,
+            "reset-built-in-lists".into(),
+            "Reset to Defaults",
+            sub("blocker:resetBuiltInLists"),
+        )
+        .disabled(!changed_built_in_lists(blocker));
+        out.push(
+            group(
+                &p,
+                [row("built-in-lists", &p)
+                    .title_line("Built-in filter lists")
+                    .description("Keeps lists you added, My filters and site exceptions unchanged.")
+                    .child(tagged("reset-built-in-lists".into(), reset))
+                    .into_any_element()],
+            )
+            .into_any_element(),
         );
     }
     for (category, section, _) in CATEGORIES {
@@ -1458,6 +1487,12 @@ pub fn run(
         return true;
     }
     match rest {
+        "blocker:resetBuiltInLists" => {
+            if available.as_ref().is_some_and(changed_built_in_lists) {
+                view.host
+                    .content_blocker_command(ContentBlockerCommand::ResetBuiltInLists);
+            }
+        }
         "blocker:retry" => {
             view.host
                 .content_blocker_command(ContentBlockerCommand::Refresh);
@@ -1567,6 +1602,24 @@ mod tests {
             filters: 10,
             failed: false,
         }
+    }
+
+    #[test]
+    fn reset_only_depends_on_changes_to_built_in_lists() {
+        let mut blocker = ContentBlockerView {
+            lists: vec![
+                list("easylist", "ads", true, true),
+                list("extra", "annoyances", false, false),
+                list("mine", "custom", true, false),
+            ],
+            ..ContentBlockerView::default()
+        };
+        assert!(!changed_built_in_lists(&blocker));
+        blocker.lists[0].enabled = false;
+        assert!(changed_built_in_lists(&blocker));
+        blocker.lists[0].enabled = true;
+        blocker.lists[1].enabled = true;
+        assert!(changed_built_in_lists(&blocker));
     }
 
     #[test]

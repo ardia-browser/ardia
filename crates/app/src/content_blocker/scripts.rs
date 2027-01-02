@@ -109,6 +109,11 @@ const lists = () => send({what: 'getLists'}).then((l) => {
   if (!l || !l.available || typeof l.available !== 'object') throw new Error('getLists: no answer');
   return l;
 });
+const listDefaults = (assets) => {
+  const langs = new Set([chrome.i18n.getUILanguage(), ...(navigator.languages || [])].map((x) => (/^[a-z]+/.exec(x) || [])[0]).filter(Boolean));
+  const forLanguages = (lang) => typeof lang === 'string' && lang.split(/\s+/).some((x) => langs.has(x));
+  return (id) => !!assets[id] && (assets[id].off !== true || forLanguages(assets[id].lang));
+};
 const selected = (l) => Object.keys(l.available).filter((k) => l.available[k] && l.available[k].off !== true);
 const imported = (l) => Object.keys(l.available).filter((k) => l.available[k] && l.available[k].group === 'custom').sort();
 const covers = (directive, host) => !directive.includes('/') && (host === directive || host.endsWith('.' + directive));
@@ -172,9 +177,7 @@ pub const FOLLOW: &str = r#"Promise.all([lists(), trusted()]).then(([l, t]) => {
 })"#;
 
 pub const STATE: &str = r#"Promise.all([lists(), trusted(), fetch('/assets/assets.json').then((r) => r.json())]).then(([l, t, assets]) => {
-  const langs = new Set([chrome.i18n.getUILanguage(), ...(navigator.languages || [])].map((x) => (/^[a-z]+/.exec(x) || [])[0]).filter(Boolean));
-  const forLanguages = (lang) => typeof lang === 'string' && lang.split(/\s+/).some((x) => langs.has(x));
-  const onByDefault = (id) => !!assets[id] && (assets[id].off !== true || forLanguages(assets[id].lang));
+  const onByDefault = listDefaults(assets);
   const {version_name: versionName, version} = chrome.runtime.getManifest();
   return {
     version: versionName || version,
@@ -195,6 +198,18 @@ pub const SET_ENABLED: &str = r#"trusted().then((t) => {
   const kept = t.whitelist.filter((d) => d !== offDirective);
   return send({what: 'setWhitelist', whitelist: (on ? kept : kept.concat([offDirective])).join('\n')});
 }).then(() => send({what: 'userSettings', name: 'autoUpdate', value: %@}))"#;
+
+pub const RESET_BUILTIN_LISTS: &str = r#"Promise.all([lists(), fetch('/assets/assets.json').then((r) => r.json())]).then(([l, assets]) => {
+  if (!assets || !Object.keys(assets).length) throw new Error('No filter list defaults available');
+  const onByDefault = listDefaults(assets);
+  const wanted = Object.keys(l.available).filter((id) => {
+    const list = l.available[id];
+    if (!list) return false;
+    if (list.content !== 'filters' || list.group === 'user' || list.group === 'custom') return list.off !== true;
+    return onByDefault(id);
+  });
+  return sameSet(selected(l), wanted) ? null : applyLists(wanted);
+})"#;
 
 pub const SET_LIST: &str = r#"lists().then((l) => {
   const [id, on] = [%@, %@];

@@ -2,6 +2,10 @@
 
 Shared address bar logic for the desktop app and the phones: URL parsing and safety, search engines, bangs and suggestion ranking.
 
+## Typed addresses
+
+- A path such as `C:\Users\me\page.html` opens as a file on Windows only. Elsewhere there is no such drive, so it is searched for. `\\server\share` is searched for on every system, because opening it would contact that server.
+
 ## Suggestions
 
 - `count_words` counts repeats of the first 8 different words only and keeps later words one by one. That is on purpose: a page or command must match every word to score, so few still match after 8, and counting every word with a map made long texts without repeats 30% slower (#19341).

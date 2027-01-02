@@ -1,3 +1,7 @@
+mod platform;
+
+const NOT_IN_WINDOWS_FILE_NAMES: [char; 7] = ['<', '>', ':', '"', '|', '?', '*'];
+
 fn percent_encode_path_segment(segment: &str) -> String {
     let mut out = String::with_capacity(segment.len());
     for byte in segment.bytes() {
@@ -44,6 +48,22 @@ fn windows_drive_file_url(raw: &str) -> Option<String> {
         url.push('/');
     }
     canonical(&url)
+}
+
+fn drive_path_url(typed: &str, has_drives: bool) -> Option<String> {
+    if !has_drives || !has_drive_prefix(typed) {
+        return None;
+    }
+    let rest = typed.get(3..)?;
+    let names_a_file = !rest.starts_with(char::is_whitespace)
+        && !rest.contains(|c: char| c.is_control() || NOT_IN_WINDOWS_FILE_NAMES.contains(&c));
+    names_a_file
+        .then(|| windows_drive_file_url(typed))
+        .flatten()
+}
+
+pub(crate) fn typed_drive_path_url(typed: &str) -> Option<String> {
+    drive_path_url(typed, platform::HAS_DRIVES)
 }
 
 fn windows_unc_parts(rest: &str) -> Option<String> {
@@ -196,6 +216,50 @@ mod tests {
             file_url_of_path(r"\\?\UNC\fileserver\share\index.html").as_deref(),
             Some("file://fileserver/share/index.html")
         );
+    }
+
+    #[test]
+    fn a_typed_drive_path_is_a_file_only_on_a_system_with_drives() {
+        for (typed, url) in [
+            (
+                r"C:\Users\james\tdcontents",
+                "file:///C:/Users/james/tdcontents",
+            ),
+            (r"C:\", "file:///C:/"),
+            ("d:/notes/guide.html", "file:///D:/notes/guide.html"),
+            (
+                r"C:\Program Files\My App\a#b%20.txt",
+                "file:///C:/Program%20Files/My%20App/a%23b%2520.txt",
+            ),
+            (
+                r"E:\名前\文件.txt",
+                "file:///E:/%E5%90%8D%E5%89%8D/%E6%96%87%E4%BB%B6.txt",
+            ),
+        ] {
+            assert_eq!(drive_path_url(typed, true).as_deref(), Some(url), "{typed}");
+            assert_eq!(drive_path_url(typed, false), None, "{typed}");
+        }
+    }
+
+    #[test]
+    fn text_that_only_starts_like_a_drive_path_is_not_a_file() {
+        for typed in [
+            "",
+            "C:",
+            "C:relative",
+            "c:8080/admin",
+            r"C:\ drive full",
+            "c:/ or d:/",
+            r"C:\Users\me> npm run dev",
+            r"C:\src\main.rs:42",
+            r"C:\logs\*.txt",
+            "C:\\one.txt\nC:\\two.txt",
+            r"\\server\share\page.html",
+            "/Users/me/page.html",
+            "https://example.com/C:/page.html",
+        ] {
+            assert_eq!(drive_path_url(typed, true), None, "{typed:?}");
+        }
     }
 
     #[test]

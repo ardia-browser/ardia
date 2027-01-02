@@ -8,7 +8,7 @@ pub use authority::{
 };
 
 use crate::go_link::is_go_link;
-use crate::local_file::file_url_of_path;
+use crate::local_file::{file_url_of_path, typed_drive_path_url};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use std::collections::HashSet;
 use std::sync::OnceLock;
@@ -370,6 +370,9 @@ pub(crate) fn trim_typed(text: &str) -> &str {
 
 fn fixup(raw: &str) -> Option<String> {
     let trimmed = trim_typed(raw);
+    if let Some(url) = typed_drive_path_url(trimmed) {
+        return Some(url);
+    }
     let spaced = spaced_address(trimmed);
     let input = match &spaced {
         Some(s) if s.certain => s.escaped.as_str(),
@@ -1140,6 +1143,45 @@ mod tests {
         for text in ["//example.com/path", "/ search terms", "/\nsearch terms"] {
             assert_eq!(classify(text), InputKind::Search(text.to_owned()), "{text}");
         }
+    }
+
+    #[test]
+    fn enter_opens_a_drive_path_on_windows_and_searches_for_it_elsewhere() {
+        for (path, url) in [
+            (
+                r"C:\Users\james\tdcontents",
+                "file:///C:/Users/james/tdcontents",
+            ),
+            (
+                r"  D:\My Files\100%25#1.pdf ",
+                "file:///D:/My%20Files/100%2525%231.pdf",
+            ),
+            ("c:/notes/guide.html", "file:///C:/notes/guide.html"),
+        ] {
+            let typed = path.trim();
+            if cfg!(windows) {
+                assert_eq!(classify(path), InputKind::Url(url.to_owned()), "{path}");
+                assert_eq!(resolve_input(path, GOOGLE), url, "{path}");
+            } else {
+                assert_eq!(
+                    classify(path),
+                    InputKind::Search(typed.to_owned()),
+                    "{path}"
+                );
+                assert_eq!(
+                    resolve_input(path, GOOGLE),
+                    search_url_for(GOOGLE, typed),
+                    "{path}"
+                );
+            }
+        }
+        for text in [r"C:\ drive full", r"C:\Users\me> npm run dev"] {
+            assert_eq!(classify(text), InputKind::Search(text.to_owned()), "{text}");
+        }
+        assert_eq!(
+            classify(r"?C:\Users\james"),
+            InputKind::Search(r"C:\Users\james".to_owned())
+        );
     }
 
     #[test]

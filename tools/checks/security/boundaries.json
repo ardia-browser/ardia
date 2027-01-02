@@ -4756,11 +4756,14 @@
     {
       "id": "omnibox-core:pastedFilePath",
       "source": "other-app",
-      "guard": "The address bar encodes each path segment of a plain absolute path starting with a single slash. A literal #, ? or % stays in the filename. Explicit file URLs keep their URL syntax and the paste menu keeps its search rules for whitespace.",
+      "guard": "The address bar encodes each path segment of a plain absolute path starting with a single slash. A literal #, ? or % stays in the filename. On Windows a path that starts with a drive letter is encoded the same way, unless it has a character Windows does not allow in a filename; network paths are still searched for. Explicit file URLs keep their URL syntax and the paste menu keeps its search rules for whitespace.",
       "checks": [
         "crates/omnibox/src/url.rs#fn fixup(",
         "crates/omnibox/src/local_file.rs#fn percent_encode_path_segment(",
+        "crates/omnibox/src/local_file.rs#fn drive_path_url(",
+        "crates/omnibox/src/local_file.rs#fn text_that_only_starts_like_a_drive_path_is_not_a_file(",
         "crates/omnibox/src/url.rs#fn enter_preserves_literal_file_names_in_absolute_paths(",
+        "crates/omnibox/src/url.rs#fn enter_opens_a_drive_path_on_windows_and_searches_for_it_elsewhere(",
         "crates/omnibox/src/url.rs#fn paste_and_go_keeps_file_names_and_the_existing_search_rules("
       ],
       "detected": false

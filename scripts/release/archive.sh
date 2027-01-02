@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage="usage: GPUI_TREE=<port checkout> scripts/release/archive.sh <dist> <framework> <cargo target dir> <version> <build number> <channel> <min macOS>
-  Builds the GPUI app (crates/app) with the port's scripts/build/macos.sh and lays it out as
+  Builds the GPUI app (crates/app) with the port's scripts/platform/macos.sh and lays it out as
   <dist>/Ardia.xcarchive, the archive the React Native build makes: Ardia.app as com.ardia.browser with the
   executable Ardia, the release version and build number, Sparkle.framework and the update keys, and
   dSYMs/Ardia.app.dSYM. The sign phase (export-sign.sh, verify.sh) takes it unchanged.
@@ -34,13 +34,13 @@ app="$archive/Products/Applications/Ardia.app"
 work="$(mktemp -d "${TMPDIR:-/tmp}/ac-archive.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
-[ -x "$gpui/scripts/build/macos.sh" ] && [ -f "$gpui/crates/app/Cargo.toml" ] \
-  || die "$gpui holds no GPUI port (crates/app, scripts/build/macos.sh): set GPUI_TREE"
+[ -x "$gpui/scripts/platform/macos.sh" ] && [ -f "$gpui/crates/app/Cargo.toml" ] \
+  || die "$gpui holds no GPUI port (crates/app, scripts/platform/macos.sh): set GPUI_TREE"
 [[ "$target" == /* ]] || target="$PWD/$target"
 
 echo "==> GPUI port"
 port_commit="$(git -C "$gpui" rev-parse HEAD 2>/dev/null || echo unknown)"
-port_dirty="$(git -C "$gpui" status --porcelain -- version.env crates Cargo.toml Cargo.lock engine third_party 2>/dev/null | awk 'NR <= 5' || true)"
+port_dirty="$(git -C "$gpui" status --porcelain -- version.env crates Cargo.toml Cargo.lock rust-toolchain.toml engine third_party 2>/dev/null | awk 'NR <= 5' || true)"
 echo "port $gpui at $port_commit${port_dirty:+ + uncommitted changes}"
 if [ -n "$port_dirty" ] && [ "${GPUI_ALLOW_DIRTY:-0}" != 1 ]; then
   echo "$port_dirty" >&2
@@ -66,7 +66,7 @@ build_args=(--release --brand release --framework "$framework" --out "$work/out"
 [ "$arch" = arm64 ] || build_args+=(--arch "$arch")
 [ "${GPUI_SKIP_BUILD:-0}" = 1 ] && build_args+=(--skip-build)
 (cd "$gpui" && ARDIA_RELEASE_VERSION="$version" CARGO_TARGET_DIR="$target" CARGO_PROFILE_RELEASE_DEBUG=line-tables-only \
-  CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=packed "$gpui/scripts/build/macos.sh" "${build_args[@]}") > "$dist/gpui-build.log" 2>&1 \
+  CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=packed "$gpui/scripts/platform/macos.sh" "${build_args[@]}") > "$dist/gpui-build.log" 2>&1 \
   || { grep -E -A12 "^(error|warning: unused)" "$dist/gpui-build.log" | awk 'NR <= 80' >&2; tail -15 "$dist/gpui-build.log" >&2; die "the GPUI app didn't build ($dist/gpui-build.log)"; }
 built="$work/out/Ardia.app"
 [ -x "$built/Contents/MacOS/ardia" ] || die "macos.sh made no Contents/MacOS/ardia"
@@ -102,7 +102,7 @@ plist="$app/Contents/Info.plist"
 feed_suffix="$(mac_arch_suffix "$arch")"
 python3 -I - "$release_plist" "$plist" "$version" "$build" "$min_macos" "$channel" "$port_commit" "$feed_suffix" \
   SUFeedURL SUPublicEDKey SUEnableAutomaticChecks SUAutomaticallyUpdate \
-  SUScheduledCheckInterval ACReleaseNotesURL ACFeedbackURL ACFeedbackEmail \
+  SUScheduledCheckInterval SUVerifyUpdateBeforeExtraction ACReleaseNotesURL ACFeedbackURL ACFeedbackEmail \
   NSCalendarsFullAccessUsageDescription CFBundleLocalizations <<'PY' || die "the update and app keys didn't carry over from crates/app/resources/release/Info.plist (above)"
 import plistlib, sys
 source_path, target_path, version, build, min_macos, channel, port_commit, feed_suffix, *keys = sys.argv[1:]

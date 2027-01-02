@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -478,7 +479,7 @@ test("arguments: one command at a time, known profiles, sane intervals; --help a
   assert.throws(() => parseArgs(["--install-launchd", "--interval", "5"]), /at least 60/);
   assert.throws(() => parseArgs(["--seed"]), /needs a value/);
   assert.deepEqual(parseArgs(["--sync", "--profiles", "test,release", "--app"]).profiles, ["test", "release"]);
-  assert.equal(profileCommands("release", { appOut: "/x" }).at(-1).join(" "), "scripts/build/macos.sh --release --out /x");
+  assert.equal(profileCommands("release", { appOut: "/x" }).at(-1).join(" "), "scripts/platform/macos.sh --release --out /x");
   assert.ok(profileCommands("test").every((command) => command.slice(0, 2).join(" ") === "scripts/dev/agent/locked cargo"));
 
   const help = spawnSync(process.execPath, [cli, "--help"], { encoding: "utf8" });
@@ -771,7 +772,7 @@ test("on a Mac without the Metal compiler, sync builds every snapshot with runti
   assert.ok(lines.some((line) => /cargo test --locked --workspace --features gpui\/runtime_shaders --no-run$/.test(line)), lines.join("\n"));
   assert.ok(lines.some((line) => /cargo clippy --locked --workspace --features gpui\/runtime_shaders /.test(line)), lines.join("\n"));
   assert.ok(lines.some((line) => /cargo kani --workspace --features gpui\/runtime_shaders --only-codegen$/.test(line)), lines.join("\n"));
-  assert.ok(lines.some((line) => /^scripts\/build\/macos\.sh --release --runtime-shaders --out /.test(line)), lines.join("\n"));
+  assert.ok(lines.some((line) => /^scripts\/platform\/macos\.sh --release --runtime-shaders --out /.test(line)), lines.join("\n"));
   assert.ok(cltOnly.commands.every((command) => command.shaders === "1"), "check and macos see the same choice");
   for (const profile of ["test", "release", "kani"]) assert.equal(readMeta(path.join(env.ARDIA_WARM_ROOT, profile)).runtimeShaders, true);
   assert.equal(sync(true).result.upToDate, true);
@@ -918,18 +919,47 @@ test("--sync on a volume below --min-free-gb exits 0 with one reason line and st
   assert.equal(readMeta(path.join(env.ARDIA_WARM_ROOT, "test")).sha, SHA);
 });
 
+const compared = {
+  darwin: { target: "aarch64-apple-darwin", asks: [], asked: /^$/ },
+  win32: {
+    target: `${process.arch === "arm64" ? "aarch64" : "x86_64"}-pc-windows-msvc`,
+    asks: ["--features", "test-features/harnesses"],
+    asked: /^(?:app v\S+ \(.*\)\|attached-harness|test-features v\S+ \(.*\)\|harnesses)$/,
+  },
+}[process.platform];
+const cargoHere = (args, env = {}) => spawnSync("cargo", args, { cwd: path.join(here, "..", "..", ".."), env: { ...process.env, ...env }, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
 const treeOf = (selection) => {
-  const result = spawnSync("cargo", ["tree", "--offline", "--locked", ...selection, "-e", "normal,build,dev", "--target", "aarch64-apple-darwin", "--prefix", "none", "-f", "{p}|{f}"], { cwd: path.join(here, "..", "..", ".."), encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const result = cargoHere(["tree", "--offline", "--locked", ...selection, "-e", "normal,build,dev", "--target", compared.target, "--prefix", "none", "-f", "{p}|{f}"]);
   return result.status === 0 ? new Set(result.stdout.replaceAll(" (*)", "").replaceAll(" (proc-macro)", "").split("\n").filter(Boolean)) : null;
 };
-const workspaceTree = onMac && hasCargo ? treeOf(["--workspace"]) : null;
+const unitsOf = (selection) => {
+  const result = cargoHere(["test", "--no-run", "--offline", "--locked", ...selection, "--unit-graph", "-Z", "unstable-options"], { RUSTC_BOOTSTRAP: "1" });
+  assert.equal(result.status, 0, result.stderr);
+  const { units } = JSON.parse(result.stdout);
+  const hashes = [];
+  const hash = (index) => hashes[index] ??= createHash("sha256").update(JSON.stringify([
+    { ...units[index], dependencies: undefined }, units[index].dependencies.map((dependency) => hash(dependency.index)).sort(),
+  ])).digest("hex");
+  return new Map(units.map(({ pkg_id: id, target }, index) => [hash(index), `${id.split(/[/\\]/).at(-1)} ${target.kind}`]));
+};
+const workspaceTree = compared && hasCargo ? treeOf(["--workspace"]) : null;
+const cannotCompare = !workspaceTree && !process.env.ARDIA_COMPARE_FEATURES && "needs a Mac or Windows, whose host features it compares, with cargo and a filled registry cache";
 
-test("a focused build with test-features resolves the features the workspace snapshot was built with", { skip: !workspaceTree && "needs a Mac, whose host features it compares, with cargo and a filled registry cache" }, () => {
+test("a focused build with test-features resolves the features the workspace snapshot was built with", { skip: cannotCompare }, () => {
+  assert.ok(workspaceTree, "cargo tree --workspace has to work here: fetch the crates first");
   for (const crate of ["app", "ui", "state"]) {
-    const extra = [...treeOf(["-p", crate, "-p", "test-features"])].filter((entry) => !workspaceTree.has(entry));
+    const extra = [...treeOf(["-p", crate, "-p", "test-features", ...compared.asks])].filter((entry) => !workspaceTree.has(entry) && !compared.asked.test(entry));
     assert.deepEqual(extra, [], `${crate} would compile these again on a warm target`);
   }
   assert.notDeepEqual([...treeOf(["-p", "app"])].filter((entry) => !workspaceTree.has(entry)), [], "alone it still differs, so the extra package is what matches them");
+});
+
+test("a focused build with test-features compiles nothing again that the workspace build compiled, build scripts and proc macros included", { skip: cannotCompare }, () => {
+  const workspaceUnits = unitsOf(["--workspace"]);
+  for (const crate of ["app", "ui", "state"]) {
+    const again = [...unitsOf(["-p", crate, "-p", "test-features", ...compared.asks])].filter(([hash, unit]) => !workspaceUnits.has(hash) && !(compared.asks.length && /^(?:app|test-features)#/.test(unit)));
+    assert.deepEqual(again.map(([, unit]) => unit), [], `${crate} would compile these again on a warm target`);
+  }
 });
 
 test("a list of relocated units that an older sync carried over from another build is ignored for that build's own list", { skip: !onMac && "APFS clones need macOS" }, () => {

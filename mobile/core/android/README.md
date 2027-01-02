@@ -12,13 +12,13 @@ The Gradle library the Android app links to reach the shared Rust core in `crate
   build if a UniFFI update changes that converter. Callers don't clean text for this themselves.
 - `src/main/kotlin/com/ardia/mobile/kit`: `EventStream.asFlow()` and `LogcatCoreLogger`.
 
-`core/` is a build product and is not committed. `preBuild` runs `scripts/mobile/build-android-core.sh`, which hashes
+`core/` is a build product and is not committed. `preBuild` runs `scripts/platform/mobile/build-android-core.sh`, which hashes
 the Rust inputs (every local crate plus the files cargo's dep-info lists) and does nothing when they haven't changed.
 
 ```sh
-scripts/mobile/build-android-core.sh            # both ABIs and the Kotlin
-scripts/mobile/build-android-core.sh --host     # also this machine's library, for JVM unit tests
-scripts/mobile/build-android-core.sh --check    # build nothing, fail when core/ is stale
+scripts/platform/mobile/build-android-core.sh            # both ABIs and the Kotlin
+scripts/platform/mobile/build-android-core.sh --host     # also this machine's library, for JVM unit tests
+scripts/platform/mobile/build-android-core.sh --check    # build nothing, fail when core/ is stale
 ```
 
 Gradle properties: `-Pardia.core.abis=arm64-v8a` builds one ABI; `-Pardia.core.prebuilt=true` never runs cargo and

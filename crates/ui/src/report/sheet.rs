@@ -28,7 +28,7 @@ use super::{
     field_problem, short_address, title_counter, tokens, watch_end_date,
 };
 use crate::primitives::shapes::Divider;
-use crate::primitives::tokens::space;
+use crate::primitives::tokens::{border, space};
 
 pub const PAD: f32 = theme::tokens::space::XXL;
 pub const MAX_HEIGHT_SHARE: f32 = 0.9;
@@ -110,9 +110,15 @@ pub struct ReportSheetView {
     synced: bool,
     player: Option<(String, gpui::NativeView)>,
     presence: Presence<Arc<ReportView>>,
+    scroll: gpui::ScrollHandle,
 }
 
 impl ReportSheetView {
+    #[cfg(test)]
+    pub(crate) fn title_input_style(&self, cx: &gpui::App) -> InputStyle {
+        *self.title.read(cx).style()
+    }
+
     fn sync_player(&mut self, path: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         if self.player.as_ref().map(|(p, _)| p) == path.as_ref() {
             return;
@@ -189,6 +195,7 @@ impl ReportSheetView {
             synced: false,
             player: None,
             presence: Presence::default(),
+            scroll: gpui::ScrollHandle::new(),
         }
     }
 
@@ -206,6 +213,7 @@ impl ReportSheetView {
             return;
         }
         self.synced = true;
+        self.scroll = gpui::ScrollHandle::new();
         let draft = view.draft.clone();
         self.title
             .update(cx, |i, cx| i.set_text(draft.title.clone(), false, cx));
@@ -220,7 +228,7 @@ impl ReportSheetView {
         text.map(|t| {
             TextRole::SupportingEmphasis
                 .apply(div())
-                .text_color(p.destructive)
+                .text_color(p.panel_text.destructive)
                 .child(t)
                 .into_any_element()
         })
@@ -307,7 +315,7 @@ impl ReportSheetView {
                                 FontWeight::NORMAL
                             })
                             .text_color(if counter.full {
-                                p.destructive
+                                p.panel_text.destructive
                             } else {
                                 p.text_tertiary
                             })
@@ -376,7 +384,7 @@ impl ReportSheetView {
                     .child(
                         TextRole::BodyEmphasis
                             .apply(div())
-                            .text_color(p.form_accent)
+                            .text_color(p.panel_text.link)
                             .child(crate::i18n::t("Preview")),
                     )
                     .child(symbol(
@@ -524,7 +532,7 @@ impl ReportSheetView {
                         .into_any_element(),
                     UploadState::Failed { message, .. } => div()
                         .text_size(px(crate::primitives::tokens::type_size::small()))
-                        .text_color(p.destructive)
+                        .text_color(p.panel_text.destructive)
                         .child(message.clone())
                         .into_any_element(),
                     _ => TextRole::Caption
@@ -687,7 +695,8 @@ impl Render for ReportSheetView {
             window.request_animation_frame();
         }
         let state = self.host.store().snapshot();
-        let p = Look::new(&state, self.window_id.as_str(), window.appearance()).p;
+        let look = Look::new(&state, self.window_id.as_str(), window.appearance());
+        let p = look.panel_look().p;
         if !showing.leaving {
             let watched = view
                 .recording
@@ -706,6 +715,7 @@ impl Render for ReportSheetView {
             (None, false) => (SheetSize::Xl, self.form(&view, &p, cx)),
         };
         let max_height = sheet_max_height(crate::scale::points(window.viewport_size().height));
+        let gutter = PAD - border::FOCUS;
         let escape = Arc::clone(&self.host);
         deferred(
             crate::primitives::sheets::Dialog::sheet("report-sheet", size, &p)
@@ -714,12 +724,18 @@ impl Render for ReportSheetView {
                 .pad(0.)
                 .on_dismiss(move |_, _| escape.report_command(ReportCommand::Close))
                 .child(
-                    div().py(px(PAD)).child(
-                        div()
-                            .id("report-sheet-scroll")
-                            .max_h(px(max_height - PAD * 2.0))
-                            .overflow_y_scroll()
-                            .child(div().px(px(PAD)).child(body)),
+                    div().py(px(gutter)).child(
+                        crate::primitives::focus_reveal::follows_tab(
+                            div()
+                                .id("report-sheet-scroll")
+                                .debug_selector(|| "report-sheet-scroll".into())
+                                .max_h(px(max_height - gutter * 2.0))
+                                .overflow_y_scroll(),
+                            &self.scroll,
+                            gpui::Pixels::ZERO,
+                            gpui::Pixels::ZERO,
+                        )
+                        .child(div().px(px(PAD)).py(px(border::FOCUS)).child(body)),
                     ),
                 ),
         )

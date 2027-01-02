@@ -1,8 +1,10 @@
 pub mod engine_offer;
 mod quiet;
 mod request;
+mod selection;
 mod shortcuts;
 mod shortfall;
+mod sources;
 pub mod steps;
 mod window_events;
 
@@ -33,10 +35,9 @@ use crate::host_data::{
 use crate::keybindings::Dismiss;
 use crate::look::{Look, ui_font};
 use crate::msg::{Emit, Msg};
-use crate::primitives::a11y::{Accessible, Role};
 use crate::primitives::controls::{
-    ButtonKind, Checkbox, MenuRow, Notice, NoticeTone, PopUp, PushButton, RadioLook,
-    pop_up_metrics, popover, radio, spinner,
+    ButtonKind, Checkbox, MenuRow, Notice, NoticeTone, PopUp, PushButton, pop_up_metrics, popover,
+    spinner,
 };
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::pop_up_menu::{self, PopUpChoice};
@@ -47,7 +48,6 @@ use crate::window::backdrop::BackdropDriver;
 use theme::tokens::{TypeSize, popover_width, space};
 
 pub const IMPORT_SIZE: [f32; 2] = [640.0, 600.0];
-pub const BROWSER_ROW: f32 = 52.0;
 pub const AVATAR: f32 = 28.0;
 pub const LOADING_TOP: f32 = 80.0;
 pub const CHOOSE_TITLE: &str = "Import from Another Browser";
@@ -242,6 +242,7 @@ impl ImportWindowView {
         if fresh == self.browsers {
             return;
         }
+        self.reconcile_selection(fresh.as_deref().unwrap_or_default());
         self.browsers = fresh;
         if self.stage == Stage::Access
             && let Some(updated) = self.chosen().cloned()
@@ -288,24 +289,11 @@ impl ImportWindowView {
         self.kinds = browser.kinds.clone();
     }
 
-    fn selected_profiles(&self, browser: &ImportBrowser) -> Vec<ImportBrowserProfile> {
-        browser
-            .profiles
-            .iter()
-            .filter(|profile| {
-                self.source_profiles.contains(&profile.id)
-                    || (browser.by_spaces()
-                        && profile.spaces.iter().any(|s| self.spaces.contains(&s.id)))
-            })
-            .cloned()
-            .collect()
-    }
-
     fn tabs_locked(&self, browser: &ImportBrowser) -> bool {
         let sidebar_kinds = ["tabs", "pinnedTabs", "favorites"]
             .iter()
             .any(|k| self.kinds.iter().any(|picked| picked == k));
-        self.selected_profiles(browser).iter().any(|p| {
+        self.selected_profiles(browser).any(|p| {
             p.tabs_need_key
                 && (self.kinds.iter().any(|k| k == "tabs") || (p.dia_sidebar && sidebar_kinds))
         })
@@ -425,6 +413,7 @@ impl ImportWindowView {
             let outcome = answer.await.unwrap_or_else(|_| Err("cancelled".into()));
             let _ = view.update(cx, |view, cx| {
                 view.unlocking = false;
+                view.take_browsers();
                 let asked = view.unlock_asked.take();
                 cx.notify();
                 if !matches!(view.stage, Stage::Unlock { .. })
@@ -467,6 +456,10 @@ impl ImportWindowView {
 
     fn plan(&self) -> Option<ImportPlan> {
         let browser = self.chosen()?;
+        let profiles: Vec<_> = self.selected_profiles(browser).cloned().collect();
+        if profiles.is_empty() {
+            return None;
+        }
         let by_spaces = browser.by_spaces();
         let mut wanted = self.kinds.clone();
         if by_spaces {
@@ -478,7 +471,7 @@ impl ImportWindowView {
         Some(ImportPlan {
             source_id: browser.id.clone(),
             source_name: browser.name.clone(),
-            profiles: self.selected_profiles(browser),
+            profiles,
             kinds: KIND_ORDER
                 .iter()
                 .filter(|kind| wanted.iter().any(|picked| picked == *kind))
@@ -509,8 +502,10 @@ impl ImportWindowView {
             self.stage = Stage::Safari { error: None };
             return;
         }
-        if self.stage == Stage::Choosing
-            && (browser.profiles.len() > 1 || (browser.by_spaces() && browser.spaces().len() > 1))
+        if !self.profiles_ready()
+            || (self.stage == Stage::Choosing
+                && (browser.profiles.len() > 1
+                    || (browser.by_spaces() && browser.spaces().len() > 1)))
         {
             self.stage = Stage::Profiles;
             return;
@@ -523,20 +518,6 @@ impl ImportWindowView {
         if let Some(plan) = self.plan() {
             self.start(plan);
         }
-    }
-
-    pub fn profiles_ready(&self) -> bool {
-        let Some(browser) = self.chosen() else {
-            return false;
-        };
-        if !browser.picks_spaces() {
-            return !self.source_profiles.is_empty();
-        }
-        !self.spaces.is_empty()
-            || browser
-                .profiles
-                .iter()
-                .any(|p| p.spaces.is_empty() && self.source_profiles.contains(&p.id))
     }
 
     fn skip_encrypted(&mut self) {
@@ -673,6 +654,15 @@ impl ImportWindowView {
             return;
         };
         if let Msg::Command(id) = msg {
+            if matches!(id.as_ref(), "import:start" | "import:skipEncrypted") {
+                let stage = self.stage.clone();
+                let source = self.source.clone();
+                self.take_browsers();
+                if self.stage != stage || self.source != source {
+                    cx.notify();
+                    return;
+                }
+            }
             match id.as_ref() {
                 "import:start" => {
                     if matches!(self.stage, Stage::Unlock { .. }) {
@@ -886,53 +876,6 @@ fn command(text: String) -> Msg {
     Msg::Command(SharedString::from(text))
 }
 
-fn browser_row(view: &ImportWindowView, browser: &ImportBrowser) -> gpui::AnyElement {
-    let p = view.look.p;
-    let selected = view.source.as_deref() == Some(browser.id.as_str());
-    let detail = browser.detail();
-    let key = browser.id.clone();
-    PushButton::card_row(
-        SharedString::from(format!("import-source:{}", browser.id)),
-        browser.name.clone(),
-        selected,
-        &p,
-    )
-    .debug_selector(move || format!("import-source:{key}"))
-    .h(px(BROWSER_ROW))
-    .flex()
-    .items_center()
-    .gap(px(space::L))
-    .on_click(
-        view.emit
-            .click(command(format!("import:source:{}", browser.id))),
-    )
-    .child(radio(selected, RadioLook::Form, &p))
-    .child(
-        div()
-            .size(px(32.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(steps::app_icon(view, &browser.id, 32.)),
-    )
-    .child(
-        TextRole::TitleEmphasis
-            .apply(div())
-            .flex_1()
-            .min_w_0()
-            .child(SharedString::from(browser.name.clone())),
-    )
-    .when(!detail.is_empty(), |this| {
-        this.child(
-            div()
-                .text_size(px(TypeSize::Small.points()))
-                .text_color(p.text_secondary)
-                .child(SharedString::from(detail)),
-        )
-    })
-    .into_any_element()
-}
-
 fn choose_body(view: &ImportWindowView) -> gpui::AnyElement {
     let p = view.look.p;
     let Some(browsers) = view.browsers.as_ref() else {
@@ -963,14 +906,7 @@ fn choose_body(view: &ImportWindowView) -> gpui::AnyElement {
                 .child(crate::platform_copy::NO_BROWSERS_TO_IMPORT)
                 .into_any_element()
         } else {
-            div()
-                .id("import-sources")
-                .a11y(Role::RadioGroup, CHOOSE_TITLE)
-                .flex()
-                .flex_col()
-                .gap(px(space::S))
-                .children(browsers.iter().map(|browser| browser_row(view, browser)))
-                .into_any_element()
+            sources::list(view, browsers).into_any_element()
         })
         .when_some(
             chosen.filter(|b| !b.needs_full_disk_access),
@@ -1878,7 +1814,7 @@ impl Render for ImportWindowView {
                 error.as_deref(),
             ),
             Stage::Unlock { error } => {
-                let (id, service, name, many) = self
+                let (id, service, name) = self
                     .chosen()
                     .map(|b| {
                         (
@@ -1887,11 +1823,10 @@ impl Render for ImportWindowView {
                                 .clone()
                                 .unwrap_or_else(|| steps::keychain_service(&b.id, &b.name)),
                             b.name.clone(),
-                            self.source_profiles.len() > 1,
                         )
                     })
                     .unwrap_or_default();
-                steps::unlock_body(self, &id, &service, &name, many, error.as_deref())
+                steps::unlock_body(self, &id, &service, &name, error.as_deref())
             }
         };
         div()
@@ -1907,6 +1842,7 @@ impl Render for ImportWindowView {
             .text_color(p.text)
             .map(|root| crate::window::app_shortcuts::listen(root, cx))
             .on_action(cx.listener(Self::on_dismiss))
+            .on_key_down(cx.listener(Self::tab_through))
             .bg(canvas)
             .child(crate::primitives::sheets::window_scroll_body(
                 "import-body",

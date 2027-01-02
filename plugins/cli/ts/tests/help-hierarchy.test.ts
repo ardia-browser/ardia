@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { commandName, hasHelpFlag } from "../src/browse/args.ts";
 import { Ctx } from "../src/browse/commands/ctx.ts";
 import { asksHelp, dispatch } from "../src/browse/commands/index.ts";
+import { SCRIPT_USAGE, scriptWords } from "../src/browse/commands/parse.ts";
 import { commandHelp } from "../src/browse/help.ts";
 import { OVERVIEW, OVERVIEW_ALL } from "../src/browse/help-text.ts";
 import { pluginVerdict } from "../src/browse/plugin-grammar.ts";
@@ -119,6 +120,22 @@ function minimalCtx(): Ctx {
 }
 
 describe("layered CLI --help hierarchy", () => {
+  test.each(["script", "repl"])("%s usage offers together only what the parser takes together", (name) => {
+    const groups = [...(commandHelp(name).split("\n")[0] as string).matchAll(/\[([^\]]*)\]/gu)].map((group) => (group[1] as string).split(" | "));
+    const together = (...choices: string[]) => () => scriptWords(choices.flatMap((choice) => choice.split(" ")), { "--out": "value" });
+    expect(groups[0]).toEqual(["file.js", "'<code>'", "-e '<code>'", "-f file.js"]);
+    for (const [at, group] of groups.entries()) {
+      for (const choice of group) {
+        for (const other of groups.slice(at + 1).flat()) expect(together(choice, other), `${choice} ${other}`).not.toThrow();
+      }
+    }
+    for (const word of ["file.js", "'<code>'"]) {
+      for (const flag of ["-e '<code>'", "-f file.js"]) expect(together(word, flag), `${word} ${flag}`).toThrow(SCRIPT_USAGE);
+    }
+    expect(together("-e '<code>'", "-f file.js")).not.toThrow();
+    expect(commandHelp(name)).toContain("With both -e and -f, -e wins");
+  });
+
   test("ardia browse --help leads with the 3-layer mental model and stays concise", () => {
     const overview = commandHelp(undefined);
     expect(overview).toBe(OVERVIEW);

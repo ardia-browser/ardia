@@ -3,13 +3,13 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use crate::primitives::a11y::Accessible;
+use crate::primitives::a11y::{Accessible, InSet, Role};
 use crate::scale::px;
 use engine::DownloadCommand;
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, Entity, IntoElement, MouseButton, ObjectFit,
-    ParentElement, Pixels, Point, RenderOnce, SharedString, Styled, Window, anchored, deferred,
-    div, img, prelude::*,
+    AnyElement, App, ClickEvent, Entity, IntoElement, MouseButton, ObjectFit, ParentElement,
+    Pixels, Point, RenderOnce, SharedString, Styled, Window, anchored, deferred, div, img,
+    prelude::*,
 };
 use state::downloads::{Download, DownloadList, DownloadState, TrashRequest};
 use state::windows::WindowKind;
@@ -27,7 +27,7 @@ use crate::primitives::controls::{
 };
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::list::{self, ListRow, group_frame};
-use crate::primitives::text_input::{InputEvent, InputStyle, TextInput};
+use crate::primitives::text_input::TextInput;
 use crate::primitives::virtual_list::{self, VirtualItem, virtual_list};
 use crate::window::chrome::Chrome;
 
@@ -88,7 +88,7 @@ fn window_scope(state: &BrowserState, window: &WindowId) -> Option<WindowScope> 
 #[derive(Clone)]
 pub struct ShownDownloads {
     pub held: bool,
-    pub items: Rc<[Download]>,
+    pub items: Rc<[Arc<Download>]>,
     pub keys: Rc<[SharedString]>,
     pub revision: u64,
 }
@@ -113,11 +113,11 @@ pub fn shown_downloads(state: &BrowserState, window: &WindowId) -> ShownDownload
         {
             return memo.shown.clone();
         }
-        let items: Rc<[Download]> = if scope.is_some() {
+        let items: Rc<[Arc<Download>]> = if scope.is_some() {
             state
                 .downloads
                 .items()
-                .iter()
+                .shared()
                 .filter(|download| download_visible_in(state, download, window))
                 .cloned()
                 .collect()
@@ -129,7 +129,7 @@ pub fn shown_downloads(state: &BrowserState, window: &WindowId) -> ShownDownload
             .map(|download| SharedString::from(download.id.to_string()))
             .collect();
         let shown = ShownDownloads {
-            held: items.iter().any(awaits_keep),
+            held: items.iter().any(|download| awaits_keep(download)),
             items,
             keys,
             revision: virtual_list::next_revision(),
@@ -162,7 +162,7 @@ pub use super::download_files::{
 };
 use super::download_files::{known_file, recheck_when_finished_changed};
 
-pub fn newest_draggable_download(state: &BrowserState, window: &WindowId) -> Option<Download> {
+pub fn newest_draggable_download(state: &BrowserState, window: &WindowId) -> Option<Arc<Download>> {
     shown_downloads(state, window)
         .items
         .first()
@@ -270,6 +270,7 @@ pub fn download_menu(
 
 pub struct DownloadsUi {
     pub search: Entity<TextInput>,
+    pub(super) window: WindowId,
     pub menu: Option<(String, Point<Pixels>)>,
     filtered: Option<Filtered>,
 }
@@ -284,6 +285,15 @@ struct Filtered {
 }
 
 impl DownloadsUi {
+    pub(super) fn from_remembered(search: Entity<TextInput>, window: WindowId) -> Self {
+        DownloadsUi {
+            search,
+            window,
+            menu: None,
+            filtered: None,
+        }
+    }
+
     fn filtered(&mut self, shown: &ShownDownloads, query: &str) -> &Filtered {
         let stale = self
             .filtered
@@ -383,8 +393,14 @@ impl Ctx {
             DownloadMenuItem::CopyLink => {
                 let state = self.host.store().snapshot();
                 if let Some(row) = state.downloads.get(id).filter(|d| !d.address_cleared()) {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(row.url.clone()));
-                    telemetry::counts::count("url_copies_uncleaned");
+                    cx.write_to_clipboard_with_result(
+                        gpui::ClipboardItem::new_string(row.url.clone()),
+                        Box::new(|ok| {
+                            if ok {
+                                telemetry::counts::count("url_copies_uncleaned");
+                            }
+                        }),
+                    );
                 }
             }
             DownloadMenuItem::Remove => self.remove(id),
@@ -417,32 +433,8 @@ impl RenderOnce for DownloadsPage {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = self.p;
         let key = list_key(&self.window, &self.tab);
-        let forget_key = key.clone();
-        let ui = window.use_keyed_state(
-            ElementId::Name(SharedString::from(format!("downloads-ui:{}", self.tab))),
-            cx,
-            move |_, cx| {
-                virtual_list::forget(&forget_key);
-                recheck_files();
-                let style = InputStyle::palette(&p);
-                let search = cx.new(|cx| {
-                    let mut input = TextInput::new("Search downloads", cx);
-                    input.set_style(style, cx);
-                    input
-                });
-                cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
-                    if matches!(event, InputEvent::Changed { .. }) {
-                        cx.notify();
-                    }
-                })
-                .detach();
-                DownloadsUi {
-                    search,
-                    menu: None,
-                    filtered: None,
-                }
-            },
-        );
+        let (ui, search, query) =
+            super::tab_search_memory::mount_downloads_ui(&self.tab, &self.window, &p, window, cx);
         let ctx = Ctx {
             tab: self.tab.clone(),
             window: self.window.clone(),
@@ -450,8 +442,6 @@ impl RenderOnce for DownloadsPage {
             ui: ui.clone(),
             p,
         };
-        let search = ui.read(cx).search.clone();
-        let query = search.read(cx).text().to_owned();
         let (revision, indices, items, clearable) = ui.update(cx, |ui, _| {
             let filtered = ui.filtered(&self.downloads, &query);
             (
@@ -496,13 +486,18 @@ impl RenderOnce for DownloadsPage {
             let rows = virtual_list(key, &handle)
                 .items_with(revision, items.len(), |ix| items[ix].clone())
                 .gap(LIST_GAP)
-                .render(|ix, _| download_card(&ctx, &all[indices[ix]]));
+                .render(|ix, _| download_card(&ctx, &all[indices[ix]], ix));
             div()
                 .id("downloads-list")
                 .debug_selector(|| "downloads-list".into())
+                .a11y(Role::List, "Downloads")
+                .a11y_set_size(indices.len())
                 .size_full()
                 .overflow_y_scroll()
-                .track_scroll(&handle)
+                .map(|list| {
+                    let edge = px(theme::tokens::space::M);
+                    crate::primitives::focus_reveal::follows_tab(list, &handle, edge, edge)
+                })
                 .child(
                     div()
                         .w_full()
@@ -528,7 +523,7 @@ impl RenderOnce for DownloadsPage {
     }
 }
 
-fn download_card(ctx: &Ctx, download: &Download) -> AnyElement {
+fn download_card(ctx: &Ctx, download: &Arc<Download>, index: usize) -> AnyElement {
     let p = ctx.p;
     let exists = file_exists(download);
     let done = download.state == DownloadState::Finished && exists;
@@ -562,7 +557,7 @@ fn download_card(ctx: &Ctx, download: &Download) -> AnyElement {
         },
         CARD_ICON,
     );
-    let menu_download = download.clone();
+    let menu_download = Arc::clone(download);
     let menu = ctx.clone();
     let mut buttons: Vec<AnyElement> = Vec::new();
     if blocked {
@@ -676,7 +671,8 @@ fn download_card(ctx: &Ctx, download: &Download) -> AnyElement {
         .interactive(false)
         .padding(CARD_PAD, CARD_PAD)
         .corner(theme::tokens::radius::card())
-        .a11y(crate::primitives::a11y::Role::Group, name)
+        .a11y(Role::Group, name)
+        .a11y_set_item(index)
         .debug_selector(|| "download-card".into())
         .when(done, |this| {
             let drag_icon = ctx
@@ -784,13 +780,13 @@ fn open_download_menu(ctx: &Ctx, download: &Download, at: Point<Pixels>, cx: &mu
                 && super::InternalPage::of(&tab.url)
                     .is_some_and(|page| page.kind() == super::PageKind::Downloads)
         });
-        if still_here && let Some(shown) = state.downloads.get(id.as_str()) {
+        if still_here && let Some(shown) = state.downloads.get_shared(id.as_str()) {
             show_download_menu(&ctx, shown, at, cx)
         }
     });
 }
 
-fn show_download_menu(ctx: &Ctx, download: &Download, at: Point<Pixels>, cx: &mut App) {
+fn show_download_menu(ctx: &Ctx, download: &Arc<Download>, at: Point<Pixels>, cx: &mut App) {
     let items = download_menu(
         download,
         file_exists(download),
@@ -798,7 +794,7 @@ fn show_download_menu(ctx: &Ctx, download: &Download, at: Point<Pixels>, cx: &mu
     );
     if let Some(answer) = ctx.host.show_menu(items) {
         let run = ctx.clone();
-        let chosen = download.clone();
+        let chosen = Arc::clone(download);
         let consent = telemetry::counts::consent_in_scope();
         cx.spawn(async move |cx: &mut gpui::AsyncApp| {
             if let Ok(Some(choice)) = answer.await
@@ -819,7 +815,7 @@ fn show_download_menu(ctx: &Ctx, download: &Download, at: Point<Pixels>, cx: &mu
     });
 }
 
-fn download_menu_popover(ctx: &Ctx, download: &Download, at: Point<Pixels>) -> AnyElement {
+fn download_menu_popover(ctx: &Ctx, download: &Arc<Download>, at: Point<Pixels>) -> AnyElement {
     let p = ctx.p;
     let exists = file_exists(download);
     let mut rows: Vec<AnyElement> = Vec::new();
@@ -837,7 +833,7 @@ fn download_menu_popover(ctx: &Ctx, download: &Download, at: Point<Pixels>) -> A
             continue;
         };
         let run = ctx.clone();
-        let shown = download.clone();
+        let shown = Arc::clone(download);
         let glyph = match item {
             DownloadMenuItem::WhenDone => None,
             DownloadMenuItem::Keep => Some(Icon::Check),
@@ -992,6 +988,7 @@ mod tests {
         let browser = crate::tests::support::Browser::open(cx);
         let ui = cx.new(|cx| DownloadsUi {
             search: cx.new(|cx| TextInput::new("Search downloads", cx)),
+            window: browser.window.clone(),
             menu: None,
             filtered: None,
         });

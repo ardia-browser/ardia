@@ -3,11 +3,13 @@ import { redact } from "../../redact.ts";
 import { pyLoads } from "../cdp/params.ts";
 import { Cancelled, currentSignal, later, withSignal } from "../cdp/cancel.ts";
 import type { Ctx } from "../commands/ctx.ts";
+import { guessedFind } from "../commands/find.ts";
 import { hooks } from "../commands/index.ts";
 import { type Flags, leadingSelector, parse, SELECTOR_ALIAS, withSelector } from "../commands/parse.ts";
 import { BrowseError, ConnectionLost, Usage } from "../daemon-errors.ts";
 import * as flowurl from "../flowurl.ts";
 import { FLOWLOG_FIELD } from "../js/index.ts";
+import { opaqueSlot } from "../opaque.ts";
 import type { Page } from "../state/page.ts";
 import { isSensitiveHeader } from "../state/records.ts";
 import { parseRef } from "../state/refs.ts";
@@ -29,14 +31,16 @@ export const RECORDED = new Set(["open", "click", "dblclick", "fill", "type", "p
 export const ON_ELEMENT = new Set(["click", "dblclick", "fill", "type", "select", "check", "uncheck", "hover", "focus", "scrollintoview"]);
 export const TYPING = new Set(["fill", "type"]);
 export const KEPT_HEADERS = ["accept"];
+const REDACTED = "<redacted>";
 const NO_HUMANIZE: Flags = { "--no-humanize": "bool" };
 const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   open: { "--enable": "multi", "--init-script": "multi", "--capture-console": "bool", "--headers": "value", "--label": "value", "--show": "bool", "--lean": "bool", "--instant-motion": "bool" },
   click: { "--new-tab": "bool", "--button": "value", "--position": "value", "--touch": "bool", "--within": "value", "--no-humanize": "bool", "--selector": "value" },
   dblclick: { "--position": "value", "--within": "value", "--no-humanize": "bool" },
   hover: { "--position": "value", "--within": "value", "--no-humanize": "bool" },
-  type: { "--no-humanize": "bool", "--delay": "value" },
-  find: { "--name": "value", "--exact": "bool", "--partial": "bool", "--no-humanize": "bool", "--nth": "value" },
+  fill: { "--within": "value", "--no-humanize": "bool" },
+  type: { "--within": "value", "--no-humanize": "bool", "--delay": "value" },
+  find: { "--name": "value", "--exact": "bool", "--partial": "bool", "--no-humanize": "bool", "--nth": "value", "--within": "value" },
 };
 const SCRIPT = /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/giu;
 const ATTRIBUTE = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+)/gu;
@@ -327,6 +331,7 @@ function describeFind(options: Record<string, unknown>, given: string[], step: S
     ...(options["exact"] ? ["--exact"] : []),
     ...(options["partial"] ? ["--partial"] : []),
     ...(options["nth"] !== undefined ? ["--nth", String(options["nth"])] : []),
+    ...(typeof options["within"] === "string" ? ["--within", options["within"]] : []),
   ];
   if (TYPING.has(action)) {
     const text = rest.slice(1).join(" ");
@@ -336,15 +341,21 @@ function describeFind(options: Record<string, unknown>, given: string[], step: S
   } else step.replay = [...head, action, ...rest.slice(1), ...flags];
 }
 
+function typesText(name: string, argv: readonly string[]): boolean {
+  return TYPING.has(name) || name === "keyboard" || (name === "find" && argv.some((word) => TYPING.has(word)));
+}
+
 async function describe(state: State, page: Page | null, name: string, argv: string[], step: Step): Promise<void> {
   let options: Record<string, unknown>;
   let args: string[];
   try {
-    [options, args] = parse(name === "fill" ? leadingSelector(argv) : argv, own(COMMAND_FLAGS, name) ?? NO_HUMANIZE, name === "click" ? SELECTOR_ALIAS : {});
+    const words = name === "fill" ? leadingSelector(argv) : name === "find" ? guessedFind(argv)[0] : argv;
+    [options, args] = parse(words, own(COMMAND_FLAGS, name) ?? NO_HUMANIZE, name === "click" ? SELECTOR_ALIAS : {}, (positionals) => opaqueSlot(name, positionals));
     if (name === "click") args = withSelector(options, args, 0, 0);
   } catch (error) {
     if (!(error instanceof Usage)) throw error;
     step.why = "its arguments didn't parse";
+    if (typesText(name, argv)) step.command = [name, REDACTED];
     return;
   }
   if (name === "open") {
@@ -370,7 +381,8 @@ async function describe(state: State, page: Page | null, name: string, argv: str
     else step.replay = onElement(target, name, [...rest, ...extraFlags]);
     if (TYPING.has(name)) {
       const hint = target ? Object.values(target).join(" ") : (args[0] as string);
-      step.typed = { value: rest[0] as string, index: step.replay ? (target !== null && "role" in target ? 4 : 2) : null, hint };
+      step.typed = { value: rest[0] as string, index: step.replay ? (step.replay[0] === "find" ? 4 : 2) : null, hint };
+      step.command = [name, args[0] as string, rest[0] as string, ...withinFlags];
       step.probeAfter = true;
     }
     return;
@@ -381,7 +393,10 @@ async function describe(state: State, page: Page | null, name: string, argv: str
       step.replay = ["keyboard", args[0] as string, text];
       step.typed = { value: text, index: 2 };
       step.probeAfter = true;
-    } else step.why = "an unknown keyboard command";
+    } else {
+      step.why = "an unknown keyboard command";
+      step.command = [name, REDACTED];
+    }
     return;
   }
   if (name === "find") {

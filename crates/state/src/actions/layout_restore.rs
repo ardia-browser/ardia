@@ -140,7 +140,7 @@ impl Tx<'_> {
                                 t.page.wake = None;
                             }
                             t.url = url;
-                            t.title = spec.title.clone();
+                            t.title = omnibox::safety::clean_title(&spec.title);
                             t.favicon = spec.favicon.clone();
                             t.container_id = container;
                         }
@@ -153,7 +153,7 @@ impl Tx<'_> {
                     let mut tab =
                         Tab::new(id.clone(), window.clone(), profile.clone(), "", self.now);
                     tab.url = url;
-                    tab.title = spec.title.clone();
+                    tab.title = omnibox::safety::clean_title(&spec.title);
                     tab.favicon = spec.favicon.clone();
                     tab.zoom = zoom;
                     tab.pin = pin;
@@ -443,21 +443,26 @@ impl Tx<'_> {
         if reused.is_empty() {
             return;
         }
+        let panes = reused
+            .iter()
+            .filter(|id| self.s.split_of(id.as_str()).is_some());
+        let keys: HashSet<_> = panes
+            .filter_map(|id| self.s.tabs.get(id))
+            .map(|t| (&t.profile_id, t.pin_key()))
+            .collect();
+        let origins = self.s.splits.values().flat_map(|s| s.origins.keys());
+        let mirrors: Vec<_> = origins
+            .filter_map(|id| self.s.tabs.get(id))
+            .filter(|t| keys.contains(&(&t.profile_id, t.pin_key())))
+            .filter(|t| !reused.contains(&t.id) && self.s.in_pinned_container(t.id.as_str()))
+            .map(|t| t.id.clone())
+            .collect();
+        self.clear_split_origins_for(&mirrors);
         let left = groups::leave_groups(&self.s.groups, reused);
         if left != *self.s.groups {
             self.set_groups(left);
         }
-        let touched: Vec<Arc<SplitView>> = self
-            .s
-            .splits
-            .values()
-            .filter(|s| s.tab_ids().iter().any(|t| reused.contains(t)))
-            .cloned()
-            .collect();
-        for split in touched {
-            let rest = split.without_panes(reused);
-            self.replace_split(&split.id, (rest.pane_count() >= 2).then_some(rest));
-        }
+        self.detach_from_splits(reused);
     }
 
     fn place_layout_groups(
@@ -692,3 +697,94 @@ impl Tx<'_> {
 
 #[cfg(kani)]
 mod proofs;
+
+#[cfg(test)]
+mod tests {
+    use crate::actions::{Action, NewTab};
+    use crate::ids::IdGen;
+    use crate::model::TabPin;
+    use crate::persistence::session::{LoadOptions, SessionData};
+    use crate::saved_layout::{LayoutPin, LayoutTab, SavedLayout};
+    use crate::state::BrowserState;
+    use crate::windows::WindowKind;
+
+    #[test]
+    fn restore_layout_strips_bidi_overrides_from_restored_and_new_tab_titles() {
+        let mut state = BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 0);
+        let ids = IdGen::with_launch("layout-title");
+        let window = state
+            .apply(
+                Action::OpenWindow {
+                    kind: WindowKind::Main,
+                    profile: None,
+                    url: None,
+                    frame: None,
+                },
+                1,
+                &ids,
+            )
+            .unwrap()
+            .window
+            .unwrap();
+        let existing = state
+            .apply(
+                Action::NewTab {
+                    window: window.clone(),
+                    tab: NewTab {
+                        url: Some("https://pin.example/".into()),
+                        background: true,
+                        pin: Some(TabPin::Row),
+                        ..Default::default()
+                    },
+                },
+                2,
+                &ids,
+            )
+            .unwrap()
+            .tab
+            .unwrap();
+        state
+            .apply(
+                Action::SleepTabs {
+                    tabs: vec![existing.clone()],
+                },
+                3,
+                &ids,
+            )
+            .unwrap();
+        let pin_key = state.tabs[&existing].pin_key().to_owned();
+        let restored = state
+            .apply(
+                Action::RestoreLayout {
+                    window,
+                    layout: Box::new(SavedLayout {
+                        tabs: vec![
+                            LayoutTab {
+                                pin_key: Some(pin_key),
+                                url: "https://pin.example/".into(),
+                                title: "Invoice \u{202e}1234".into(),
+                                pin: Some(LayoutPin::Row),
+                                ..Default::default()
+                            },
+                            LayoutTab {
+                                url: "https://fresh.example/".into(),
+                                title: "a\u{202e}b\u{2067}c".into(),
+                                ..Default::default()
+                            },
+                        ],
+                        ..Default::default()
+                    }),
+                    close_others: false,
+                },
+                4,
+                &ids,
+            )
+            .unwrap()
+            .layout
+            .unwrap();
+        assert_eq!(restored.tabs[0], existing);
+        assert_eq!(state.tabs[&restored.tabs[0]].title, "Invoice 1234");
+        assert_ne!(restored.tabs[1], existing);
+        assert_eq!(state.tabs[&restored.tabs[1]].title, "abc");
+    }
+}

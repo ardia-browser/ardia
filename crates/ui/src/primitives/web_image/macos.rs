@@ -13,6 +13,8 @@ struct DictionaryCallBacks {
 const NUMBER_SINT64: isize = 4;
 const ALPHA_PREMULTIPLIED_LAST: u32 = 1;
 const BYTE_ORDER_32_BIG: u32 = 4 << 12;
+const INTERPOLATION_MEDIUM: i32 = 4;
+const UPRIGHT: u32 = 1;
 
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
@@ -43,9 +45,12 @@ unsafe extern "C" {
     static kCGImageSourceThumbnailMaxPixelSize: Ref;
     static kCGImagePropertyPixelWidth: Ref;
     static kCGImagePropertyPixelHeight: Ref;
+    static kCGImagePropertyHasAlpha: Ref;
+    static kCGImagePropertyOrientation: Ref;
     fn CGImageSourceCreateWithData(data: Ref, options: Ref) -> Ref;
     fn CGImageSourceGetCount(source: Ref) -> usize;
     fn CGImageSourceCopyPropertiesAtIndex(source: Ref, index: usize, options: Ref) -> Ref;
+    fn CGImageSourceCreateImageAtIndex(source: Ref, index: usize, options: Ref) -> Ref;
     fn CGImageSourceCreateThumbnailAtIndex(source: Ref, index: usize, options: Ref) -> Ref;
 }
 
@@ -63,6 +68,7 @@ unsafe extern "C" {
         space: Ref,
         bitmap_info: u32,
     ) -> Ref;
+    fn CGContextSetInterpolationQuality(context: Ref, quality: i32);
     fn CGContextDrawImage(context: Ref, rect: CGRect, image: Ref);
 }
 
@@ -110,23 +116,7 @@ pub(super) fn check_frames(_: &[u8], _: ImageFormat, _: u32, _: u32) -> Option<(
     Some(())
 }
 
-pub fn thumbnail(bytes: &[u8], max_side: u32) -> Option<RgbaImage> {
-    let length = isize::try_from(bytes.len()).ok()?;
-    let data = Owned::new(unsafe { CFDataCreate(std::ptr::null(), bytes.as_ptr(), length) })?;
-    let lazy = dictionary(&[(unsafe { kCGImageSourceShouldCache }, unsafe {
-        kCFBooleanFalse
-    })])?;
-    let source = Owned::new(unsafe { CGImageSourceCreateWithData(data.0, lazy.0) })?;
-    if unsafe { CGImageSourceGetCount(source.0) } == 0 {
-        return None;
-    }
-    let properties =
-        Owned::new(unsafe { CGImageSourceCopyPropertiesAtIndex(source.0, 0, lazy.0) })?;
-    let width = number_of(properties.0, unsafe { kCGImagePropertyPixelWidth })?;
-    let height = number_of(properties.0, unsafe { kCGImagePropertyPixelHeight })?;
-    if !super::fits_source(width, height) {
-        return super::over_budget();
-    }
+fn scaled_by_image_io(source: &Owned, max_side: u32) -> Option<Owned> {
     let side = i64::from(max_side);
     let side_number = Owned::new(unsafe {
         CFNumberCreate(
@@ -152,13 +142,44 @@ pub fn thumbnail(bytes: &[u8], max_side: u32) -> Option<RgbaImage> {
             side_number.0,
         ),
     ])?;
-    let image = Owned::new(unsafe { CGImageSourceCreateThumbnailAtIndex(source.0, 0, options.0) })?;
-    let out_width = unsafe { CGImageGetWidth(image.0) };
-    let out_height = unsafe { CGImageGetHeight(image.0) };
-    let limit = max_side as usize;
-    if out_width == 0 || out_height == 0 || out_width > limit || out_height > limit {
+    Owned::new(unsafe { CGImageSourceCreateThumbnailAtIndex(source.0, 0, options.0) })
+}
+
+pub fn thumbnail(bytes: &[u8], max_side: u32) -> Option<RgbaImage> {
+    let length = isize::try_from(bytes.len()).ok()?;
+    let data = Owned::new(unsafe { CFDataCreate(std::ptr::null(), bytes.as_ptr(), length) })?;
+    let lazy = dictionary(&[(unsafe { kCGImageSourceShouldCache }, unsafe {
+        kCFBooleanFalse
+    })])?;
+    let source = Owned::new(unsafe { CGImageSourceCreateWithData(data.0, lazy.0) })?;
+    if unsafe { CGImageSourceGetCount(source.0) } == 0 {
         return None;
     }
+    let properties =
+        Owned::new(unsafe { CGImageSourceCopyPropertiesAtIndex(source.0, 0, lazy.0) })?;
+    let width = number_of(properties.0, unsafe { kCGImagePropertyPixelWidth })?;
+    let height = number_of(properties.0, unsafe { kCGImagePropertyPixelHeight })?;
+    if !super::fits_source(width, height) {
+        return super::over_budget();
+    }
+    let has_alpha =
+        unsafe { CFDictionaryGetValue(properties.0, kCGImagePropertyHasAlpha) == kCFBooleanTrue };
+    let image = if !has_alpha || width.max(height) <= max_side {
+        scaled_by_image_io(&source, max_side)?
+    } else if number_of(properties.0, unsafe { kCGImagePropertyOrientation })
+        .is_none_or(|orientation| orientation == UPRIGHT)
+    {
+        Owned::new(unsafe { CGImageSourceCreateImageAtIndex(source.0, 0, lazy.0) })?
+    } else {
+        scaled_by_image_io(&source, width.max(height))?
+    };
+    let image_width = u32::try_from(unsafe { CGImageGetWidth(image.0) }).ok()?;
+    let image_height = u32::try_from(unsafe { CGImageGetHeight(image.0) }).ok()?;
+    if image_width == 0 || image_height == 0 {
+        return None;
+    }
+    let (out_width, out_height) = super::fit_within(image_width, image_height, max_side);
+    let (out_width, out_height) = (out_width as usize, out_height as usize);
     let mut pixels = vec![0u8; out_width * out_height * 4];
     let space = Owned::new(unsafe { CGColorSpaceCreateDeviceRGB() })?;
     let context = Owned::new(unsafe {
@@ -179,7 +200,10 @@ pub fn thumbnail(bytes: &[u8], max_side: u32) -> Option<RgbaImage> {
             height: out_height as f64,
         },
     };
-    unsafe { CGContextDrawImage(context.0, rect, image.0) };
+    unsafe {
+        CGContextSetInterpolationQuality(context.0, INTERPOLATION_MEDIUM);
+        CGContextDrawImage(context.0, rect, image.0);
+    }
     drop(context);
     for pixel in pixels.as_chunks_mut::<4>().0 {
         let alpha = u32::from(pixel[3]);
@@ -194,10 +218,82 @@ pub fn thumbnail(bytes: &[u8], max_side: u32) -> Option<RgbaImage> {
 
 #[cfg(test)]
 mod tests {
+    use image::ImageEncoder;
+
     use super::*;
 
     #[test]
     fn a_null_from_image_io_is_never_released() {
         assert!(Owned::new(std::ptr::null()).is_none());
+    }
+
+    const INK: [u8; 3] = [234, 51, 35];
+
+    fn icon(width: u32, height: u32) -> RgbaImage {
+        RgbaImage::from_fn(width, height, |x, y| {
+            let inside = |at: u32, extent: u32| at >= (extent / 6) | 1 && at < extent * 5 / 6;
+            if inside(x, width) && inside(y, height) {
+                image::Rgba([INK[0], INK[1], INK[2], 255])
+            } else {
+                image::Rgba([0, 0, 0, 0])
+            }
+        })
+    }
+
+    fn png(source: &RgbaImage, orientation: u8) -> Vec<u8> {
+        let mut exif = b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0".to_vec();
+        exif.extend([orientation, 0, 0, 0, 0, 0, 0]);
+        let mut out = Vec::new();
+        let mut encoder = image::codecs::png::PngEncoder::new(&mut out);
+        encoder.set_exif_metadata(exif).unwrap();
+        source.write_with_encoder(encoder).unwrap();
+        out
+    }
+
+    fn assert_matches_shared_downscale(shown: &RgbaImage, expected: &RgbaImage, case: &str) {
+        assert_eq!(shown.dimensions(), expected.dimensions(), "{case}");
+        let mut soft = 0;
+        for (got, want) in shown.pixels().zip(expected.pixels()) {
+            assert!(got[3].abs_diff(want[3]) <= 2, "{case}: {got:?} {want:?}");
+            if got[3] < 16 {
+                continue;
+            }
+            soft += u32::from(got[3] < 255);
+            for channel in 0..3 {
+                assert!(
+                    got[channel].abs_diff(INK[channel]) <= 16,
+                    "{case}: a dark fringe crept in: {got:?}"
+                );
+            }
+        }
+        assert!(soft > 0, "{case}: no soft edge to check");
+    }
+
+    #[test]
+    fn translucent_icons_shrink_like_every_other_platform() {
+        for side in [72, 96, 128, 180, 192, 256, 300, 500, 1000, 1024] {
+            for target in [32, 64] {
+                let source = icon(side, side);
+                let shown = thumbnail(&png(&source, 1), target).unwrap();
+                let expected = super::super::downscale_rgba(&source, target, target);
+                assert_matches_shared_downscale(&shown, &expected, &format!("{side} to {target}"));
+            }
+        }
+        let source = icon(192, 192);
+        let mut webp = Vec::new();
+        source
+            .write_with_encoder(image::codecs::webp::WebPEncoder::new_lossless(&mut webp))
+            .unwrap();
+        let shown = thumbnail(&webp, 64).unwrap();
+        let expected = super::super::downscale_rgba(&source, 64, 64);
+        assert_matches_shared_downscale(&shown, &expected, "webp");
+    }
+
+    #[test]
+    fn a_turned_translucent_icon_shrinks_upright() {
+        let source = icon(512, 256);
+        let shown = thumbnail(&png(&source, 6), 64).unwrap();
+        let expected = super::super::downscale_rgba(&image::imageops::rotate90(&source), 32, 64);
+        assert_matches_shared_downscale(&shown, &expected, "turned");
     }
 }

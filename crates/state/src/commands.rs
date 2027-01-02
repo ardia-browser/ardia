@@ -111,6 +111,7 @@ string_enum!(Command {
     RenameTab = "renameTab",
     ChangeTabIcon = "changeTabIcon",
     ReturnToPinnedUrl = "returnToPinnedUrl",
+    ReplacePinnedUrl = "replacePinnedUrl",
     TabSwitcher = "tabSwitcher",
     Share = "share",
     ReportProblem = "reportProblem",
@@ -697,6 +698,9 @@ pub const COMMANDS: &[CommandSpec] = &[
     spec(Command::ReturnToPinnedUrl, "Back to Pinned URL")
         .keys(&["⌘↩"])
         .window_off(),
+    spec(Command::ReplacePinnedUrl, "Replace Pinned URL with Current")
+        .symbol("pin")
+        .window_off(),
     spec(Command::TabSwitcher, "Tab Switcher")
         .window_off()
         .variants(SWITCHER),
@@ -841,6 +845,10 @@ impl Command {
         )
     }
 
+    pub fn finishes_tab_switch(self) -> bool {
+        matches!(self, Self::CloseTab | Self::Reload | Self::ForceReload)
+    }
+
     pub fn id(self) -> &'static str {
         self.key()
     }
@@ -917,6 +925,13 @@ mod tests {
             Command::ToggleMinimalism.spec().toggles,
             Some("minimalismMode")
         );
+    }
+
+    #[test]
+    fn replace_pinned_url_ships_without_a_key() {
+        let id = Command::ReplacePinnedUrl.id();
+        assert!(Command::ReplacePinnedUrl.spec().keys.is_empty());
+        assert!(DESKTOP_KEYS.iter().all(|(other, _)| *other != id));
     }
 
     #[test]

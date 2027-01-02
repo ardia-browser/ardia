@@ -13,7 +13,7 @@ SOURCE = ROOT / 'src'
 DESKTOP = SOURCE / 'ardia' / 'desktop'
 LINUX = REPO / 'engine/linux/src/ardia/linux'
 WIN = REPO / 'engine/windows/src/ardia/win'
-CHROMIUM_HEADERS = ('ac_desktop_clipboard.h', 'ac_desktop_crash.h', 'ac_desktop_document_reducer.h',
+CHROMIUM_HEADERS = ('ac_desktop_app_links.h', 'ac_desktop_clipboard.h', 'ac_desktop_crash.h', 'ac_desktop_document_reducer.h',
                     'ac_desktop_engine_api.h', 'ac_desktop_engine_ops.h', 'ac_desktop_extension_requests.h',
                     'ac_desktop_extension_view.h',
                     'ac_desktop_extension_windows.h', 'ac_desktop_host_core.h', 'ac_desktop_link_to_copy.h',
@@ -37,6 +37,85 @@ def gn_sources(text):
     return re.findall(r'^\s*(?:sources = \[ )?"([^"/:]+\.(?:h|cc))"(?:,| \])$', text, re.M)
 
 
+class AppHostHookTests(unittest.TestCase):
+    def test_every_shell_hook_has_an_app_path_or_a_shell_specific_owner(self):
+        def hooks(source):
+            return set(re.findall(r'\b(g_ardia_\w+)\s*=(?!=|\s*nullptr\b)', without_comments(source)))
+
+        def function(source, name):
+            start = source.index(name)
+            return source[start:source.index('\n}', start)]
+
+        common = {
+            'g_ardia_linux_companion_owner': 'Only WebUI hosts a family of Chromium windows under one Browser.',
+            'g_ardia_linux_is_companion': 'App pages have a native parent and no companion Browser.',
+            'g_ardia_linux_window_tab_count': 'Only a companion family aggregates close warnings across tab strips.',
+            'g_ardia_linux_shell_passes_point': 'Only the transparent WebUI surface passes hits through to pages.',
+        }
+        linux_only = {
+            'g_ardia_linux_auto_pip_allowed': 'FindPresenter requires an in-shell player. App PiP uses Chromium settings.',
+            'g_ardia_linux_auto_pip_requested': 'Records intent for the in-shell player.',
+            'g_ardia_linux_keeps_picture_in_picture': 'Only the in-shell player can pin playback after returning.',
+            'g_ardia_linux_video_overlay': 'The app uses the native Chromium overlay.',
+            'g_ardia_linux_borderless_frame': 'The app supplies CreateLinuxHostedFrameView.',
+            'g_ardia_linux_compositor_decoration_changed': 'ShellHostView follows top-level compositor decorations.',
+            'g_ardia_linux_frameless_app': 'Only the shell creates utility windows by Chromium app name.',
+            'g_ardia_linux_minimum_size': 'GPUI owns the top-level minimum size.',
+            'g_ardia_linux_pins_window_size': 'RequestedWindows pins WebUI window sizes.',
+            'g_ardia_linux_tiled_edges_changed': 'Reports the WebUI top-level widget state.',
+            'g_ardia_linux_close_hooks': 'DeferChromeClose waits for a shell reply. The app uses its own quit lifecycle.',
+            'g_ardia_devtools_dock_changed': 'BrowserView lays out app DevTools. DesktopTabObserver tracks their lifetime.',
+            'g_ardia_linux_devtools_opened_tab': 'The app offers inserted tabs in OnTabStripModelChanged.',
+            'g_ardia_linux_devtools_open_url': 'Chromium fallback tabs are observed through HandleBrowserCreated.',
+        }
+        windows_only = {
+            'g_ardia_win_shell_frame': 'A hosted child needs the frameless mode selected when this flag is false.',
+        }
+        linux = (LINUX / 'ac_linux_host.cc').read_text()
+        shared, shell = linux.split('if (ardiacore::StartLinuxAppHost()) return;', 1)
+        before, shared = shared.split('void StartLinuxHost() {', 1)
+        shell = before + shell
+        self.assertIn('g_ardia_linux_autoplay_blocked =', (LINUX / 'ac_linux_autoplay.cc').read_text())
+        win = (WIN / 'main.cc').read_text()
+        webui = '\n'.join(path.read_text() for path in (WIN / 'webui').rglob('*.cc'))
+        webui += function(win, 'void BeforeWebUIChromeMain(') + function(win, 'class WebUIMainParts ')
+        native = function(win, 'void BeforeChromeMain()') + function(win, 'bool StartApp()')
+        for startup in (webui, native):
+            self.assertIn('InstallWinAgentHooks();', startup)
+        platforms = (
+            ('linux', shell, shared, LINUX / 'ac_linux_app_host.cc', '  bool StartLibrary(', linux_only),
+            ('windows', webui, native, WIN / 'host.cc', 'void Host::Start()', windows_only),
+        )
+        for platform, web, startup, path, entry, exceptions in platforms:
+            with self.subTest(platform=platform):
+                app = without_comments(path.read_text())
+                start = app.index(entry)
+                end = app.index('\n  }' if platform == 'linux' else '\n}', start)
+                app = app[start:end]
+                self.assertIn('InstallDesktopHostHooks(*this);', app)
+                if platform == 'windows':
+                    self.assertIn('UninstallDesktopHostHooks();', function(path.read_text(), 'void Host::Stop()'))
+                installed = hooks(startup) | hooks(app)
+                for helper in DESKTOP.glob('*.cc'):
+                    source = without_comments(helper.read_text())
+                    for match in re.finditer(r'^void (InstallDesktop\w+)\(', source, re.M):
+                        if re.search(rf'\b{match[1]}\(', app):
+                            installed.update(hooks(function(source, match[0])))
+                missing = hooks(web) - installed
+                self.assertEqual(missing, set(common) | set(exceptions))
+                self.assertTrue({'g_ardia_linux_target_url', 'g_ardia_linux_renderer_unresponsive',
+                                 'g_ardia_linux_renderer_responsive', 'g_ardia_linux_present_companion'} <= installed)
+
+    def test_linux_shared_startup_precedes_the_app_return(self):
+        linux = (LINUX / 'ac_linux_host.cc').read_text().split('void StartLinuxHost() {', 1)[1]
+        common = linux.split('if (ardiacore::StartLinuxAppHost()) return;', 1)[0]
+        for binding in ('g_ardia_linux_unhandled_key = []', 'HandleLinuxAppUnhandledKey(contents, event)',
+                        'g_ardia_linux_page_host_binder = &ardiacore::RegisterLinuxPageHostBinder',
+                        'g_ardia_will_create_subresource_url_loader_factory = &ardia::MaybeProxyLeanURLLoaderFactory',
+                        'g_ardia_native_messaging_manifest = &NativeMessagingManifest', 'InstallLinuxAutoplayPolicy();'):
+            self.assertIn(binding, ' '.join(common.split()))
+
+
 class DesktopLayerTests(unittest.TestCase):
     def test_both_hosts_resolve_extension_source_at_open(self):
         for path, arg, window in ((LINUX / 'ac_linux_app_host.cc', 'StringArg', 'window_handle'),
@@ -51,6 +130,17 @@ class DesktopLayerTests(unittest.TestCase):
                                           rf'hosted_, extension_view_browsers_, {window}, profile, source,')
                 self.assertNotIn('ShownBrowserIn(', opening)
                 self.assertNotIn('.shown.empty()', opening)
+
+    def test_both_hosts_look_for_an_extension_view_before_a_tab(self):
+        for path, start, find in (
+            (LINUX / 'ac_linux_app_host.cc', '  void DispatchTabCall(', 'FindTab('),
+            (LINUX / 'ac_linux_app_host.cc', '  void DispatchTabOp(', 'FindTab('),
+            (WIN / 'host.cc', '  if (verb == "tab.call") {', ' Find('),
+            (WIN / 'host.cc', 'void Host::DispatchTabOp(', ' Find('),
+        ):
+            with self.subTest(host=path.name, handler=start.strip()):
+                handler = path.read_text().split(start, 1)[1]
+                self.assertIn('extension_views_.find(key)', handler[:handler.index(find)])
 
     def test_devtools_lifetime_reaches_both_desktop_hosts(self):
         patches = REPO / 'engine/patches'
@@ -71,6 +161,13 @@ class DesktopLayerTests(unittest.TestCase):
                   for path in root.rglob('*') if path.suffix in ('.cc', '.h', '.mm')
                   and re.search(r'public (javascript_dialogs::)?AppModalDialogObserver\b', path.read_text())]
         self.assertEqual(['ac_desktop_tab_observer.cc', 'ac_tab_bridge.mm'], sorted(takers))
+
+    def test_both_hosts_tell_the_app_when_a_box_covers_a_page(self):
+        for host in ('engine/linux/src/ardia/linux/ac_linux_app_host.cc', 'engine/windows/src/ardia/win/host.cc'):
+            with self.subTest(host=host):
+                self.assertRegex((REPO / host).read_text(),
+                                 r'OnTabBlockedStateChanged\(tabs::TabInterface\* tab\)(?: override)? \{\s*'
+                                 r'ardia::desktop::DesktopTabObserver::NoteTabBlocked\(tab\);')
 
     def test_every_source_is_built_exactly_once(self):
         listed = gn_sources((DESKTOP / 'BUILD.gn').read_text())
@@ -148,6 +245,19 @@ def run_with_real_code(name, parts):
 
 @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
 class StandaloneHeaderTests(unittest.TestCase):
+    def test_extension_page_focus_requires_the_windows_keyboard(self):
+        def before_tab_lookup(path, start):
+            handler = path.read_text().split(start, 1)[1]
+            return handler[handler.index('{') + 1:handler.index('content::WebContents* contents = Find')]
+
+        calls = (DESKTOP / 'ac_desktop_tab_calls.cc').read_text()
+        start = calls.index('base::DictValue CallDesktopExtensionView(')
+        run_with_real_code('extension_view_focus_test.cc', {
+            'CALL': calls[start:calls.index('\n}', start) + 2],
+            'LINUX': before_tab_lookup(LINUX / 'ac_linux_app_host.cc', 'void DispatchTabCall('),
+            'WINDOWS': before_tab_lookup(WIN / 'host.cc', 'if (verb == "tab.call")'),
+        })
+
     def test_extension_view_ownership_for_integer_and_pointer_windows(self):
         compiler = os.environ.get('CXX', 'c++')
         with tempfile.TemporaryDirectory(prefix='ardia-extension-view-') as scratch:
@@ -1507,6 +1617,119 @@ int main() {
 }
 """)
 
+    @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
+    def test_wait_restarts_each_monitor_once_and_reports_only_the_last_recovery(self):
+        observer = (DESKTOP / 'ac_desktop_tab_observer.cc').read_text()
+        start = observer.index('void DesktopTabObserver::RendererUnresponsive(')
+        end = observer.index('\n}\n', observer.index('void DesktopTabObserver::ResolveUnresponsive(')) + 3
+        self.compile_and_run(r"""
+#include <cassert>
+#include <functional>
+#include <map>
+#include <string_view>
+#include <utility>
+#include <vector>
+namespace base {
+struct DictValue {};
+struct RepeatingClosure {
+  std::function<void()> run;
+  explicit operator bool() const { return bool(run); }
+  void Run() const { run(); }
+};
+}
+namespace content {
+constexpr int RESULT_CODE_HUNG = 1;
+struct RenderWidgetHost {
+  int id;
+  int GetRoutingID() const { return id; }
+  RenderWidgetHost* GetProcess() { return this; }
+  int GetDeprecatedID() const { return 1; }
+  static RenderWidgetHost* FromID(int, int) { return nullptr; }
+  bool IsCurrentlyUnresponsive() const { return false; }
+  bool IsInitializedAndNotDead() const { return true; }
+  void Shutdown(int) { assert(false); }
+};
+}
+struct DesktopTabObserver {
+  std::string_view key_ = "tab";
+  std::map<std::pair<int, int>, base::RepeatingClosure> unresponsive_;
+  int recoveries = 0;
+  void WatchWidget(content::RenderWidgetHost*) {}
+  void Send(std::string_view name, base::DictValue) { recoveries += name == "responsive"; }
+  void RendererUnresponsive(content::RenderWidgetHost*, base::RepeatingClosure);
+  bool RendererResponsive(content::RenderWidgetHost*);
+  void ResolveUnresponsive(bool);
+};
+""" + observer[start:end] + r"""
+int main() {
+  for (bool reverse : {false, true}) {
+    for (bool synchronous : {false, true}) {
+      DesktopTabObserver tab;
+      content::RenderWidgetHost first{1}, second{2};
+      auto* early = reverse ? &second : &first;
+      auto* late = reverse ? &first : &second;
+      int early_restarts = 0, late_restarts = 0;
+      tab.RendererUnresponsive(early, {[&] {
+        ++early_restarts;
+        if (synchronous) assert(tab.RendererResponsive(early));
+      }});
+      tab.RendererUnresponsive(late, {[&] { ++late_restarts; }});
+      tab.ResolveUnresponsive(false);
+      tab.ResolveUnresponsive(false);
+      assert(early_restarts == 1 && late_restarts == 1);
+      if (!synchronous) assert(tab.RendererResponsive(early));
+      assert(tab.recoveries == 0);
+      assert(tab.RendererResponsive(late));
+      assert(!tab.RendererResponsive(late) && tab.recoveries == 1);
+      tab.RendererUnresponsive(early, {[&] { ++early_restarts; }});
+      tab.key_ = {};
+      tab.ResolveUnresponsive(false);
+      assert(early_restarts == 2 && !tab.RendererResponsive(early));
+    }
+  }
+}
+""")
+
+    @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
+    def test_a_window_keeps_its_loading_timer_only_while_shown_with_another_tab_loading(self):
+        core = (DESKTOP / 'ac_desktop_host_core.cc').read_text()
+        self.compile_and_run(r"""
+#include <algorithm>
+#include <cassert>
+#include <memory>
+#include <vector>
+namespace base {
+struct OnceClosure { explicit operator bool() const { return false; } void Run() {} };
+template <typename T> struct AutoReset { AutoReset(T*, T) {} ~AutoReset() {} };
+}
+namespace content { struct WebContents { bool loading; }; }
+namespace tabs { struct TabModel { content::WebContents* contents; }; }
+enum AddTabTypes { ADD_NONE };
+struct TabStripModel : std::vector<content::WebContents*> {
+  static constexpr int kNoTab = -1;
+  int count() { return size(); }
+  int GetIndexOfWebContents(content::WebContents* tab) { return std::ranges::find(*this, tab) - begin(); }
+  auto DetachTabAtForInsertion(int i) { auto tab = std::make_unique<tabs::TabModel>(at(i)); erase(begin() + i); return tab; }
+  void InsertDetachedTabAt(int, std::unique_ptr<tabs::TabModel> tab, AddTabTypes) { push_back(tab->contents); }
+};
+struct Browser { TabStripModel strip; bool shown, minimized, timer = true; TabStripModel* GetTabStripModel() { return &strip; } };
+struct BrowserWindow : Browser {
+  static BrowserWindow* FromBrowser(Browser* browser) { return static_cast<BrowserWindow*>(browser); }
+  bool IsVisible() { return shown; }
+  bool IsMinimized() { return minimized; }
+  void UpdateLoadingAnimations(bool visible) { timer = visible && std::ranges::any_of(strip, &content::WebContents::loading); }
+};
+struct DesktopHostCore { bool moving_tab_; bool MoveTab(content::WebContents*, Browser*, Browser*, base::OnceClosure); };
+""" + re.search(r'^bool DesktopHostCore::MoveTab\(.*?^}\n', core, re.M | re.S)[0] + r"""
+int main() {
+  for (int state = 0; state < 8; ++state) {
+    content::WebContents link{true}, other{bool(state & 1)};
+    BrowserWindow from{{{{&other, &link}}, bool(state & 2), bool(state & 4)}}, to{};
+    assert(DesktopHostCore().MoveTab(&link, &from, &to, {}) && from.timer == (other.loading && from.shown && !from.minimized));
+  }
+}
+""")
+
     def compile_and_run(self, program, *flags):
         compiler = os.environ.get('CXX', 'c++')
         with tempfile.TemporaryDirectory(prefix='ardia-desktop-webui-process-') as scratch:
@@ -2049,6 +2272,184 @@ int main() {
   return 0;
 }
 '''.replace('IS_QUITTING', re.search(r'^bool IsQuitting\(\) \{\n.*?^\}$', (WIN / 'main.cc').read_text(), re.S | re.M).group())
+
+
+INACTIVE_TABS_HARNESS = r'''
+#include <cassert>
+#include <cmath>
+#include <cstdlib>
+#include <string>
+#include <vector>
+#include "ardia/desktop/ac_desktop_page_area.h"
+namespace gfx {
+struct Size {
+  int w = 0, h = 0;
+  Size() = default;
+  Size(int width, int height) : w(width), h(height) {}
+  int width() const { return w; }
+  int height() const { return h; }
+  bool operator==(const Size&) const = default;
+};
+struct Rect {
+  Size extent;
+  explicit Rect(Size size) : extent(size) {}
+  Rect(int w, int h) : extent(w, h) {}
+  Size size() const { return extent; }
+};
+Rect ScaleToEnclosingRectIgnoringError(const Rect& from, float by) {
+  return Rect(std::ceil(from.extent.w * by - 0.001), std::ceil(from.extent.h * by - 0.001));
+}
+struct Transform {
+  double scale;
+  Rect MapRect(const Rect& px) const {
+    return Rect(std::ceil(px.extent.w / scale), std::ceil(px.extent.h / scale));
+  }
+};
+}
+namespace aura {
+struct WindowTreeHost;
+struct Window {
+  WindowTreeHost* host;
+  gfx::Rect root{0, 0};
+  WindowTreeHost* GetHost() { return host; }
+  gfx::Rect bounds() const { return root; }
+};
+struct WindowTreeHost {
+  double scale;
+  gfx::Rect pixels{0, 0};
+  Window* root = nullptr;
+  gfx::Rect GetBoundsInPixels() const { return pixels; }
+  const Window* window() const { return root; }
+  gfx::Transform GetInverseRootTransform() const { return {scale}; }
+};
+}
+namespace gfx { using NativeWindow = aura::Window*; }
+namespace content {
+struct WebContents {
+  std::string key;
+  bool docked_tools = false;
+  gfx::Size size;
+  int resized = 0;
+  gfx::Size GetSize() const { return size; }
+  void Resize(const gfx::Rect& to) { size = to.size(); ++resized; }
+};
+}
+struct DevToolsWindow {
+  static content::WebContents* GetInTabWebContents(content::WebContents* contents, void*) {
+    return contents->docked_tools ? contents : nullptr;
+  }
+};
+struct TabStripModel {
+  std::vector<content::WebContents*> tabs;
+  int count() const { return static_cast<int>(tabs.size()); }
+  int active_index() const { return 0; }
+  content::WebContents* GetWebContentsAt(int index) { return tabs[index]; }
+};
+struct BaseWindow {
+  gfx::NativeWindow native;
+  gfx::NativeWindow GetNativeWindow() { return native; }
+};
+struct Browser {
+  TabStripModel strip;
+  BaseWindow window;
+  TabStripModel* GetTabStripModel() { return &strip; }
+  BaseWindow* GetWindow() { return &window; }
+};
+using ardia::desktop::DesktopPageArea;
+using ardia::desktop::DesktopPageKeys;
+const DesktopPageKeys kAll;
+struct DesktopHostCore {
+  enum class PageUnit { kPixels, kDips };
+  ardia::desktop::DesktopPageAreas page_areas_;
+  static std::string KeyOf(content::WebContents* contents) { return contents->key; }
+  void SizeInactiveTabs(Browser* browser, uint64_t window, PageUnit unit, const DesktopPageKeys& only,
+                        float text_scale = 1.f);
+};
+METHOD
+int main() {
+  using Unit = DesktopHostCore::PageUnit;
+  aura::WindowTreeHost host{1.25};
+  aura::Window native{&host};
+  host.root = &native;
+  content::WebContents shown{"shown"}, hidden{"hidden"}, pane{"pane"}, tools{"tools", true};
+  Browser browser{{{&shown, &hidden, &pane, &tools}}, {&native}};
+  DesktopHostCore core;
+  core.SizeInactiveTabs(&browser, 7, Unit::kPixels, kAll);
+  assert(hidden.resized == 0);
+  core.page_areas_.Set(7, *ardia::desktop::MakeDesktopPageArea(1233, 867, 986, 694, {"pane"}));
+  core.SizeInactiveTabs(&browser, 7, Unit::kPixels, kAll);
+  core.SizeInactiveTabs(&browser, 7, Unit::kPixels, kAll);
+  assert((hidden.size == gfx::Size{987, 694}) && hidden.resized == 1);
+  assert(shown.resized == 0 && pane.resized == 0 && tools.resized == 0);
+  host.pixels = gfx::Rect(1233, 867);
+  native.root = gfx::Rect(988, 695);
+  core.SizeInactiveTabs(&browser, 7, Unit::kPixels, kAll);
+  assert((hidden.size == gfx::Size{988, 695}));
+  for (const gfx::Rect& stale : {gfx::Rect(480, 694), gfx::Rect(987, 480), gfx::Rect(989, 694), gfx::Rect(987, 692)}) {
+    native.root = stale;
+    core.SizeInactiveTabs(&browser, 7, Unit::kPixels, kAll);
+    assert((hidden.size == gfx::Size{987, 694}));
+  }
+  host.pixels = gfx::Rect(600, 867);
+  native.root = gfx::Rect(988, 694);
+  core.SizeInactiveTabs(&browser, 7, Unit::kPixels, kAll);
+  assert((hidden.size == gfx::Size{987, 694}));
+  core.SizeInactiveTabs(&browser, 7, Unit::kDips, kAll);
+  assert((hidden.size == gfx::Size{986, 694}));
+  core.SizeInactiveTabs(&browser, 7, Unit::kDips, kAll, 1.25f);
+  assert((hidden.size == gfx::Size{789, 556}));
+  core.SizeInactiveTabs(&browser, 7, Unit::kDips, ardia::desktop::OnlyPage("another"));
+  assert((hidden.size == gfx::Size{789, 556}));
+  core.SizeInactiveTabs(&browser, 7, Unit::kDips, ardia::desktop::OnlyPage("hidden"));
+  assert((hidden.size == gfx::Size{986, 694}));
+  host.scale = 1;
+  core.SizeInactiveTabs(&browser, 7, Unit::kPixels, kAll);
+  assert((hidden.size == gfx::Size{1233, 867}));
+  browser.window.native = nullptr;
+  core.SizeInactiveTabs(&browser, 7, Unit::kPixels, kAll);
+  assert((hidden.size == gfx::Size{986, 694}));
+}
+'''
+
+
+class PageAreaTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
+    def test_hidden_pages_take_their_windows_area(self):
+        with tempfile.TemporaryDirectory(prefix='ardia-desktop-page-area-') as scratch:
+            binary = pathlib.Path(scratch, 'page_area_test')
+            built = subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-Wall', '-Wextra', '-Werror', '-I', str(SOURCE),
+                                    str(ROOT / 'tests/page_area_test.cc'), '-o', str(binary)],
+                                   capture_output=True, text=True, timeout=300)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=120)
+            self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+            self.assertRegex(ran.stdout, r'^[1-9]\d* checks, 0 failures$')
+
+
+    @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
+    def test_tabs_beside_the_shown_one_round_like_their_window(self):
+        core = (DESKTOP / 'ac_desktop_host_core.cc').read_text()
+        method = re.search(r'^void DesktopHostCore::SizeInactiveTabs\(.*?^\}$', core, re.S | re.M).group()
+        with tempfile.TemporaryDirectory(prefix='ardia-desktop-inactive-tabs-') as scratch:
+            unit = pathlib.Path(scratch, 'inactive_tabs.cc')
+            unit.write_text(INACTIVE_TABS_HARNESS.replace('METHOD', method))
+            binary = unit.with_suffix('')
+            built = subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-I', str(SOURCE), str(unit), '-o', str(binary)],
+                                   capture_output=True, text=True, timeout=120)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30)
+            self.assertEqual(ran.returncode, 0, ran.stderr)
+        linux = (ROOT.parent / 'linux/src/ardia/linux/ac_linux_app_host.cc').read_text()
+        self.assertIn('IsRunningOnWayland() ? PageUnit::kDips : PageUnit::kPixels', linux)
+        self.assertRegex(linux, r'PageUnit::kPixels, only,\s*IsRunningOnWayland\(\)\s*\? linux_app::WaylandUiScale\(')
+        self.assertIn('SizeHiddenPage(BrowserOf(offered), ardia::desktop::OnlyPage(key));', linux)
+        win = (WIN / 'host.cc').read_text()
+        self.assertRegex(win, r'core_\.SizeInactiveTabs\(browser, parent,\s*ardia::desktop::DesktopHostCore::PageUnit::kPixels,\s*only\);')
+        calls = re.findall(r'^ +SizeHiddenPage\((.*)\);$', win, re.M)
+        self.assertEqual(calls, ['BrowserOf(existing), ardia::desktop::OnlyPage(key)',
+                                 'browser, ardia::desktop::OnlyPage(key)', 'browser', 'browser, only',
+                                 'target, ardia::desktop::OnlyPage(core_.KeyOf(contents))'],
+                         'only a new page window and a new area may size the tab a hidden window already holds')
 
 
 class CommittedQuitStallTests(unittest.TestCase):
@@ -3740,6 +4141,58 @@ class ExtensionWindowsWiringTests(unittest.TestCase):
     host = (DESKTOP / 'ac_desktop_extension_windows.cc').read_text()
     app_host = (LINUX / 'ac_linux_app_host.cc').read_text()
 
+    @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
+    def test_windows_remembers_the_last_activation_before_another_app_takes_focus(self):
+        host = (WIN / 'host.cc').read_text()
+
+        def methods(source, owner, names):
+            blocks = []
+            for name in names:
+                start = source.index(f'{owner}::{name}(')
+                block = source[source.rindex('\n', 0, start):source.index('\n}', start) + 2]
+                blocks.append(block.replace(f'{owner}::', '', 1))
+            return '\n'.join(blocks)
+
+        start = self.patch.index('+  void RememberActivation(')
+        record = self.patch[start:self.patch.index('\n+  }', start) + 5]
+        run_with_real_code('windows_extension_activation_test.cc', {
+            'HOST': methods(host, 'Host', ['ParentOfBrowser', 'IsUsersParent', 'RememberActivation', 'ParentActivated',
+                                           'PageActivationChanged']),
+            'DESKTOP': methods(self.host, 'DesktopExtensionWindows', ['ClearOtherFocus', 'WindowActivated']),
+            'RECORD': re.sub(r'(?m)^\+', '', record),
+        })
+
+    @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
+    def test_group_objects_use_the_member_window_and_the_host_after_removal(self):
+        start = self.patch.index(' int GetWindowIdOfGroup(')
+        end = self.patch.index('\n }\n', start)
+        resolve = re.sub(r'(?m)^[+ ]', '', self.patch[start:end]) + '\n}'
+        start = self.patch.index('       case TabGroupChange::kClosed: {')
+        end = self.patch.index('\n@@ ', start)
+        closed = re.sub(r'(?m)^[+ ]', '', self.patch[start:end])
+
+        def additions(start, end):
+            first = self.patch.index(start)
+            lines = self.patch[first:self.patch.index(end, first)].splitlines()
+            return '\n'.join(line[1:] for line in lines if line.startswith('+'))
+
+        run_with_real_code('extension_group_window_test.cc', {
+            'RESOLVE': resolve,
+            'REMOVAL': additions('+  void TabGroupedStateChanged(', '+#endif') + '\n' +
+                       additions('+  std::map<tab_groups::TabGroupId, int>', '+#endif'),
+            'CLOSED': closed,
+            'FILTER': additions('+  int window_id = params->query_info.window_id', '   ForEachCurrentBrowser'),
+            'APPEND': additions('+          auto group =', '\n         }'),
+        })
+
+    def test_group_queries_and_events_do_not_bypass_the_public_window(self):
+        start = self.patch.index('+++ b/chrome/browser/extensions/api/tab_groups/tab_groups_api.cc')
+        query = self.patch[start:self.patch.index('\ndiff --git ', start)]
+        self.assertIn('-              browser_window_interface != current_browser', query)
+        self.assertIn('-          if (window_id >= 0 && window_id != ExtensionTabUtil::GetWindowId(', query)
+        self.assertIn('platform_delegate_->TakeClosingWindow(group)', self.patch)
+        self.assertIn('tab_group->window_id = *window', self.patch)
+
     def test_a_move_resolves_the_current_window_before_planning(self):
         move = patch_function(self.patch, 'TabsMoveFunction::MoveArdiaTabs(')
         self.assertIn('ardia_app_windows::SeenWindowId(this, *window_id)', move)
@@ -3753,6 +4206,20 @@ class ExtensionWindowsWiringTests(unittest.TestCase):
         self.assertIn('args.FindInt("pinned")', self.host)
         self.assertIn('found->second.state, active, pinned,', self.host)
 
+    def test_a_window_without_a_web_tab_is_listed_for_its_shown_profile(self):
+        start = self.patch.index('+  void SetAppWindow(')
+        record = self.patch[start:self.patch.index('\n+  }\n', start)]
+        self.assertIn('membership_.SetHome(app_window,', record)
+        self.assertIn('reserved_profiles_[*window.home] = home->GetWeakPtr();', record)
+        build = self.patch[self.patch.index('+  Model Build() {'):]
+        focus = build[:build.index('+    return model;\n')].rsplit('for (const auto& [app_window, window] : app_windows_)', 1)[1]
+        self.assertLess(focus.index('policy::HomeHasFocus('), focus.index('policy::PreferredTabs('))
+        self.assertIn('args.FindString("profile")', self.host)
+        self.assertIn('delegate_->LoadedProfileNamed(*found->second.profile)', self.host)
+        self.assertIn('std::move(done), home);', self.host)
+        self.assertIn('return ardia::desktop::FindLoadedDesktopProfile(name);', self.app_host)
+        self.assertIn('return FindLoadedProfile(name);', (WIN / 'host.cc').read_text())
+
     def test_a_popup_is_never_opened_in_a_window_that_was_not_asked_for(self):
         start = self.patch.index('ActionOpenPopupFunction::Run() {')
         popup = self.patch[start:self.patch.index('\ndiff --git ', start)]
@@ -3765,7 +4232,7 @@ class ExtensionWindowsWiringTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
     def test_the_window_checks_know_the_current_window_and_other_profiles(self):
         checks = ('bool CanSee(', 'std::optional<int> SeenWindowId(', 'std::vector<content::WebContents*> TabsOf(',
-                  'bool HasNoWebTab(')
+                  'bool HasNoWebTab(', 'std::optional<int> SeenWindowOfTab(', 'WindowController* AnchorOf(')
         code = '\n'.join(patch_function(self.patch, f'+{check}') + '\n+}' for check in checks)
         run_with_real_code('extension_window_checks_test.cc', {'CHECKS': re.sub(r'(?m)^\+', '', code)})
 
@@ -3780,8 +4247,28 @@ class ExtensionWindowsWiringTests(unittest.TestCase):
         lacks = r'\+ +if \(ardia_app_windows::HasNoWebTab\(this, window_id\)\) \{\n'
         self.assertRegex(self.patch, guard + lacks + r'\+    \*error = "[^"]+";\n\+    return nullptr;\n\+  \}\n\+#endif\n'
                                      r'   WindowController\* window_controller =\n[^\n]+chrome_details_, window_id,')
-        self.assertRegex(self.patch, guard + lacks + r'\+      return RespondNow\(Error\("[^"]+"\)\);\n\+    \}\n\+#endif\n'
-                                     r'     target_window = ExtensionTabUtil::GetControllerFromWindowID\(')
+        self.assertRegex(self.patch, guard + lacks + r'\+      if \(params->options\.create_properties &&\n'
+                                     r'\+          params->options\.create_properties->window_id\) \{\n'
+                                     r'\+        return RespondNow\(Error\("[^"]+"\)\);\n')
+
+    def test_the_current_app_window_decides_even_without_a_page(self):
+        details = self.patch[self.patch.index('+++ b/chrome/browser/extensions/chrome_extension_function_details.cc'):]
+        self.assertRegex(details, r'ardia_app_windows::CurrentWindowId\(function_\)\) \{\n'
+                                  r'\+    return ardia_app_windows::AnchorOf\(\*current\);')
+        self.assertIn('+  if (!window_controller && !app_window) {', self.patch)
+        self.assertIn('+  if (!current_browser && !app_window) {', self.patch)
+
+    def test_a_new_tab_is_placed_only_in_a_window_of_its_own_profile(self):
+        bind = self.patch[self.patch.index('+  std::optional<Placement> BindPlacement('):]
+        self.assertIn('if (placement.profile != profile) {', bind[:bind.index('\n+  }\n+\n')])
+        self.assertIn('placement.profile = ProfileKey(window->profile.get());',
+                      patch_function(self.patch, '+void PlaceNextTab('))
+
+    def test_a_move_treats_what_the_extension_cannot_see_as_missing(self):
+        move = patch_function(self.patch, 'TabsMoveFunction::MoveArdiaTabs(')
+        self.assertIn('ardia_app_windows::SeenWindowOfTab(this, tab_id)', move)
+        self.assertIn('return ardia_app_windows::CanSee(this, id);', move)
+        self.assertNotIn('IsAppWindowId', move)
 
     def test_the_first_tab_of_an_empty_window_gets_its_own_page(self):
         create = patch_function(self.patch, 'ExtensionFunction::ResponseAction TabsCreateFunction::Run() {')

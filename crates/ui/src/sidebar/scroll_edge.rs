@@ -33,13 +33,13 @@ pub fn toolbar_edge_lift(header: f32, card_top: f32, toolbar: f32) -> f32 {
 }
 
 pub fn list_edge_lift(layout: &ChromeLayout, full_toolbar_row: f32) -> f32 {
-    if layout.layout != EffectiveLayout::Sidebar || layout.toolbar <= 0.0 {
+    if layout.layout != EffectiveLayout::Sidebar || layout.toolbar_row <= 0.0 {
         return 0.0;
     }
     toolbar_edge_lift(
         layout.header,
         layout.card.y,
-        layout.toolbar.max(full_toolbar_row),
+        layout.sidebar_alignment_height(full_toolbar_row),
     )
 }
 

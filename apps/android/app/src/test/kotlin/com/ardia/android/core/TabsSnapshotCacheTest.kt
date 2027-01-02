@@ -66,6 +66,11 @@ class TabsSnapshotCacheTest {
         cache.apply(TabAction.Move(c, a), 6L)
         assertEquals(tabs.snapshot(), cache.cached)
         assertEquals(listOf(c, a, b), cache.current().open.map { it.id })
+        for (ids in listOf(listOf(b, c), listOf(c, b))) {
+            cache.apply(TabAction.Arrange(ids), 6L)
+            assertEquals(tabs.snapshot(), cache.cached)
+            assertEquals(listOf(ids[0], a, ids[1]), cache.current().open.map { it.id })
+        }
 
         val (_, afterClose) = cache.apply(TabAction.Close(b), 7L)
         assertEquals(tabs.snapshot(), afterClose)
@@ -88,6 +93,11 @@ class TabsSnapshotCacheTest {
         val (_, withoutPrivate) = cache.apply(TabAction.Close(privateId), 10L)
         assertEquals(tabs.snapshot(), withoutPrivate)
         assertTrue(withoutPrivate.privates.isEmpty())
+
+        val secret = listOf("https://one.example/", "https://two.example/").map { checkNotNull(cache.apply(open(it, isPrivate = true), 11L).first.opened).id }
+        cache.apply(TabAction.Arrange(secret.reversed()), 12L)
+        assertEquals(tabs.snapshot(), cache.current())
+        assertEquals(secret.reversed(), cache.current().privates.map { it.id })
     }
 
     @Test

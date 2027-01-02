@@ -28,7 +28,7 @@ pub const SHOWN_FOR: i64 = 24 * 3_600_000;
 pub const LEAVE_DEBOUNCE: Duration = Duration::from_millis(250);
 pub const DONE_OPACITY: f32 = theme::tokens::opacity::STRONG;
 pub const ROW_PAD_RIGHT: f32 = space::M;
-pub const TITLE_GAP: f32 = sidebar::DIA_ROW_TITLE_GAP;
+pub const TITLE_GAP: f32 = sidebar::ROW_TITLE_TEXT_GAP;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CompletedRow {
@@ -97,8 +97,14 @@ pub fn footer(
     }
     let p = *c.p;
     let key = format!("{}:{folder}", c.window.id);
-    let open = is_open(&key, motion_clock::now());
-    let leaving = HOVER.with(|h| h.borrow().get(&key).and_then(|s| s.left_at).is_some());
+    let now = motion_clock::now();
+    let open = is_open(&key, now);
+    let leave_wait = HOVER.with(|h| {
+        h.borrow()
+            .get(&key)
+            .and_then(|s| s.left_at)
+            .map(|left| LEAVE_DEBOUNCE.saturating_sub(now.saturating_duration_since(left)))
+    });
     let colors = live_colors(c);
     let row_fill = row_look::row_fill(c, false, false);
     let hover_key = key.clone();
@@ -183,10 +189,10 @@ pub fn footer(
             .child(CompletedFold {
                 key: GroupId::new(format!("completed-fold:{key}")),
                 open,
+                leave_wait,
                 height: fold_height,
                 items,
             })
-            .when(leaving, |this| this.child(crate::sidebar::Frames::Ambient))
             .into_any_element(),
     )
 }
@@ -195,6 +201,7 @@ pub fn footer(
 struct CompletedFold {
     key: GroupId,
     open: bool,
+    leave_wait: Option<Duration>,
     height: f32,
     items: Vec<AnyElement>,
 }
@@ -204,6 +211,12 @@ impl RenderOnce for CompletedFold {
         let (open, moving) = group_ui(window, cx).open(&self.key, self.open);
         if moving {
             window.request_animation_frame();
+        } else if let Some(wait) = self.leave_wait {
+            if wait.is_zero() {
+                window.request_animation_frame();
+            } else {
+                crate::primitives::ambient::recheck(window.current_view(), wait, window, cx);
+            }
         }
         div().when(open > 0.0, |this| {
             this.child(

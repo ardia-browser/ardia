@@ -26,6 +26,7 @@ struct WaylandHooks {
   void (*page_focused)(void* page_surface) = nullptr;
   void (*page_gone)(void* page_surface) = nullptr;
   void (*page_committed)(void* page_surface, uint64_t seq) = nullptr;
+  uint64_t (*pointer_target)(uint64_t, float*, float*) = nullptr;
   void (*pointer_lock)(void* page_surface, bool locked) = nullptr;
 };
 
@@ -64,6 +65,8 @@ void RoundWaylandPage(BrowserWindowInterface* browser,
                       const gfx::Size& frame,
                       const gfx::Rect& clip_in_frame);
 float WaylandUiScale(gfx::NativeWindow native);
+void SizeHiddenWaylandPage(BrowserWindowInterface* browser,
+                           const gfx::Size& logical_size);
 bool WaylandPageAttachedTo(BrowserWindowInterface* browser, uint64_t parent);
 void* WaylandSurfaceOfNative(gfx::NativeWindow native);
 void SetWaylandDialogParent(gfx::NativeWindow dialog, void* parent_toplevel);

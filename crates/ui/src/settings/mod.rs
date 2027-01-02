@@ -1653,16 +1653,8 @@ impl SettingsWindowView {
                 self.scale_menu = false;
                 self.menu = None;
                 self.menu_active = None;
-                if self.menu_focus.is_focused(window) {
-                    let back = self
-                        .menu_return
-                        .take()
-                        .unwrap_or_else(|| self.focus.clone());
-                    window.focus(&back, cx);
-                }
-                self.menu_return = None;
-                self.recording = None;
-                self.interceptor = None;
+                self.return_menu_focus(window, cx);
+                self.stop_recording(cx);
                 cx.notify();
             }
             _ => {}
@@ -1706,6 +1698,7 @@ impl SettingsWindowView {
 
     fn record(&mut self, id: Option<SharedString>, window: &mut Window, cx: &mut Context<Self>) {
         self.recording = id.clone();
+        self.key_searching = false;
         let own = window.window_handle().window_id();
         self.interceptor = id.map(|id| {
             let view = cx.weak_entity();
@@ -2173,11 +2166,7 @@ impl SettingsWindowView {
         }
         cx.stop_propagation();
         telemetry::counts::count("settings_tab_moves");
-        if back {
-            window.focus_prev(cx);
-        } else {
-            window.focus_next(cx);
-        }
+        crate::primitives::focus_reveal::tab(None, back, window, cx);
     }
 
     fn on_dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
@@ -2254,7 +2243,7 @@ impl SettingsWindowView {
                     })
                     .when(selected, |row| row.font_weight(gpui::FontWeight::SEMIBOLD))
                     .child(
-                        ListRow::new(("settings-pane", index), &p)
+                        ListRow::new(SharedString::from(format!("pane:{}", pane.title())), &p)
                             .label(pane.label())
                             .height(PANE_ROW_HEIGHT)
                             .selected(selected)
@@ -2542,7 +2531,8 @@ impl SettingsWindowView {
             .into_any_element()
     }
 
-    fn toolbar(&self) -> AnyElement {
+    fn toolbar(&self, trailing: f32) -> AnyElement {
+        let title_inset = (TITLEBAR * 2.).max(trailing + space::M);
         let p = self.look.p;
         div()
             .id("settings-toolbar")
@@ -2583,8 +2573,8 @@ impl SettingsWindowView {
                     .apply(div())
                     .debug_selector(|| "settings-title".into())
                     .absolute()
-                    .left(px(TITLEBAR * 2.))
-                    .right(px(TITLEBAR * 2.))
+                    .left(px(title_inset))
+                    .right(px(title_inset))
                     .h_full()
                     .flex()
                     .items_center()
@@ -2608,6 +2598,7 @@ impl SettingsWindowView {
 
 impl Render for SettingsWindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _icons = crate::primitives::favicon::readers::begin(cx);
         crate::chrome_slots::sync_thread(cx);
         self.sections.track(self.pane);
         self.report_pane(window.is_window_active());
@@ -2644,6 +2635,12 @@ impl SettingsWindowView {
         self.note_blocker_outage();
         self.menu_viewport = (window.viewport_size(), window.scale_factor());
         extras::pairing_probe::ensure_pairing_probe(self, cx);
+        let platform = caption_buttons::platform();
+        let buttons = caption_buttons::caption_buttons(
+            lights::SETTINGS_CENTER,
+            caption_buttons::maximized_for_buttons(platform, window),
+            caption_buttons::WindowFrame::of(window, window.is_fullscreen()),
+        );
         div()
             .id("settings-window")
             .children(self.backdrop.fallback(window))
@@ -2695,7 +2692,7 @@ impl SettingsWindowView {
                     .bg(p.canvas())
                     .relative()
                     .child(self.rebuilt_pane(cx))
-                    .child(self.toolbar()),
+                    .child(self.toolbar(buttons.trailing())),
             )
             .when_some(self.clean_up_sheet, |this, (unit, invalid)| {
                 this.child(panes::clean_up_sheet(self, unit, invalid))
@@ -2709,12 +2706,9 @@ impl SettingsWindowView {
                 this.child(panes::rename_sheet(self))
             })
             .children(containers::sheet(self))
-            .children(caption_buttons::caption_buttons(
-                theme::layout::lights::SETTINGS_CENTER,
+            .children(buttons.draw(
+                crate::scale::points(window.viewport_size().width),
                 &p,
-                caption_buttons::platform(),
-                caption_buttons::maximized_for_buttons(caption_buttons::platform(), window),
-                caption_buttons::WindowFrame::of(window, window.is_fullscreen()),
                 caption_buttons::removes_the_window(),
             ))
             .children(subpages::sheet(self, cx))

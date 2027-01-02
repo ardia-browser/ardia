@@ -79,7 +79,7 @@ exports live in `crates/app-host` (#5494), a cdylib over `app`, which pins each 
   Linux, a Win32 message loop with `ArdiaAppPreTranslateMessage` on Windows) and checks a window attaches, a `bridge`
   `openUrls` event opens a tab with `tab.create` and `tab.show` in that window, closing that last window detaches it
   without quitting, and stop leaves no calls behind
-  (`scripts/check.sh apphost`, the GPUI workflow's attached jobs).
+  (`scripts/check/check.sh apphost`, the GPUI workflow's attached jobs).
 
 ### Calling convention
 
@@ -453,7 +453,7 @@ Status: **Win** exists in the shipping Windows engine (`host.cc` `Host::Call`, `
 | Verb | Args | Reply | Serves | Mac equivalent | Status |
 |---|---|---|---|---|---|
 | `tab.create` | `{key, url?, profile?, container?, background?}` or `{key, adopt}`; `container` is the container id within `profile` (null for the profile's default storage; a request without the field never checks the page's partition); window = parent | `{tab}`, the Chromium tab id as an int32 | `open_tab`, `adopt_tab`, `adopt_offer` | `window_call {op:"openTab", container?}` / `{op:"adoptTab"}` | Win, Linux and Mac, container tabs included |
-| `tab.show` | `{key, visible, x?, y?, width?, height?, unit?, radius?, holes?}`; frame in the window's DIPs unless `unit:"px"`; `radius` rounds the page's corners; `holes` is a list of `[x, y, width, height, radius?]` in the same units, cut out of the page so app content over it shows through | `{ok: true}` | `show_tab`, `NoteShown`, `ActivateTab`, `PlaceTab` | the tab's view is placed by the app on the Mac | Win |
+| `tab.show` | `{key, visible, x?, y?, width?, height?, unit?, radius?, holes?}`; frame in the window's DIPs unless `unit:"px"`; `radius` rounds the page's corners; `holes` is a list of `[x, y, width, height, radius?]` in the same units, cut out of the page so app content over it shows through | `{ok: true}`; on Windows an `{error}` when the page window couldn't take the cut (the engine frees every region it built and asks the window to drop its region; the answer is `{error}` whether or not the window accepts that, and the app retries) | `show_tab`, `NoteShown`, `ActivateTab`, `PlaceTab` | the tab's view is placed by the app on the Mac | Win |
 | `tab.close` | `{key}` | `{ok}` | `Close`, `CloseNow`, `WindowCommand::Close` | `tab_call {op:"close"}` | Win |
 | `window.hidden` | `{}` | `{window}`, a decimal string in `[2^62, 2^63)` | `create_window` on Linux: a host-side hidden parent that `tab.create` accepts on X11 and Wayland and that is never mapped; `window.op {op:"setInternal"}` and `window.op {op:"setAutomation"}` answer `{ok}` for it and `window.op {op:"close"}` force-closes the pages it still owns and releases it | an engine window the app never shows | Linux |
 | `tab.discard` | `{adopt}` | `{ok}` | `refuse_offer`, a failed adopt | refusing a `windowCreatedByEngine` tab | Win |
@@ -485,15 +485,22 @@ Status: **Win** exists in the shipping Windows engine (`host.cc` `Host::Call`, `
 | `zoomStep` | `direction` | `{ok}` | `ZoomStep` | Win |
 | `executeJavaScript` | `code` | `{ok}` | `ExecuteJavaScript` (main frame) | Win |
 | `evaluate` | `code` | `{result}`: the JSON text `code` hands to `post('result', json)` (`"null"` for a post that isn't text), run in the main frame's main world and awaited through DevTools `Runtime.evaluate` (a JSON-encoded string: `"42"`, `"\"hi\""`); `null` when the main frame isn't live, DevTools can't attach, the tab goes away, the code throws synchronously before it posts, or the text is over 4 MiB; code that never posts gets no reply until its page's context goes away | `evaluate_js` | Win, Linux |
-| `navigationEntries` | | `{entries}` | `navigation_entries` | Win |
+| `navigationEntries` | | `{entries}` with an integer `id` per entry | `navigation_entries` | Win, Linux |
 | `getSecurityInfo` | | `SecurityInfo` | `security_info` | Win |
 | `showDevTools` | `panel?` | `{ok}` | `ShowDevTools`, `ShowDevToolsPanel` | Win |
 | `openBlockedPopup` | `id, always` | `{ok}` | `OpenBlockedPopup` | Win |
 | `discard` | `unload` | `{outcome}` | `TabAction::Discard`, `UnloadKeepingHistory` | Win |
 | `sleepIfHidden` | `seconds` | `{keptBy}` | `sleep_if_hidden` | Win |
-| `resolveUnresponsive` | `terminate` | `{ok}` | `ResolveUnresponsive` | Win |
-| `print`, `runPageCommand`, `mediaCommand`, `clearSiteData`, `pageCookies`, `externalAppAlive`, `externalAppForget` | per method | per method | page menu, media keys, site settings, external apps | Win |
+| `resolveUnresponsive` | `terminate` | `{ok}` | `ResolveUnresponsive` | Win, Linux |
+| `print`, `runPageCommand`, `mediaCommand`, `clearSiteData`, `pageCookies` | per method | per method | page menu, media keys, site settings | Win |
 | `insertText`, `clickForTest`, `touchForTest`, `reattachLinksForTest`, `mediaSessionActionForTest`, `testClient`, `discardEligibilityForTest`, `moveWindowForTest` | | | tests only | Win |
+
+Each `navigationEntries` item includes Chromium's signed 32-bit history entry `id`. Repeated reads of
+unchanged history return the same IDs, even when entries share a URL and title. Linux also reports
+`index`. Windows and macOS report `committed`. Older engines omit `id`, which Rust reads as `None`.
+
+Use `id` to compare entries within a live tab. Chromium can reassign it when it converts a navigation
+to a reload. It does not identify a document or persist across sessions.
 
 ### New verbs (v2): the Mac's scoped `op` calls
 
@@ -536,7 +543,8 @@ answers `{"ok": true}` on desktop; the Mac answers `null` for most of them.
 | `container_clear` | `profile.op` | `container, types` (`siteData`, `cache`), `since?, until?, origin?` | `{ok}` | `clear_container`; clears the container's partition, limited to the origin's registrable domain when one is given. `siteData` also clears HTTP sign-ins, Reporting, network error logging, private state tokens and shared dictionaries; `cache` also clears preflight answers and shared dictionaries, and without an origin the networking history (HSTS and server properties), like Chromium's own remover |
 | `container_delete` | `profile.op` | `container` | `{ok}` | `delete_container`; obliterates the container's partition domain (a loaded partition is wiped in place) |
 | every `WindowCommand` (`activateTab`, `placeTab`, `setActiveProfile`, `prepareProfile`, `showInactive`, `setActedFullScreen`, `setInternal`, `setAutomation`, `close`) | `window.op` | the command's fields (`tab` as a key, `profile` as a name) | `{ok}` | `window_command` (the parts `tab.show`/`tab.close` don't cover) |
-| `extensionWindow` | `window.op` | `tabs` (keys of the window's engine tabs in sidebar order, pinned first, every profile), `focused`, `state` (`normal`, `maximized`, `minimized`, `fullscreen`), `active` (the key of the window's selected tab, or `null` when that tab has no engine tab), `done?` (ids of the extension requests this snapshot is the first to show), `pinned?` (how many leading `tabs` are pinned; left out when none, so a new unpinned tab an extension asks for at an index inside them lands after them) | `{ok}` | `window_command(ExtensionWindow)`; sent only to a host listing `ArdiaShell.extensionWindows`, once after the window attaches, again when the list, `focused`, `state` or `active` changes, and whenever a request is done, changed or not. Within a pass, windows carrying `done` go last (a move's source before its target) and a window gaining focus goes before the one losing it; one window is `focused` while the app is, none once it isn't; on Windows, where a page with the keyboard is a window of its own that the app doesn't count, the host goes by the window that owns the one in front. The host shows extensions one `chrome.windows` window per Ardia window and profile; a listed `active` is that window's active tab, so a page the app draws itself (the blank New Tab) is active although the host never shows it, and without one (`null`, or an older app that leaves it out) the active tab is the one the host last showed, else the first |
+| `setPageArea` | `window.op` | `width, height` (device pixels), `widthDip, heightDip` (the same area in DIPs, each edge rounded as the app places a page), `keep` (keys of tabs to leave alone: the window's split panes and its peek) | `{ok}`, or an error for a closed window or an area that isn't drawable | `window_command(SetPageArea)`: the size this window's hidden pages lay out at. Pages opened in the window later, or moved into it while hidden, start at it, pages already hidden are resized without being shown, and a page that is shown keeps its `tab.show` frame. When the size is the one already taken, only pages that left `keep` are resized. `{ok}` means the area was taken, not that every page was resized: a caller that needs the exact size reads it from the page. On Wayland a background tab that counts as visible, one the app opened (#12289) or one a DevTools session is attached to, can miss every resize after the first. Linux and Windows only; on the Mac the app parks hidden pages itself |
+| `extensionWindow` | `window.op` | `tabs` (keys of the window's engine tabs in sidebar order, pinned first, every profile), `focused`, `state` (`normal`, `maximized`, `minimized`, `fullscreen`), `active` (the key of the window's selected tab, or `null` when that tab has no engine tab), `done?` (ids of the extension requests this snapshot is the first to show), `pinned?` (how many leading `tabs` are pinned; left out when none, so a new unpinned tab an extension asks for at an index inside them lands after them), `profile?` (the name of the profile whose page the window shows, left out until that profile is loaded; the host lists the window for that profile's extensions even when it has no web tab) | `{ok}` | `window_command(ExtensionWindow)`; sent only to a host listing `ArdiaShell.extensionWindows`, once after the window attaches, again when the list, `focused`, `state` or `active` changes, and whenever a request is done, changed or not. Within a pass, windows carrying `done` go last (a move's source before its target) and a window gaining focus goes before the one losing it; one window is `focused` while the app is, none once it isn't; on Windows, where a page with the keyboard is a window of its own that the app doesn't count, the host goes by the window that owns the one in front. The host shows extensions one `chrome.windows` window per Ardia window and profile; a listed `active` is that window's active tab, so a page the app draws itself (the blank New Tab) is active although the host never shows it, and without one (`null`, or an older app that leaves it out) the active tab is the one the host last showed, else the first |
 | `extensionWindowClosing` | `window.op` | none | `{ok}` | `window_command(ExtensionWindowClosing)`; sent before the app closes the tabs of a window closing as a whole, and for every window when it quits, so `tabs.onRemoved` carries the window and `isWindowClosing: true`, and `windows.onRemoved` waits for the last of them |
 | `extensionWindow`, the window's size | `window.op` | `widthDip?`, `heightDip?` in the same snapshot: the whole window's size in the display server's logical units, not the page area | `{ok}` | `window_command(ExtensionWindow)`; a changed size goes out with the next snapshot, and on Wayland a resize alone sends one after about 100 ms. The host uses it on Wayland, where it can't measure the app's window: it divides the size by the desktop text scale (or the forced device scale) where Chromium scales its own windows by it, and answers `chrome.windows` with the result at 0,0. On X11 it asks the X server, and on Windows the window itself |
 | `extensionRequestFailed` | `window.op` | `request, error` | `{ok}` | `window_command(ExtensionRequestFailed)`, on any live window: an `extension*` event the app couldn't apply (unknown tab or window, a closing window, a Little Ardia target, a window that closed before its snapshot) |
@@ -769,7 +777,7 @@ Each event goes on exactly one topic, and each has one source. These names are d
 | `media` | `audible, muted?` | `AudioChanged` |
 | `unresponsive` / `responsive` | | `Unresponsive` / `Responsive` |
 | `focus` | | `FocusGained` |
-| `questionShown` (Chromium is showing an app-modal dialog for the tab, such as its leave or reload question) | | `PageQuestionShown` |
+| `questionShown` (Chromium is asking something over the tab: its leave or reload question, or a box on the page itself, such as `alert`, `confirm` or `prompt`) | | `PageQuestionShown` |
 | `windowClose` | | `TabWillClose`, `TabRemoved` |
 | anything else (`autoplayBlocked`, `command`, `externalApp`, `openWindow`, `pagePress`, …) | | `ServiceEvent { topic: "tab.<name>" }` |
 
@@ -788,8 +796,13 @@ Everything `decode_bridge_value` decodes except `TAB_TOPIC_EVENTS` and `MAC_ONLY
 | Titles | `shownTitle` | `ShownTitleChanged` |
 | Picture in picture | `pip`, `pipActivity` | `PipChanged`, `PipActivity` |
 | Page | `pageMessage`, `appUrl`, `preferredSize`, `activation`, `blockedRequests` | `PageMessage`, `AppUrlRequested`, `PreferredSizeChanged`, `ActivationRequested`, `RequestsBlocked` |
-| Context menu | `contextMenuCommand`, `contextMenuShown`, `shareFromContextMenu` | the same names |
+| Context menu | `contextMenuCommand`, `contextMenuShown`, `shareFromContextMenu`, `hideElementFromContextMenu` | the same names |
+| Private links without a bound tab (Linux and Windows) | `openPrivateLink` with `profile` and `url` | `PrivateLinkRequested` uses the original profile of the source WebContents. Unknown profiles are dropped. Bound tabs use `tab.openWindow` with disposition `incognito` and require a live source tab. |
 | App | `openUrls`, `openWindow`, `continueActivity`, `reopen`, `menuCommand` | `OpenUrls`, `WindowRequested`, `ContinuedActivity`, `DockReopen`, `MenuCommand` |
+
+Windows sends `hideElementFromContextMenu` for the bundled blocker's command. The tab's `key`, `url` and
+`documentCount` identify the page that opened the menu. The optional `pointer` is an [x, y] pair in CSS pixels
+from the top left of the main frame. For subframes the picker starts without a highlighted element.
 
 `preferredSize` carries an extension popup's autoresized `width` and `height` in Chromium DIPs and, from v2 Windows and Linux
 engines, the `scale` Chromium draws the popup at (`RenderWidgetHostView::GetDeviceScaleFactor`). On Windows that
@@ -823,7 +836,7 @@ the yes/no questions, and the schemas below for the rest.
 | `windowShouldClose` | bool | `window_should_close` |
 | `extensionActionPopup`, `extensionActionShortcut` | bool | `takes_extension_popup`, `takes_extension_shortcut` |
 | `holdsTerminate` | bool | `holds_terminate` |
-| `validateMenuItem` | bool | `menu_item_enabled` |
+| `validateMenuItem` | bool | `menu_shortcut_enabled` while AppKit matches a key equivalent (`shortcut: true`), otherwise `menu_item_enabled` |
 | `armedFilePanel` (asked with `window`, `save`, `multiple`, `files`, `message`, `accessory`, `name`; the macOS engine asks only for save panels) | `null` when no panel is armed, and the engine shows its own; `{"handled": true, "paths": [string]}` to answer the panel with those paths, `"paths": []` to cancel it. Any other value counts as `null`. | `armed_file_panel` (`ArmedPanel::to_answer`) |
 | `armedFileChooser` (asked with `tab`, `window` when the tab is in a native window, `mode`: `"open"`, `"openMultiple"` or `"folder"`, `mainFrame`, `origin`: the asking frame's committed origin, `""` when opaque, and `documents`: the tab's main-frame document count; ArdiaCore's `-tab:answerFileChooser:`, from `RunFileChooser` for an active, non-fenced frame of the tab's primary page) | the same answers as `armedFilePanel`: `null` lets Chromium run its chooser, `"paths"` picks those files, `[]` cancels. `open`, `openMultiple` and `folder` with a `documents` count reach the policy; `folder` cancels a matching upload arm (`wantsFolder`) instead of falling through | `armed_file_chooser` (`FileChooserAsk::from_question`) |
 | `contextMenuItems` (asked with `tab`, `on`: `"selection"` or `"page"`, and `value`: the selected text or the page URL) | an array of `{"id": string, "title": string}` items the engine adds to its menu; an item missing either string is skipped, and `[]` or anything that isn't an array adds nothing | `context_menu_items` |

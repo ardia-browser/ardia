@@ -187,11 +187,11 @@ class FloatingWindowPackagingTests(unittest.TestCase):
         header = (LINUX / 'ac_linux_window_lifecycle.h').read_text()
         engine = set(re.findall(r'k(?:Little|Settings|Import)WindowClass\[\] = "([^"]+)"', header))
         self.assertEqual(len(engine), 3)
-        spec = importlib.util.spec_from_file_location('linux_formats', REPO / 'scripts/build/linux/linux_formats.py')
+        spec = importlib.util.spec_from_file_location('linux_formats', REPO / 'scripts/platform/linux/linux_formats.py')
         formats = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(formats)
         self.assertEqual(set(formats.WINDOW_CLASSES), engine)
-        smoke = (REPO / 'scripts/build/linux/smoke-webui.mjs').read_text()
+        smoke = (REPO / 'scripts/platform/linux/smoke-webui.mjs').read_text()
         listed = re.search(r'const WINDOW_DESKTOP_ENTRIES = \[([^\]]*)\]', smoke).group(1)
         self.assertEqual(set(re.findall(r'"([^"]+)\.desktop"', listed)), engine)
 

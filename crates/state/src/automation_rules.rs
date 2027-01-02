@@ -5,6 +5,10 @@ use sha2::Digest;
 
 use crate::air_traffic::parse_match_pattern;
 
+mod events;
+use events::IDLE_EVENTS;
+pub use events::{AUTOMATION_EVENTS, DECIDE_EVENTS};
+
 pub const HOOKS_FILE: &str = "hooks.json";
 pub const APPROVALS_DOC: &str = "automation-approvals.json";
 pub const APPROVALS_VERSION: u64 = 1;
@@ -61,55 +65,6 @@ const SAFE_LAUNCH_ACTIONS: &[&str] = &[
     "selectTab",
     "selectLastTab",
 ];
-
-pub const AUTOMATION_EVENTS: &[&str] = &[
-    "window.opened",
-    "window.closed",
-    "window.focused",
-    "tab.opened",
-    "tab.closed",
-    "tab.activated",
-    "tab.navigated",
-    "settings.changed",
-    "app.launched",
-    "app.quitting",
-    "app.activated",
-    "app.deactivated",
-    "tab.idle",
-    "tab.resumed",
-    "media.started",
-    "media.stopped",
-    "tab.crashed",
-    "notification.shown",
-    "peek.opened",
-    "peek.closed",
-    "littleArdia.opened",
-    "split.created",
-    "split.closed",
-    "pin.added",
-    "pin.removed",
-    "tab.moved",
-    "profile.switched",
-    "system.sleep",
-    "system.wake",
-    "user.idle",
-    "user.active",
-    "page.error",
-    "bookmarks.changed",
-    "history.removed",
-    "download.changed",
-    "profile.changed",
-    "permission.prompted",
-    "password.prompted",
-    "menu.opened",
-];
-pub const DECIDE_EVENTS: &[&str] = &[
-    "tab.opening",
-    "link.opening",
-    "download.deciding",
-    "permission.requested",
-];
-const IDLE_EVENTS: &[&str] = &["tab.idle", "tab.resumed", "user.idle", "user.active"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rewrite {
@@ -909,6 +864,15 @@ mod tests {
 
     fn read(doc: Value) -> HooksRead {
         parse_hooks_document(&doc)
+    }
+
+    #[test]
+    fn a_hook_can_name_the_bot_challenge_events() {
+        let parsed = read(json!({"hooks": [
+            {"name": "Challenge", "on": ["challenge.shown", "challenge.cleared"], "run": ["/usr/bin/true"]}
+        ]}));
+        assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
+        assert_eq!(parsed.hooks[0].on, ["challenge.shown", "challenge.cleared"]);
     }
 
     #[test]

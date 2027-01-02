@@ -43,13 +43,7 @@ impl Step {
 
 fn go_to(w: &mut World, tab: &TabId, url: &str) {
     w.act(Action::ActivateTab { tab: tab.clone() });
-    w.act(Action::UpdatePage {
-        tab: tab.clone(),
-        update: PageUpdate {
-            url: Some(url.into()),
-            ..PageUpdate::default()
-        },
-    });
+    w.report_url(tab, url);
 }
 
 fn closed_tab() -> (Step, TabId) {
@@ -861,8 +855,8 @@ fn a_sleeping_pin_closed_with_its_window_lists_its_page() {
 }
 
 #[test]
-fn a_shared_tab_in_a_split_still_loses_its_page_with_its_window() {
-    for in_folder in [false, true] {
+fn a_closed_split_checks_the_page_of_regular_and_pinned_folder_copies() {
+    for (in_folder, other) in [(false, OTHER), (false, PAGE), (true, OTHER), (true, PAGE)] {
         let mut w = World::new();
         let one = w.open();
         let half = w.open_tab(&one, PAGE);
@@ -873,7 +867,7 @@ fn a_shared_tab_in_a_split_still_loses_its_page_with_its_window() {
             side: SplitSide::Right,
         });
         let two = w.open();
-        let copy = w.open_tab(&two, OTHER);
+        let copy = w.open_tab(&two, other);
         if in_folder {
             w.act(Action::GroupTabs {
                 tabs: vec![copy.clone()],
@@ -887,7 +881,13 @@ fn a_shared_tab_in_a_split_still_loses_its_page_with_its_window() {
         Arc::make_mut(tabs.get_mut(&half).unwrap()).pin_key = Some(key);
         assert!(w.state.split_of(half.as_str()).is_some());
         let step = Step::take(w, Action::CloseWindow { window: one });
-        is_known(&step, PAGE, "#16043", &format!("in a folder: {in_folder}"));
+        let why = format!("in a folder: {in_folder}, other window on {other}");
+        assert_eq!(step.explained(), [], "{why}");
+        assert_eq!(
+            listed(&step.w.state).contains(&PAGE),
+            other != PAGE,
+            "{why}"
+        );
     }
 }
 
@@ -931,7 +931,7 @@ fn a_folder_moved_out_of_the_pins_where_its_tab_is_blank_still_loses_the_page() 
             parent: None,
         },
     );
-    is_known(&step, PAGE, "#16043", "moved out in window two");
+    is_known(&step, PAGE, "#21110", "moved out in window two");
 }
 
 fn split_in_window_two(p: &mut Pins, url: &str) -> (TabId, Action) {

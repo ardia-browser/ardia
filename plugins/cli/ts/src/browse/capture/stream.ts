@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Server, ServerWebSocket } from "bun";
 import { dumps, type Value } from "../../json.ts";
-import { mkdirAt, removeDirAt, renameExclusiveAt, statAt } from "../../libc.ts";
+import { closePath, followed, O_DIRECTORY, openPath, mkdirAt, removeDirAt, renameExclusiveAt, statAt } from "../../libc.ts";
 import { expandUser } from "../../paths.ts";
 import { osError } from "../../util/os-errors.ts";
 import { Cancelled, shield } from "../cdp/cancel.ts";
@@ -240,7 +240,7 @@ function writeStreamUrl(file: string, url: string): void {
   let stagedFile = false;
   const folder = `.ardia-stream-${tokenUrlsafe(12)}`;
   try {
-    parent = fs.openSync(path.dirname(file), fs.constants.O_RDONLY | fs.constants.O_DIRECTORY);
+    parent = openPath(followed(path.dirname(file)), fs.constants.O_RDONLY | O_DIRECTORY);
     mkdirAt(parent, folder, 0o700);
     staging = openPrivateDirAt(parent, folder, false);
     const { O_WRONLY, O_CREAT, O_EXCL } = fs.constants;
@@ -249,7 +249,7 @@ function writeStreamUrl(file: string, url: string): void {
     try {
       fs.writeFileSync(fd, `${url}\n`);
     } finally {
-      fs.closeSync(fd);
+      closePath(fd);
     }
     renameExclusiveAt(staging, "url", parent, path.basename(file));
     stagedFile = false;
@@ -273,6 +273,7 @@ function writeStreamUrl(file: string, url: string): void {
 
 export async function cmdStream(ctx: Ctx, argv: string[]): Promise<Result> {
   const [options, args] = parse(argv, { "--port": "value", "--input": "bool", "--url-file": "value" });
+  if (args.length > 1) throw new Usage(USAGE);
   const action = args[0] ?? "status";
   const urlFile = options["url_file"] as string | undefined;
   if (urlFile !== undefined && action !== "enable") throw new Usage("--url-file is only for stream enable");

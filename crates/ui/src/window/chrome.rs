@@ -317,7 +317,7 @@ impl Render for TabDragGhost {
             .border_color(p.tab_selected_border)
             .flex()
             .items_center()
-            .gap(px(theme::layout::sidebar::DIA_ROW_TITLE_GAP))
+            .gap(px(theme::layout::sidebar::ROW_TITLE_TEXT_GAP))
             .text_color(p.text)
             .when_some(self.drag.container, |d, mark| {
                 d.child(crate::sidebar::row_look::container_wash_inside_border(
@@ -678,10 +678,7 @@ mod moving_card_tests {
         let base = ChromeUi::default;
         let mut held = crate::popovers::toast::ToastHold::default();
         held.hovered = Some(1);
-        let feed = Arc::new(crate::sidebar::live_folders::LiveFeed {
-            source: std::sync::Weak::new(),
-            folders: Vec::new(),
-        });
+        let feed = Arc::new(crate::sidebar::live_folders::LiveFeed::default());
         vec![
             ("base", base()),
             (

@@ -166,7 +166,7 @@ pub fn filter_list_address(typed: &str) -> Option<String> {
     if scheme != "https" && scheme != "http" {
         return None;
     }
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let (authority, path) = state::omnibox::url::split_scheme_authority(&scheme, rest);
     let host = authority
         .rsplit_once('@')
         .map_or(authority, |(_, host)| host)
@@ -177,7 +177,6 @@ pub fn filter_list_address(typed: &str) -> Option<String> {
     if host.is_empty() || (!host.contains('.') && host != "localhost") {
         return None;
     }
-    let path = &rest[authority.len()..];
     Some(format!(
         "{scheme}://{}{}",
         authority.to_ascii_lowercase(),
@@ -1069,14 +1068,14 @@ fn hex_color(hex: &str) -> Option<Hsla> {
     Some(gpui::rgb(value).into())
 }
 
-pub const ARC_REACH: f32 = 0.75;
+pub const GRADIENT_REACH: f32 = 0.75;
 
-pub fn arc_base_stops(angle: f32) -> (f32, f32) {
+pub fn gradient_base_stops(angle: f32) -> (f32, f32) {
     let r = angle.to_radians();
     let half = (r.sin().abs() + r.cos().abs()) / 2.0;
     let length = std::f32::consts::FRAC_1_SQRT_2;
     let start = (half - length) / (2.0 * half);
-    let end = (half + length * (2.0 * ARC_REACH - 1.0)) / (2.0 * half);
+    let end = (half + length * (2.0 * GRADIENT_REACH - 1.0)) / (2.0 * half);
     (start, end)
 }
 
@@ -1092,7 +1091,7 @@ pub fn anonymous_avatar(install_id: &str, size: f32) -> AnyElement {
         return div().size(px(size)).into_any_element();
     };
     let angle = identity.angle as f32;
-    let (start, end) = arc_base_stops(angle);
+    let (start, end) = gradient_base_stops(angle);
     let overlay = linear_gradient(
         angle + 45.0,
         linear_color_stop(third.opacity(0.0), 0.0),
@@ -1610,11 +1609,11 @@ mod tests {
     }
 
     #[test]
-    fn avatar_base_stops_follow_the_arc_layer() {
-        let (start, end) = arc_base_stops(135.0);
+    fn avatar_base_stops_follow_the_gradient_layer() {
+        let (start, end) = gradient_base_stops(135.0);
         assert!(start.abs() < 1e-4);
         assert!((end - 0.75).abs() < 1e-4);
-        let (start, end) = arc_base_stops(90.0);
+        let (start, end) = gradient_base_stops(90.0);
         assert!((start - (0.5 - std::f32::consts::FRAC_1_SQRT_2) / 1.0).abs() < 1e-4);
         assert!(end > 0.5);
     }
@@ -1628,6 +1627,15 @@ mod tests {
         assert_eq!(filter_list_address("ftp://x.com/a"), None);
         assert_eq!(filter_list_address("not a url"), None);
         assert_eq!(filter_list_address("intranet"), None);
+        assert_eq!(
+            filter_list_address("https://badhost\\@good.com/list.txt"),
+            None
+        );
+        assert_eq!(
+            filter_list_address("https://\\example.com/list.txt").as_deref(),
+            Some("https://example.com/list.txt")
+        );
+        assert_eq!(filter_list_address("https://\\"), None);
         assert_eq!(
             filter_list_label("https://lists.dev/a.txt", "https://lists.dev/a.txt"),
             "lists.dev/a.txt"

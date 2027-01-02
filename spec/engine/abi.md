@@ -95,10 +95,10 @@ Ed25519 goes through `crypto`'s backend, RustCrypto under cargo and BoringSSL in
 release under cargo and runs the crypto known answers and every update vector through the BoringSSL backend. It refuses small-order
 keys and `R` values and a non-canonical `S`. OpenSSL, which the helper used before `ardia-update-verify`, accepts a
 small-order key's trivial signature; that can't matter for a release, since installs pin
-`scripts/linux/linux-update.pem`, but it's recorded.
+`scripts/platform/linux/linux-update.pem`, but it's recorded.
 
 `crates/update-verify` is the command line called by both the Linux root helper (`lib/ardia/ardia-update-verify`,
-built static for `x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl` by `scripts/build/linux/update-verify.sh`) and the Windows updater
+built static for `x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl` by `scripts/platform/linux/update-verify.sh`) and the Windows updater
 (`ardia-update-verify.exe`, built static with `+crt-static`): `version <V>`, `manifest` and `package` over
 `verify_linux_update_for`, and `windows-manifest` and `windows-package` over `verify_windows_update`, with no rule of its
 own besides reading the key's PEM, capping and refusing to follow its inputs (including Windows reparse points), and
@@ -129,7 +129,7 @@ Rust archive, so a host links `libardia_import` or `libardia_core`, not both, un
 libraries export exactly the 4 functions the header declares (`crates/import-core/tests/check_exports.py`).
 
 The mobile archive `libardia_mobile` re-exports both sets of C functions through `crates/mobile`.
-`scripts/mobile/build-core.sh` packages it into `ArdiaMobileFFI.xcframework`.
+`scripts/platform/mobile/build-core.sh` packages it into `ArdiaMobileFFI.xcframework`.
 
 The Mac calls `ardia_import_chromium_bookmarks` for every Chrome-family profile. Swift still finds the profile and
 reads the two files into owned bytes before the call (`ProfileFile` in `ChromiumBookmarks.swift`): `open` with
@@ -166,7 +166,7 @@ attempts whose `Bookmarks` file failed, so their ratio to the sum of `_rust` and
 ### Results
 
 - `ardia_import_chromium_bookmarks` reads a Chromium profile's `Bookmarks` and `AccountBookmarks` (Chrome, Edge, Brave,
-  Arc, Dia, Vivaldi, Opera, Helium) and writes the `bookmarks` field of the existing `ImportResult`: a folder titled
+  Vivaldi, Opera, Helium) and writes the `bookmarks` field of the existing `ImportResult`: a folder titled
   `Bookmarks` whose children are the non-empty `bookmark_bar`, `other` and `synced` roots with `role` `toolbar`, `other`
   and `mobile`. Opera keeps more folders under `custom_root`: its non-empty `speedDial`, `unsorted`, `userRoot`,
   `pinboard` and `unsyncedPinboard` follow, with those keys as `role`. Its `trash` is left out. Nodes carry `type`,

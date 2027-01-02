@@ -45,7 +45,7 @@ impl ListMember {
     }
 }
 
-fn owns_native_page(t: &Tab) -> bool {
+pub(super) fn owns_native_page(t: &Tab) -> bool {
     t.page.has_page() || t.page.wake.is_some() || t.live.discarded
 }
 
@@ -205,6 +205,7 @@ impl Tx<'_> {
         let Some(w) = self.s.windows.get(window).cloned() else {
             return;
         };
+        let gone: HashSet<_> = gone.iter().collect();
         if !w.tab_ids.iter().any(|id| gone.contains(id)) {
             return;
         }
@@ -485,12 +486,12 @@ impl Tx<'_> {
         spec: &Section,
         leaving: Leaving,
         source: Option<&WindowId>,
-    ) {
+    ) -> Vec<Arc<Tab>> {
         if leaving == Leaving::Close {
             self.keep_leaving_pages(window, profile, spec, source);
         }
         let Some(w) = self.s.windows.get(window).cloned() else {
-            return;
+            return Vec::new();
         };
         let cur = list_section(self.s, &w, profile);
         let mine: Vec<Arc<Tab>> = cur.items.iter().map(|i| Arc::clone(&i.tab)).collect();
@@ -505,6 +506,7 @@ impl Tx<'_> {
             let found = same
                 .iter()
                 .find(|m| m.page.has_page())
+                .or_else(|| same.iter().find(|m| Some(&m.id) == w.active_tab()))
                 .or_else(|| same.iter().find(|m| m.id == src.id))
                 .or_else(|| same.iter().find(|m| m.url == src.url))
                 .or_else(|| same.first())
@@ -558,11 +560,14 @@ impl Tx<'_> {
         let mut demoted: HashSet<TabId> = HashSet::new();
         if leaving == Leaving::KeepPages {
             for t in &out {
-                if t.page.has_page() {
+                if t.page.has_page() || t.live.discarded {
                     demoted.insert(t.id.clone());
                     continue;
                 }
-                let Some(wake) = t.page.wake.clone() else {
+                let Some(wake) = t.page.wake.clone().or_else(|| {
+                    (t.pin_key() == t.id.as_str() && !self.ids.made(t.id.as_str()))
+                        .then(|| crate::model::restore_id(&t.id))
+                }) else {
                     continue;
                 };
                 let kept = kept_by_key
@@ -571,7 +576,7 @@ impl Tx<'_> {
                     .cloned();
                 match kept {
                     Some(kept) if kept.url == t.url => {
-                        if !kept.page.has_page() && kept.page.wake.is_none() {
+                        if !owns_native_page(&kept) {
                             let _ = self.edit_tab(&kept.id, Topics::TABS, false, |e| {
                                 e.page.wake = Some(wake)
                             });
@@ -583,11 +588,12 @@ impl Tx<'_> {
                 }
             }
         }
-        let gone: Vec<TabId> = out
-            .iter()
+        let dropped: Vec<Arc<Tab>> = out
+            .into_iter()
             .filter(|t| !demoted.contains(&t.id))
-            .map(|t| t.id.clone())
+            .cloned()
             .collect();
+        let gone: Vec<TabId> = dropped.iter().map(|t| t.id.clone()).collect();
         for id in &demoted {
             let key = kept_by_key
                 .contains_key(id.as_str())
@@ -599,32 +605,9 @@ impl Tx<'_> {
             .filter(|t| !demoted.contains(&t.id))
             .map(|t| t.id.clone())
             .collect();
-        let kept: HashSet<TabId> = placed.iter().cloned().collect();
-        let mut followers: IndexMap<Option<TabId>, Vec<TabId>> = IndexMap::new();
-        let mut anchor: Option<TabId> = None;
-        let current = self.s.windows[window].tab_ids.clone();
-        for id in &current {
-            if section.contains(id) && kept.contains(id) {
-                anchor = Some(id.clone());
-            }
-            if section.contains(id) && !gone.contains(id) {
-                continue;
-            }
-            followers
-                .entry(anchor.clone())
-                .or_default()
-                .push(id.clone());
-        }
-        let mut ids: Vec<TabId> = followers.get(&None).cloned().unwrap_or_default();
-        for id in &placed {
-            ids.push(id.clone());
-            ids.extend(
-                followers
-                    .get(&Some(id.clone()))
-                    .cloned()
-                    .unwrap_or_default(),
-            );
-        }
+        let ids = dedupe::place_copies(&w.tab_ids, &order, &placed, &used, |id| {
+            section.contains(id) || demoted.contains(id)
+        });
         let groups = self.conform_list_folders(
             window,
             profile,
@@ -640,17 +623,25 @@ impl Tx<'_> {
         if groups != *self.s.groups {
             self.set_groups(groups);
         }
-        if ids != current
+        if ids != w.tab_ids
             && let Some(win) = self.window_mut(window)
         {
             win.tab_ids = ids;
         }
         self.reorder_window(window);
         if !gone.is_empty() {
+            if let Some(id) = w.active_tab_ids.get(profile)
+                && gone.contains(id)
+                && let Some(kept) = kept_by_key.get(self.s.tabs[id].pin_key())
+                && let Some(win) = self.window_mut(window)
+            {
+                win.active_tab_ids.insert(profile.clone(), kept.clone());
+            }
             self.keep_shown_profile(window, &gone);
             self.remove_tabs(&gone, false);
             self.reorder_window(window);
         }
+        dropped
     }
 
     fn link_list_copies(&mut self, by_profile: &IndexMap<ProfileId, Vec<WindowId>>) {
@@ -723,7 +714,8 @@ impl Tx<'_> {
         }
         let groups_by_profile = by_profile(self.s);
         self.give_each_page_its_own_key(prev, &groups_by_profile);
-        let deduplicated = self.dedupe_lists(prev, &groups_by_profile);
+        let mut deduplicated = self.dedupe_lists(prev, &groups_by_profile);
+        let mut dropped = deduplicated.take_dropped();
         for (profile, ids) in &groups_by_profile {
             if ids.len() < 2 {
                 continue;
@@ -811,11 +803,13 @@ impl Tx<'_> {
                 {
                     continue;
                 }
-                self.conform_list(id, profile, &spec, leaving, source_window.as_ref());
+                let source = source_window.as_ref();
+                dropped.extend(self.conform_list(id, profile, &spec, leaving, source));
             }
         }
         let latest = by_profile(self.s);
         self.link_list_copies(&latest);
+        self.record_pages_dropped_from_lists(prev, &dropped);
         self.join_folders_to_their_pins();
     }
 

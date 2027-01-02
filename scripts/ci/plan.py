@@ -23,24 +23,24 @@ LINT_ONLY = (
 )
 CLIPPY_ONLY = ("clippy.toml",)
 CHECKS_SCRIPTS = (
-    "scripts/check.sh", "scripts/lib/runtime-shaders.sh",
+    "scripts/check/check.sh", "scripts/lib/runtime-shaders.sh",
     "scripts/lib/current-copy.sh", "scripts/lib/rust-format.sh", "scripts/dev/agent/deadline",
 )
 MAC_BUNDLE_ONLY = ("scripts/release/premain-dylibs.mjs",)
 GPUI_INPUTS = (
     "crates/*", "third_party/*",
     "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "rustfmt.toml", "clippy.toml",
-    "scripts/build/macos.sh", "scripts/release/premain-dylibs.mjs",
+    "scripts/platform/macos.sh", "scripts/release/premain-dylibs.mjs",
     "scripts/ci/cache-times.py", "scripts/ci/linux-dev-packages.sh", "scripts/ci/linux-sticky.sh", "scripts/ci/linux-node24.sh",
-    "scripts/build/linux/apt-install.sh", "scripts/build/linux/install.sh", "scripts/build/linux/package.py",
-    "scripts/build/linux/ardia-launch", "scripts/build/linux/linux_formats.py", "packaging/linux/rpm/*.repo",
-    "scripts/linux/linux-update.pem", "scripts/build/windows/windows-update.pem",
-    "scripts/build/windows/sign-update.mjs", "scripts/release/windows-feeds.sh",
+    "scripts/platform/linux/apt-install.sh", "scripts/platform/linux/install.sh", "scripts/platform/linux/package.py",
+    "scripts/platform/linux/ardia-launch", "scripts/platform/linux/linux_formats.py", "packaging/linux/rpm/*.repo",
+    "scripts/platform/linux/linux-update.pem", "scripts/platform/windows/windows-update.pem",
+    "scripts/platform/windows/sign-update.mjs", "scripts/release/windows-feeds.sh",
     "scripts/ci/plan.py", "scripts/ci/plan.test.py",
     "engine/chromium/*.icns", "engine/chromium/resources/*", "engine/chromium/*/resources/*",
     "engine/patches/build/chromium-originals/resources/*", "engine/patches/build/chromium-originals/*/resources/*",
     ".github/actions/rust-env/*", ".github/actions/rust-cache-save/*",
-    ".github/actions/tune-runner/*", "scripts/ci/tune-runner.sh", "scripts/check.sh",
+    ".github/actions/tune-runner/*", "scripts/ci/tune-runner.sh", "scripts/check/check.sh",
     "scripts/lib/runtime-shaders.sh", "scripts/lib/cargo-path.sh", "scripts/lib/current-copy.sh", "scripts/lib/rust-format.sh",
     "scripts/lib/releases.sh", "tools/checks/lint-patterns.sh", "tools/checks/lint-render-reach.mjs",
     ".config/sgconfig.yml", "tools/lint-rules/*", "scripts/dev/agent/deadline",
@@ -67,13 +67,13 @@ MAC_ONLY = (
     "crates/engine/tests/appkit_main_thread/*", "crates/engine/tests/framework_load/*",
     *MAC_TESTED_PROOFS, "*/macos/*", "*_macos.rs", "*_mac.rs",
     *MAC_SOURCES,
-    "scripts/build/macos.sh",
+    "scripts/platform/macos.sh",
     "scripts/ci/metal-inputs.py", "scripts/ci/metal-fallback/xcrun", "scripts/ci/metal-toolchain.sh", "scripts/ci/xcode-cache-build.sh",
 )
 LINUX_ONLY = (
     "third_party/gpui/gpui_linux/*", "*/linux/*", "*_linux.rs", "crates/engine/src/linux.rs",
     "crates/app/src/linux_update*.rs", "engine/linux/*",
-    "scripts/build/linux/*", "scripts/linux/*", "scripts/ci/linux-dev-packages.sh", "scripts/ci/linux-sticky.sh", "scripts/ci/linux-node24.sh",
+    "scripts/platform/linux/*", "scripts/platform/linux/*", "scripts/ci/linux-dev-packages.sh", "scripts/ci/linux-sticky.sh", "scripts/ci/linux-node24.sh",
     ".github/actions/tune-runner/*", "scripts/ci/tune-runner.sh", ".github/workflows/linux.yml",
 )
 WINDOWS_ONLY = (
@@ -94,8 +94,8 @@ WINDOWS_ENGINE_PACKAGE_INPUTS = (
 )
 WINDOWS_NON_PACKAGE_SCRIPTS = (
     "scripts/dev/film-windows.ps1",
-    "scripts/build/windows/keep-in-front.ps1",
-    "scripts/build/windows/second-display.ps1",
+    "scripts/platform/windows/keep-in-front.ps1",
+    "scripts/platform/windows/second-display.ps1",
 )
 ENGINE_SERVICE_MM = (
     "engine/chromium/src/chrome/browser/ardia/*.mm",
@@ -114,7 +114,7 @@ READ_ON_EVERY_PLATFORM = (
 MAC_BUNDLE = (
     "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "*/Cargo.toml",
     "*/build.rs", "build.rs",
-    "scripts/build/macos.sh", "scripts/check.sh", "scripts/lib/runtime-shaders.sh",
+    "scripts/platform/macos.sh", "scripts/check/check.sh", "scripts/lib/runtime-shaders.sh",
     "scripts/ci/metal-toolchain.sh", "scripts/ci/xcode-cache-build.sh", "scripts/lib/releases.sh", "scripts/lib/cargo-path.sh",
     "scripts/release/premain-dylibs.mjs",
     "crates/*/resources/*", "third_party/*/resources/*", "crates/*/icons/*",
@@ -237,7 +237,7 @@ def mac_only(path):
 def is_windows_package_script(path):
     if path.startswith("engine/windows/"):
         return path in WINDOWS_ENGINE_PACKAGE_INPUTS
-    return path.startswith(("scripts/build/windows/", "scripts/windows/")) and path not in WINDOWS_NON_PACKAGE_SCRIPTS
+    return path.startswith(("scripts/platform/windows/", "scripts/windows/")) and path not in WINDOWS_NON_PACKAGE_SCRIPTS
 
 
 def platform_path(path):
@@ -245,7 +245,7 @@ def platform_path(path):
         return "macos"
     if matches(path, LINUX_ONLY):
         return "linux"
-    if path.startswith(("scripts/build/windows/", "scripts/windows/", "engine/windows/")):
+    if path.startswith(("scripts/platform/windows/", "scripts/windows/", "engine/windows/")):
         return "windows" if is_windows_package_script(path) else None
     if matches(path, WINDOWS_ONLY) and not matches(path, BROWSER_WINDOW_SOURCES):
         return "windows"
@@ -945,7 +945,7 @@ def input_roots(packages, path, platform):
     owners = {pkg for pkg in packages if path.startswith(pkg + "/")}
     if owners:
         return owners
-    if path in ("scripts/linux/linux-update.pem", "scripts/build/windows/windows-update.pem"):
+    if path in ("scripts/platform/linux/linux-update.pem", "scripts/platform/windows/windows-update.pem"):
         return {"crates/update-verify"}
     if platform and not path.startswith("engine/linux/"):
         return {pkg for pkg in packages if packages[pkg]["name"] in BACKENDS[platform] | {"app"}}
@@ -1187,7 +1187,7 @@ def plan(packages, paths, full=False, changes=None, land=False, file_only=None, 
 def package_rules(platform, *, push=True):
     if platform == "linux":
         release = (
-            "scripts/build/linux/*", "packaging/linux/*",
+            "scripts/platform/linux/*", "packaging/linux/*",
             ".github/workflows/linux.yml",
             "engine/chromium/src/chrome/app/theme/chromium/product_logo_256.png",
         )
@@ -1198,7 +1198,7 @@ def package_rules(platform, *, push=True):
             "scripts/release/windows-*",
         )
     build = (
-        ".github/actions/ubo/*", ".github/actions/ubo-seed/*", "crates/app/resources/ubo.sh", "scripts/build/ubo/*",
+        ".github/actions/ubo/*", ".github/actions/ubo-seed/*", "crates/app/resources/ubo.sh", "scripts/platform/ubo/*",
         "crates/engine/*", "crates/app-host/*",
         "engine/desktop/src/ardia/desktop/renderer/favicon_links.js",
         "crates/update-verify/*", "crates/update-core/*",

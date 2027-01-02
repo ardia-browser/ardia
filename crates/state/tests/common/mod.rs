@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-use state::actions::{Action, ActionError, NewTab, Outcome, same_address};
+use state::actions::{Action, ActionError, NewTab, Outcome, PageUpdate, same_address};
 use state::ids::{IdGen, ProfileId, TabId, WindowId};
 use state::model::{Millis, PageKind, TabPin};
 use state::persistence::session::{LoadOptions, SessionData, session_from_doc};
@@ -22,11 +22,10 @@ pub struct World {
 
 impl World {
     pub fn new() -> World {
-        World {
-            state: BrowserState::from_session(SessionData::fresh(LoadOptions::default()), T0),
-            ids: IdGen::with_launch("test"),
-            now: T0,
-        }
+        Self::from_state(BrowserState::from_session(
+            SessionData::fresh(LoadOptions::default()),
+            T0,
+        ))
     }
 
     pub fn from_state(state: BrowserState) -> World {
@@ -90,6 +89,16 @@ impl World {
         })
         .tab
         .expect("a tab")
+    }
+
+    pub fn report_url(&mut self, tab: &TabId, url: &str) {
+        self.act(Action::UpdatePage {
+            tab: tab.clone(),
+            update: PageUpdate {
+                url: Some(url.into()),
+                ..PageUpdate::default()
+            },
+        });
     }
 
     pub fn urls(&self, window: &WindowId) -> Vec<String> {
@@ -210,21 +219,12 @@ fn other_copies<'a>(s: &'a BrowserState, tab: &'a Tab) -> impl Iterator<Item = &
 }
 
 fn known_fault(before: &BrowserState, after: &BrowserState, tab: &Tab) -> Option<&'static str> {
-    let shares_tabs = before.settings.share_tabs_across_windows;
     let window_closed = !after.windows.contains_key(tab.window_id.as_str());
     let stays_open = |t: &Tab| {
         let window = after.windows.get(&t.window_id);
         window.is_some_and(|w| w.kind == WindowKind::Main)
     };
-    if !before.in_pinned_container(tab.id.as_str()) {
-        let on_another_page = |t: &Tab| stays_open(t) && t.url != tab.url;
-        let left_out = shares_tabs
-            && window_closed
-            && is_in_split(before, tab)
-            && other_copies(before, tab).any(on_another_page);
-        return left_out.then_some("#16043");
-    }
-    if window_closed {
+    if window_closed && before.in_pinned_container(tab.id.as_str()) {
         let pins_stay = before.tabs.values().any(|t| {
             stays_open(t)
                 && t.profile_id == tab.profile_id
@@ -264,11 +264,12 @@ fn reopened_in_place(before: &BrowserState, action: &Action, was: &Tab, now: &Ta
     matches!(
         action,
         Action::ReopenClosed { .. } | Action::RestoreClosed { .. }
-    ) && before
-        .closed
-        .tabs
-        .iter()
-        .any(|c| c.pinned_tile && c.tab_id.as_ref() == Some(&was.id) && c.tab.url == now.url)
+    ) && before.closed.tabs.iter().any(|c| {
+        c.pinned_tile
+            && c.tab_id.as_ref() == Some(&was.id)
+            && c.tab.profile_id == now.profile_id
+            && c.tab.url == now.url
+    })
 }
 
 fn known_replacement(
@@ -281,7 +282,7 @@ fn known_replacement(
         return None;
     }
     if is_blank_address(&now.url) && blank_copy_left_the_pins(before, action, was) {
-        return Some("#16043");
+        return Some("#21110");
     }
     if replaced_by_opening(action, was) || matches!(now.page.kind, PageKind::Frozen { .. }) {
         return None;
@@ -313,7 +314,8 @@ fn listed_under_its_pin(after: &BrowserState, tab: &Tab) -> bool {
     closed.any(|c| {
         let listed_id = c.tab_id.as_ref().map(TabId::as_str);
         let its_tab = c.tab_id.as_ref().and_then(|id| after.tabs.get(id));
-        let opens_in_the_pin = c.pinned_tile && its_tab.is_some_and(|t| t.is_pinned());
+        let opens_in_the_pin = c.pinned_tile
+            && its_tab.is_some_and(|t| t.is_pinned() && t.profile_id == c.tab.profile_id);
         c.pin_key.as_deref().or(listed_id) == Some(tab.pin_key())
             && !opens_in_the_pin
             && c.tab.profile_id == tab.profile_id
@@ -483,7 +485,7 @@ pub fn lost_pages(
                     let same_home = at_home
                         && copy.pinned_url == tab.pinned_url
                         && after.in_pinned_container(copy.id.as_str());
-                    copy.url == tab.url
+                    same_address(&copy.url, &tab.url)
                         || ((leads_back || same_home) && !is_blank_address(&copy.url))
                 })
             })

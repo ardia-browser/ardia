@@ -66,7 +66,7 @@ mod dia_tabs_mac;
 mod dia_tabs_shared;
 #[path = "../library_actions/dialogs/macos.rs"]
 pub(crate) mod dialogs;
-#[path = "../control_doorbell/unix/platform.rs"]
+#[path = "../control_doorbell/admission/platform.rs"]
 pub(crate) mod doorbell_admission;
 #[path = "../control_doorbell/macos.rs"]
 pub(crate) mod doorbell_prompt;
@@ -99,6 +99,8 @@ pub(crate) mod gpui_window;
 #[cfg(test)]
 #[path = "../handoff/pressed.rs"]
 mod handoff_pressed;
+#[path = "../hangup/macos.rs"]
+pub(crate) mod hangup;
 #[path = "../hidden_pages/macos.rs"]
 pub mod hidden_pages_mac;
 #[path = "../host_window/macos.rs"]
@@ -343,7 +345,7 @@ pub(crate) mod launch {
 
 pub(crate) const DESKTOP_OS: Option<::platform::OsKind> = Some(::platform::OsKind::Mac);
 
-pub(crate) fn observe_screen_lock(locked: impl Fn() + 'static) {
+pub(crate) fn observe_screen_lock(_: &gpui::App, locked: impl Fn() + 'static) {
     use crate::note_center::{Center, Queue, observe_forever};
     let block =
         block2::RcBlock::new(move |_: std::ptr::NonNull<objc2::runtime::AnyObject>| locked());

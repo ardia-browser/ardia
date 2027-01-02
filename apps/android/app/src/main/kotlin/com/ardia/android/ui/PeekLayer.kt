@@ -70,7 +70,7 @@ object PeekWords {
 }
 
 @Composable
-fun PeekLayer(browser: Browser, browsing: Boolean) {
+fun PeekLayer(browser: Browser, browsing: Boolean, uncovered: Boolean) {
     val peek by browser.peek.collectAsState()
     val reduceMotion = LocalReduceMotion.current
     var shown by remember { mutableStateOf<Peek?>(null) }
@@ -169,7 +169,7 @@ fun PeekLayer(browser: Browser, browsing: Boolean) {
                     onClose = browser::closePeek,
                     onOpenAsTab = browser::openPeekAsTab,
                 )
-                PeekPage(current.page, Modifier.fillMaxWidth().weight(1f))
+                PeekPage(current.page, uncovered && !closing, Modifier.fillMaxWidth().weight(1f))
             }
         }
     }
@@ -226,13 +226,14 @@ private fun PeekHeader(
 }
 
 @Composable
-private fun PeekPage(page: Page, modifier: Modifier) {
+private fun PeekPage(page: Page, uncovered: Boolean, modifier: Modifier) {
     val view by page.view.collectAsState()
     AndroidView(
         factory = { context -> PageFrame(context).apply { pullToRefresh = false } },
         update = { frame ->
             frame.page = page
             frame.swipeMode = PEEK_SWIPE_MODE
+            frame.uncovered = uncovered
             frame.show(view)
         },
         onRelease = { frame -> frame.release() },

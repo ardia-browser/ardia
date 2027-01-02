@@ -585,21 +585,18 @@ pub(crate) fn shared_link_refusal(
 
 pub(crate) fn shared_run_refusal(
     c: &AppCoordinator,
-    state: &BrowserState,
     command: &str,
     window: Option<&WindowId>,
     tab: Option<&TabId>,
 ) -> Result<(), ControlError> {
-    let window = window
-        .cloned()
-        .or_else(|| {
-            tab.and_then(|t| state.tab(t.as_str()))
-                .map(|t| t.window_id.clone())
-        })
-        .or_else(|| crate::menu_bridge::focused_window(state));
+    if tab.is_none()
+        && let Some(window) = window
+    {
+        c.finish_switch_before_command(window, command);
+    }
+    let state = &c.store().snapshot();
     let target = tab.cloned().or_else(|| {
         window
-            .as_ref()
             .and_then(|w| state.active_tab(w.as_str()))
             .map(|t| t.id.clone())
     });
@@ -609,11 +606,10 @@ pub(crate) fn shared_run_refusal(
     if let Some(what) = crate::control_methods::shared_link_change(command) {
         return shared_link_refusal(c, state, &target, what);
     }
-    if command != "closeTab" && command != "closeTabGroup" {
+    if !matches!(command, "closeTab" | "closeTabGroup" | "replacePinnedUrl") {
         return Ok(());
     }
     let chrome = window
-        .as_ref()
         .and_then(|w| state.window(w.as_str()))
         .map(|w| &w.chrome);
     if tab.is_none()

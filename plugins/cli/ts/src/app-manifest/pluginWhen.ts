@@ -77,8 +77,12 @@ class Parser {
 
   parse(): WhenExpr {
     const expr = this.or(0);
-    if (this.at < this.tokens.length) throw new Error(`has something unexpected after position ${this.at}`);
+    if (this.at < this.tokens.length) throw this.outOfPlace();
     return expr;
+  }
+
+  private outOfPlace() {
+    return new Error(`has ${JSON.stringify(this.tokens[this.at]!.value)} out of place`);
   }
 
   private peekOp(value: string) {
@@ -113,7 +117,8 @@ class Parser {
     if (this.peekOp("(")) {
       this.at++;
       const inner = this.or(depth + 1);
-      if (!this.peekOp(")")) throw new Error("has a ( without its )");
+      if (this.at >= this.tokens.length) throw new Error("has a ( without its )");
+      if (!this.peekOp(")")) throw this.outOfPlace();
       this.at++;
       return inner;
     }

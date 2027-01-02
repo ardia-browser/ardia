@@ -1,4 +1,5 @@
 use crate::popovers::menu_items::plural;
+use crate::primitives::row_keys::row_keys;
 use state::windows::BrowserWindow;
 use state::{Action, BrowserState};
 
@@ -218,18 +219,19 @@ pub fn synced_devices_entry(
 ) -> Option<MenuEntry> {
     use crate::sync_api::{device_label_for, device_symbol_for};
     let tabs = |d: &crate::sync_api::RemoteTabs| -> Vec<MenuEntry> {
+        let urls: Vec<String> = d.tabs.iter().map(|t| t.url.clone()).collect();
         std::iter::once(
             MenuItem::new("synced-header", "Recent Tabs")
                 .enabled(false)
                 .entry(),
         )
-        .chain(d.tabs.iter().enumerate().map(|(i, t)| {
+        .chain(d.tabs.iter().zip(row_keys(&urls)).map(|(t, key)| {
             let title = if t.title.is_empty() {
                 t.url.clone()
             } else {
                 t.title.clone()
             };
-            MenuItem::new(format!("synced:{}:{i}", d.device_id), title)
+            MenuItem::new(format!("synced:{}:{key}", d.device_id), title)
                 .verbatim()
                 .msg(Msg::Command(gpui::SharedString::from(format!(
                     "{}{}:{}:{}",

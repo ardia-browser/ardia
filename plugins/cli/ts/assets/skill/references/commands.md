@@ -4,14 +4,14 @@ Every command and its forms, from the ardia command's own help: `ardia browse <c
 entry. Generated from that help and the command table by `bun src/skill-gen.ts --write` in plugins/cli/ts.
 
 - **a11y**: `ardia browse a11y [url] [--tags t1,t2] [--selector css]`
-- **addinitscript**: `ardia browse addinitscript <js> [--stdin]`
+- **addinitscript**: `ardia browse addinitscript <js> | --stdin`
 - **auth**: `ardia browse auth save <name> --url <https url> [--origin <url>]... --username <u> [--password-stdin]` · `[--username-selector s] [--password-selector s] [--submit-selector s]` · `ardia browse auth login <name> | list | show <name> | delete <name>`
 - **back**: `ardia browse back | forward`
-- **batch**: `ardia browse batch [--bail] [--parallel] [--out <file>] ["cmd args" | '["cmd","arg"]' ...]`
+- **batch**: `ardia browse batch [--bail | --parallel] [--out <file>] ["cmd args" | '["cmd","arg"]' ...]`
 - **cdp**: `ardia browse cdp <Domain.method> ['<json>' | --params <json>|-] [--param k=v]... [--param k:=json]... [--target browser|<tab>]` · `[--cdp-session <sessionId>] [--timeout 30s]` · `ardia browse cdp events [--target browser|<tab>] [--cdp-session <sessionId>] [--match <pattern>] [--limit 100] [--since <seq>] [--clear]` · `ardia browse cdp wait <Domain.event|Domain.*> [--target browser|<tab>] [--cdp-session <sessionId>] [--since <seq>] [--timeout 10s]` · `ardia browse cdp session [--target browser|<tab>]` · `ardia browse cdp reset [--target browser|<tab>]`
 - **check**: `ardia browse check <sel> | uncheck <sel> [--humanize] [--no-changes]`
 - **check-layout**: `ardia browse check-layout`
-- **click**: `ardia browse click <sel> [--position x,y] [--new-tab] [--button left|right|middle] [--touch] [--humanize] [--no-changes] [--no-text]`
+- **click**: `ardia browse click <sel> [--position x,y | [--new-tab] [--touch]] [--button left|right|middle] [--humanize] [--no-changes] [--no-text]`
 - **clipboard**: `ardia browse clipboard read | write <text> | copy | paste`
 - **close** (also exit, quit): `ardia browse close [--all]`
 - **console**: `ardia browse console [--clear]`
@@ -29,7 +29,7 @@ entry. Generated from that help and the command table by `bun src/skill-gen.ts -
 - **find**: `ardia browse find <role|text|label|placeholder|alt|title|testid|first|last|nth> <value> [action] [text] [--name n] [--exact|--partial]` · `action defaults to click (triggers side effects); pass text, hover, or is <state> to inspect without clicking`
 - **flow**: `ardia browse flow steps [--all]` · `ardia browse flow save <name> [--from n] [--to n] [--param k=v]... [--output s2r1] [--description text]` · `ardia browse flow run <name> [--param k=v]... [--fields a,b.c] [--where field=value]... [--limit n]` · `[--site s] [--timeout 60s]` · `ardia browse flow list [site] | show <name> [--site s] | rm <name> [--site s]`
 - **focus**: `ardia browse focus <sel>`
-- **form**: `ardia browse form [<sel>] [-s <sel>] [--all] [--scroll]`
+- **form**: `ardia browse form [<sel> | -s <sel>] [--all] [--scroll]`
 - **forward**: `ardia browse forward | back`
 - **frame**: `ardia browse frame <sel|@ref|name|url> | frame main`
 - **get**: `ardia browse get text|texts|html|value|values|title|url|count|box|boxes|styles <sel> | attr <sel> <name> | attrs <sel> <name>`
@@ -60,12 +60,12 @@ entry. Generated from that help and the command table by `bun src/skill-gen.ts -
 - **record**: `ardia browse record start <path.webm> [url] | stop | restart <path.webm> [url]`
 - **reload** (also refresh): `ardia browse reload`
 - **removeinitscript**: `ardia browse removeinitscript <id>`
-- **repl**: `ardia repl [file.js | '<code>'] [-e '<code>'] [-f file.js] [--close] [--keep <label|tabId|all>] [--reset] [--timeout 90s] [--out <file>]`
+- **repl**: `ardia repl [file.js | '<code>' | -e '<code>' | -f file.js] [--close] [--keep <label|tabId|all>] [--reset] [--timeout 90s] [--out <file>]`
 - **screenshot** (also shot): `ardia browse screenshot [sel] [path | --out path] [--full] [--annotate] [--screenshot-format png|jpeg|webp] [--screenshot-quality n] [--if-changed [--threshold pct]] [--with-snapshot]`
-- **script**: `ardia browse script [file.js | '<code>'] [-e '<code>'] [-f file.js] [--repl] [--close] [--keep <label|tabId|all>] [--reset] [--timeout 90s] [--out <file>]`
+- **script**: `ardia browse script [file.js | '<code>' | -e '<code>' | -f file.js] [--repl] [--close] [--keep <label|tabId|all>] [--reset] [--timeout 90s] [--out <file>]`
 - **scroll**: `ardia browse scroll [up|down|left|right] [px] [-s <sel>] [--no-humanize]`
 - **scrollintoview** (also scrollinto): `ardia browse scrollintoview <sel> [--humanize]`
-- **select**: `ardia browse select <sel> <value...> [--index n,...] [--humanize] [--no-changes]`
+- **select**: `ardia browse select <sel> (<value...> | --index n,...) [--humanize] [--no-changes]`
 - **session**: `ardia browse session | info | list | id [--scope cwd|worktree] [--prefix p]`
 - **set**: `ardia browse set viewport <w> <h> [scale] | viewport reset | device <name> | geo <lat> <lng> | offline [on|off] | headers <json>` · `| credentials <user> <pass> | media [dark|light|no-preference] [reduced-motion]` · `| lean on|off | motion instant|normal` · `| permission geolocation|notifications|camera|microphone|clipboard [more …]`
 - **snapshot** (also snap): `ardia browse snapshot [-i] [-c] [-d <n>] [-s <sel>] [-u] [--diff | --diff-new] [--all] [--cached] [--fold] [--with-screenshot <png>]` · `ardia browse snapshot find <query | /pattern/> [-i] [-s <sel>] [--all]`

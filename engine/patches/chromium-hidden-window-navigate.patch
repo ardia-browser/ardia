@@ -8,7 +8,7 @@
  
  #include <algorithm>
  #include <memory>
-@@ -120,6 +121,9 @@
+@@ -121,6 +122,9 @@
  #include "components/captive_portal/content/captive_portal_tab_helper.h"
  #endif
  
@@ -18,7 +18,7 @@
  using content::GlobalRequestID;
  using content::NavigationController;
  using content::WebContents;
-@@ -177,10 +181,30 @@
+@@ -183,10 +187,30 @@
  BrowserWindowInterface* GetOrCreateBrowser(
      Profile* profile,
      bool user_gesture,
@@ -51,7 +51,7 @@
                   : CreateNormalBrowserForNavigation(
                         profile, user_gesture, should_trigger_session_restore);
  }
-@@ -774,6 +798,16 @@
+@@ -780,6 +804,16 @@
      params->initiating_profile = source_browser->GetProfile();
    }
    DCHECK(params->initiating_profile);

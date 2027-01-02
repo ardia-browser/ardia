@@ -20,7 +20,7 @@ mod backend;
 pub(super) mod api {
     #[cfg(test)]
     pub use super::loaded_by;
-    pub use super::{apply_to_windows, current, load, note, saved_by};
+    pub use super::{apply_to_windows, current, load, note, saved_by, unfinished_saves};
 }
 
 pub fn current() -> &'static str {
@@ -233,6 +233,10 @@ fn write_until_settled(dir: &DataDir, writes: &Writes) {
     }
 }
 
+pub fn unfinished_saves() -> impl FnOnce(std::time::Instant) -> Settled + Send + 'static {
+    saved_by
+}
+
 pub fn saved_by(deadline: std::time::Instant) -> Settled {
     let writes = STORE.with(|store| Arc::clone(&store.writes));
     let left = deadline.saturating_duration_since(std::time::Instant::now());
@@ -342,7 +346,10 @@ pub fn apply_to_windows(cx: &mut gpui::App, again: impl FnOnce() + Send + 'stati
         Step::Nothing => {}
         Step::Prepare(id) => prepare(id, again),
         Step::Apply(icon) => {
-            backend::show_on_taskbar(icon.as_ref().and_then(|icon| icon.taskbar.clone()));
+            backend::show_on_taskbar(
+                icon.as_ref().and_then(|icon| icon.taskbar.clone()),
+                icon.is_some(),
+            );
             if record(shown, cx.set_window_icon(icon.map(|icon| icon.image))) {
                 telemetry::counts::count("app_icon_window_icon_refusals");
                 cx.refresh_windows();
@@ -390,7 +397,7 @@ pub fn clear_engine_dock_tile_view() -> bool {
     false
 }
 
-pub fn show(_id: &str) {}
+pub fn show(_id: &str, _sliding: impl Fn() -> bool + Clone + Send + 'static) {}
 
 pub fn bundle_icon_png() -> Option<Vec<u8>> {
     None

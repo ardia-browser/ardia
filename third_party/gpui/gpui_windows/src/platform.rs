@@ -32,6 +32,10 @@ use windows::{
             LibraryLoader::*,
             Ole::*,
             Power::*,
+            RemoteDesktop::{
+                NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification,
+                WTSUnRegisterSessionNotification,
+            },
             SystemInformation::*,
             SystemServices::{GUID_POWER_SAVING_STATUS, POWER_REQUEST_CONTEXT_VERSION},
             Threading::{POWER_REQUEST_CONTEXT_SIMPLE_STRING, REASON_CONTEXT, REASON_CONTEXT_0},
@@ -97,12 +101,14 @@ pub struct WindowsPlatform {
     /// as resizing them has failed, causing us to have lost at least the render target.
     invalidate_devices: Arc<AtomicBool>,
     handle: HWND,
+    session_notifications: Cell<bool>,
     suspend_resume_notification: RefCell<Option<HPOWERNOTIFY>>,
     power_saving_notification: RefCell<Option<HPOWERNOTIFY>>,
     disable_direct_composition: bool,
     has_package_identity: bool,
     app_identity: RefCell<Option<(String, String)>>,
     system_notifications: RefCell<SystemNotificationState>,
+    _ole: OleApartment,
 }
 
 type HostQuit = Rc<dyn Fn()>;
@@ -163,6 +169,7 @@ struct PlatformCallbacks {
     open_urls: Cell<Option<Box<dyn FnMut(Vec<String>)>>>,
     quit: Cell<Option<Box<dyn FnMut() -> bool>>>,
     session_end: Cell<Option<Box<dyn FnMut(SessionEnd)>>>,
+    screen_lock: Cell<Option<Box<dyn FnMut()>>>,
     reopen: Cell<Option<Box<dyn FnMut()>>>,
     app_menu_action: Cell<Option<Box<dyn FnMut(&dyn Action)>>>,
     will_open_app_menu: Cell<Option<Box<dyn FnMut()>>>,
@@ -172,6 +179,7 @@ struct PlatformCallbacks {
     system_wake: Cell<Option<Box<dyn FnMut()>>>,
     power_mode_change: Cell<Option<Box<dyn FnMut()>>>,
     displays_changed: Cell<Option<Box<dyn FnMut()>>>,
+    system_settings_changed: Cell<Option<Box<dyn FnMut()>>>,
 }
 
 impl WindowsPlatformState {
@@ -263,9 +271,7 @@ impl WindowsPlatform {
     pub fn new(headless: bool) -> Result<Self> {
         let power_subscription = power::Registration::subscribe();
         crate::fast::winrt_factory::keep_factories_loaded();
-        unsafe {
-            OleInitialize(None).context("unable to initialize Windows OLE")?;
-        }
+        let ole = OleApartment::new().context("unable to initialize Windows OLE")?;
         // A platform that can become windowed needs the real text system from the start: the app
         // keeps the one it's created with.
         let text_system: Arc<dyn PlatformTextSystem> = if !headless {
@@ -292,6 +298,7 @@ impl WindowsPlatform {
             directx_devices: None,
             dispatcher: None,
         };
+        let _creating = unsafe { crate::fast::creation::Creating::from(&raw mut context) };
         // A hidden top-level window rather than a message-only one, since only
         // top-level windows receive system broadcasts such as `WM_DISPLAYCHANGE`
         // and `WM_ENDSESSION`, which the app needs even with no windows open.
@@ -308,7 +315,7 @@ impl WindowsPlatform {
                 None,
                 None,
                 None,
-                Some(&raw const context as *const _),
+                None,
             )
         };
         let inner = context
@@ -347,6 +354,7 @@ impl WindowsPlatform {
             background_executor,
             foreground_executor,
             text_system,
+            session_notifications: Cell::new(false),
             suspend_resume_notification: RefCell::new(None),
             power_saving_notification: RefCell::new(None),
             disable_direct_composition,
@@ -355,6 +363,7 @@ impl WindowsPlatform {
             invalidate_devices: Arc::new(AtomicBool::new(false)),
             app_identity: RefCell::new(None),
             system_notifications: RefCell::new(SystemNotificationState::new()),
+            _ole: ole,
         })
     }
 
@@ -708,7 +717,11 @@ impl Platform for WindowsPlatform {
         let mut msg = MSG::default();
         crate::fast::app_borrow::drain(&self.inner);
         unsafe {
-            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            loop {
+                self.inner.dispatcher.repeat_quit();
+                if !GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                    break;
+                }
                 let _turn = gpui::main_loop::main_loop_turn();
                 if !self.inner.translate_accelerator(&msg) {
                     _ = TranslateMessage(&msg);
@@ -718,6 +731,7 @@ impl Platform for WindowsPlatform {
             }
         }
 
+        self.inner.dispatcher.resume_after_quit();
         self.inner.with_callback(
             |callbacks| &callbacks.quit,
             |callback| {
@@ -731,8 +745,9 @@ impl Platform for WindowsPlatform {
             self.inner.post_attached_quit();
             return;
         }
+        let dispatcher = self.inner.dispatcher.clone();
         self.foreground_executor()
-            .spawn(async { unsafe { PostQuitMessage(0) } })
+            .spawn(async move { dispatcher.post_quit() })
             .detach();
     }
 
@@ -821,7 +836,8 @@ impl Platform for WindowsPlatform {
                 match restart_process {
                     Ok(_) => match inner.upgrade() {
                         Some(inner) if inner.is_attached() => inner.post_attached_quit(),
-                        _ => unsafe { PostQuitMessage(0) },
+                        Some(inner) => inner.dispatcher.post_quit(),
+                        None => unsafe { PostQuitMessage(0) },
                     },
                     Err(e) => log::error!("failed to spawn restart script: {:?}", e),
                 }
@@ -999,8 +1015,27 @@ impl Platform for WindowsPlatform {
         self.inner.state.callbacks.quit.set(Some(callback));
     }
 
+    fn on_system_settings_changed(&self, callback: Box<dyn FnMut()>) {
+        self.inner
+            .state
+            .callbacks
+            .system_settings_changed
+            .set(Some(callback));
+    }
+
     fn on_session_end(&self, callback: Box<dyn FnMut(SessionEnd)>) {
         self.inner.state.callbacks.session_end.set(Some(callback));
+    }
+
+    fn on_screen_lock(&self, callback: Box<dyn FnMut()>) {
+        self.inner.state.callbacks.screen_lock.set(Some(callback));
+        if !self.session_notifications.get() {
+            let registered =
+                unsafe { WTSRegisterSessionNotification(self.handle, NOTIFY_FOR_THIS_SESSION) }
+                    .log_err()
+                    .is_some();
+            self.session_notifications.set(registered);
+        }
     }
 
     fn on_reopen(&self, callback: Box<dyn FnMut()>) {
@@ -1206,7 +1241,7 @@ impl Platform for WindowsPlatform {
             let Some(window) = window_from_hwnd(handle.as_raw()) else {
                 continue;
             };
-            if window.state.hovered.get() {
+            if window.state.mouse_tracking.get().is_some() {
                 unsafe { SetCursor(None) };
                 break;
             }
@@ -1492,6 +1527,7 @@ impl WindowsPlatformInner {
             | WM_GPUI_DOCK_MENU_ACTION
             | WM_GPUI_KEYBOARD_LAYOUT_CHANGED
             | WM_GPUI_DISPLAYS_CHANGED
+            | WM_GPUI_SYSTEM_SETTINGS_CHANGED
             | WM_GPUI_ATTACHED_QUIT
             | WM_GPUI_GPU_DEVICE_LOST => {
                 crate::fast::app_borrow::handle_event(self, msg, wparam, lparam)
@@ -1507,7 +1543,14 @@ impl WindowsPlatformInner {
             }
             WM_TIMER => crate::fast::app_borrow::handle_timer(self, wparam),
             WM_POWERBROADCAST => self.handle_power_broadcast(wparam, lparam),
-            WM_DISPLAYCHANGE => self.handle_display_change(handle),
+            WM_WTSSESSION_CHANGE if wparam.0 == WTS_SESSION_LOCK as usize => {
+                self.with_callback(|callbacks| &callbacks.screen_lock, |callback| callback());
+                Some(0)
+            }
+            WM_DISPLAYCHANGE => self.post_change(handle, WM_GPUI_DISPLAYS_CHANGED),
+            WM_SETTINGCHANGE | WM_THEMECHANGED | WM_SYSCOLORCHANGE => {
+                self.post_change(handle, WM_GPUI_SYSTEM_SETTINGS_CHANGED)
+            }
             WM_QUERYENDSESSION => self.tell_session_end(SessionEnd::Asked, 1),
             WM_ENDSESSION if wparam.0 != 0 => self.handle_end_session(),
             WM_ENDSESSION => self.tell_session_end(SessionEnd::Cancelled, 0),
@@ -1530,6 +1573,13 @@ impl WindowsPlatformInner {
             WM_GPUI_DOCK_MENU_ACTION => self.handle_dock_action_event(lparam.0 as _),
             WM_GPUI_KEYBOARD_LAYOUT_CHANGED => self.handle_keyboard_layout_change(),
             WM_GPUI_DISPLAYS_CHANGED => self.handle_displays_changed(),
+            WM_GPUI_SYSTEM_SETTINGS_CHANGED => {
+                self.with_callback(
+                    |callbacks| &callbacks.system_settings_changed,
+                    |callback| callback(),
+                );
+                Some(0)
+            }
             WM_GPUI_GPU_DEVICE_LOST => self.handle_device_lost(lparam),
             WM_GPUI_ATTACHED_QUIT => {
                 if self.attached_quit.get() == AttachedQuit::Pending {
@@ -1541,13 +1591,13 @@ impl WindowsPlatformInner {
         }
     }
 
-    fn handle_display_change(&self, handle: HWND) -> Option<isize> {
+    fn post_change(&self, handle: HWND, message: u32) -> Option<isize> {
         // Broadcasts can be delivered while the app is mid-update, e.g. inside a
         // COM call, so report the change from the message loop instead.
         unsafe {
             PostMessageW(
                 Some(handle),
-                WM_GPUI_DISPLAYS_CHANGED,
+                message,
                 WPARAM(self.validation_number),
                 LPARAM(0),
             )
@@ -1590,7 +1640,7 @@ impl WindowsPlatformInner {
         // Shutdown couldn't run synchronously, since the AppCell is already borrowed.
         // Windows may terminate the application as soon as we return from this handler, but if we post a WM_QUIT message now,
         // we may get to gracefully shut down the app before we're terminated by the OS.
-        unsafe { PostQuitMessage(0) };
+        self.dispatcher.post_quit();
         Some(0)
     }
 
@@ -1668,6 +1718,12 @@ impl WindowsPlatformInner {
     }
 
     fn repost_foreground_tasks(&self) {
+        if !crate::quit_wake::allow_repost_foreground_tasks(
+            &self.dispatcher.quit_posted,
+            &self.dispatcher.wake_posted,
+        ) {
+            return;
+        }
         unsafe {
             if PostMessageW(
                 Some(self.dispatcher.platform_window_handle.as_raw()),
@@ -1869,6 +1925,9 @@ impl Drop for WindowsPlatform {
         self.inner.state.callbacks.power_mode_change.take();
         self.inner.state.effective_power.borrow_mut().take();
         unsafe {
+            if self.session_notifications.get() {
+                WTSUnRegisterSessionNotification(self.handle).log_err();
+            }
             if let Some(notification) = self.suspend_resume_notification.borrow_mut().take() {
                 // SAFETY: notification was returned by RegisterSuspendResumeNotification.
                 UnregisterSuspendResumeNotification(notification).log_err();
@@ -1879,9 +1938,6 @@ impl Drop for WindowsPlatform {
             DestroyWindow(self.handle)
                 .context("Destroying platform window")
                 .log_err();
-        }
-        unsafe {
-            OleUninitialize();
         }
     }
 }
@@ -2030,6 +2086,7 @@ pub(crate) fn new_open_dialog(options: &PathPromptOptions) -> Result<IFileOpenDi
 pub(crate) fn new_save_dialog(
     directory: &Path,
     suggested_name: Option<&str>,
+    shows_extensions: bool,
 ) -> Result<IFileSaveDialog> {
     let dialog: IFileSaveDialog = unsafe { CoCreateInstance(&FileSaveDialog, None, CLSCTX_ALL)? };
     unsafe { dialog.SetOptions(save_dialog_options(dialog.GetOptions()?))? };
@@ -2056,8 +2113,17 @@ pub(crate) fn new_save_dialog(
             dialog
                 .SetFileName(&HSTRING::from(suggested_name))
                 .context("failed to set file name")
-                .log_err()
-        };
+                .log_err();
+        }
+        if let Some(extension) = crate::dialog::default_extension(suggested_name, shows_extensions)
+        {
+            unsafe {
+                dialog
+                    .SetDefaultExtension(&HSTRING::from(extension))
+                    .context("failed to set default extension")
+                    .log_err();
+            }
+        }
     }
 
     unsafe {
@@ -2077,7 +2143,7 @@ pub(crate) fn show_file_dialog(dialog: &IFileDialog, owner: Option<HWND>) -> Res
     }
 }
 
-fn file_system_path(item: &IShellItem) -> Result<PathBuf> {
+pub(crate) fn file_system_path(item: &IShellItem) -> Result<PathBuf> {
     let path = unsafe {
         let name = item.GetDisplayName(SIGDN_FILESYSPATH)?;
         let path = name.to_string();
@@ -2116,7 +2182,11 @@ pub(crate) fn file_save_dialog(
     suggested_name: Option<String>,
     owner: Option<HWND>,
 ) -> Result<Option<PathBuf>> {
-    let dialog = new_save_dialog(&directory, suggested_name.as_deref())?;
+    let dialog = new_save_dialog(
+        &directory,
+        suggested_name.as_deref(),
+        crate::dialog::shows_extensions(),
+    )?;
     if !show_file_dialog(&dialog, owner)? {
         return Ok(None);
     }
@@ -2278,9 +2348,10 @@ unsafe extern "system" fn window_procedure(
 ) -> LRESULT {
     let _turn = gpui::main_loop::main_loop_turn();
     if msg == WM_NCCREATE {
-        let params = unsafe { &*(lparam.0 as *const CREATESTRUCTW) };
-        let creation_context = params.lpCreateParams as *mut PlatformWindowCreateContext;
-        let creation_context = unsafe { &mut *creation_context };
+        let context = unsafe { crate::fast::creation::take_context(hwnd) };
+        let Some(creation_context): Option<&mut PlatformWindowCreateContext> = context else {
+            return LRESULT(0);
+        };
 
         let Some(main_sender) = creation_context.main_sender.take() else {
             creation_context.inner = Some(Err(anyhow!("missing main sender")));
@@ -2437,6 +2508,81 @@ mod tests {
     }
 
     #[test]
+    fn accessibility_broadcasts_reach_the_app_after_the_synchronous_message_returns() {
+        use std::{cell::Cell, rc::Rc};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, SendMessageW, WM_SETTINGCHANGE,
+            WM_SYSCOLORCHANGE, WM_THEMECHANGED,
+        };
+
+        let platform = platform_with_its_threads_done();
+        let calls = Rc::new(Cell::new(0));
+        let count = calls.clone();
+        platform.on_system_settings_changed(Box::new(move || count.set(count.get() + 1)));
+        let event = super::WM_GPUI_SYSTEM_SETTINGS_CHANGED;
+        for (before, message) in [WM_SETTINGCHANGE, WM_THEMECHANGED, WM_SYSCOLORCHANGE]
+            .into_iter()
+            .enumerate()
+        {
+            unsafe { SendMessageW(platform.handle, message, None, None) };
+            assert_eq!(calls.get(), before);
+            let mut msg = MSG::default();
+            assert!(
+                unsafe { PeekMessageW(&mut msg, Some(platform.handle), event, event, PM_REMOVE) }
+                    .as_bool()
+            );
+            unsafe { DispatchMessageW(&msg) };
+            assert_eq!(calls.get(), before + 1);
+        }
+    }
+
+    #[test]
+    fn a_dropped_platform_releases_what_it_holds_before_it_leaves_ole() {
+        use crate::util::in_single_threaded_apartment;
+        use std::{cell::Cell, rc::Rc};
+
+        struct Held(Rc<Cell<Option<bool>>>);
+
+        impl Drop for Held {
+            fn drop(&mut self) {
+                self.0.set(Some(in_single_threaded_apartment()));
+            }
+        }
+
+        std::thread::spawn(|| {
+            let platform = WindowsPlatform::new(true).unwrap();
+            let released_in_ole = Rc::new(Cell::new(None));
+            let held = Held(released_in_ole.clone());
+            platform.on_open_urls(Box::new(move |_| {
+                let _held = &held;
+            }));
+            assert!(in_single_threaded_apartment());
+            drop(platform);
+            assert_eq!(released_in_ole.get(), Some(true));
+            assert!(!in_single_threaded_apartment());
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn a_creation_message_from_another_program_is_refused_by_the_platform_window() {
+        use windows::Win32::{
+            Foundation::{LPARAM, LRESULT},
+            UI::WindowsAndMessaging::{CREATESTRUCTW, SendMessageW, WM_NCCREATE},
+        };
+
+        let platform = WindowsPlatform::new(true).unwrap();
+        let forged = CREATESTRUCTW {
+            lpCreateParams: 0x10 as *mut _,
+            ..Default::default()
+        };
+        let lparam = LPARAM(&raw const forged as isize);
+        let answer = unsafe { SendMessageW(platform.handle, WM_NCCREATE, None, Some(lparam)) };
+        assert_eq!(answer, LRESULT(0));
+    }
+
+    #[test]
     fn a_dropped_platform_leaves_no_drag_and_drop_thread_behind() {
         use std::sync::{
             Arc,
@@ -2555,6 +2701,92 @@ mod tests {
     fn closing_a_window_that_never_finished_opening_is_not_an_error() {
         let platform = super::WindowsPlatform::new(true).unwrap();
         platform.inner.close_one_window(Default::default());
+    }
+
+    #[test]
+    fn quit_suppresses_wake_reposts_and_resumes_after_loop() {
+        use gpui::Platform as _;
+        use std::sync::atomic::Ordering;
+        use windows::Win32::UI::WindowsAndMessaging::{MSG, PM_REMOVE, PeekMessageW, WM_QUIT};
+
+        let next_quit = || {
+            let mut msg = MSG::default();
+            for _ in 0..64 {
+                if !unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+                    return false;
+                }
+                if msg.message == WM_QUIT {
+                    return true;
+                }
+            }
+            false
+        };
+
+        let platform = super::WindowsPlatform::new(true).unwrap();
+        let dispatcher = &platform.inner.dispatcher;
+        let hwnd = dispatcher.platform_window_handle.as_raw();
+        let wake = crate::WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD;
+        let mut msg = MSG::default();
+        for _ in 0..64 {
+            if !unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+                break;
+            }
+        }
+        dispatcher.wake_posted.store(false, Ordering::SeqCst);
+
+        dispatcher.post_quit();
+        assert!(dispatcher.quit_posted.load(Ordering::SeqCst));
+        assert!(next_quit());
+
+        platform.foreground_executor().spawn(async {}).detach();
+        assert!(!dispatcher.wake_posted.load(Ordering::SeqCst));
+        assert!(!unsafe { PeekMessageW(&mut msg, Some(hwnd), wake, wake, PM_REMOVE) }.as_bool());
+        platform.inner.repost_foreground_tasks();
+        assert!(!dispatcher.wake_posted.load(Ordering::SeqCst));
+        assert!(!unsafe { PeekMessageW(&mut msg, Some(hwnd), wake, wake, PM_REMOVE) }.as_bool());
+
+        dispatcher.repeat_quit();
+        assert!(next_quit());
+
+        dispatcher.resume_after_quit();
+        assert!(!dispatcher.quit_posted.load(Ordering::SeqCst));
+        assert!(dispatcher.wake_posted.swap(false, Ordering::SeqCst));
+        assert!(unsafe { PeekMessageW(&mut msg, Some(hwnd), wake, wake, PM_REMOVE) }.as_bool());
+        assert_eq!(msg.message, wake);
+    }
+
+    #[test]
+    fn the_platform_distinguishes_screen_lock_from_suspend_and_resume() {
+        use gpui::Platform as _;
+        use std::{cell::RefCell, rc::Rc};
+        use windows::Win32::{
+            Foundation::WPARAM,
+            UI::WindowsAndMessaging::{
+                PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, SendMessageW,
+                WM_POWERBROADCAST, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+            },
+        };
+
+        let platform = super::WindowsPlatform::new(true).unwrap();
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let record = |event: &'static str| {
+            let heard = heard.clone();
+            Box::new(move || heard.borrow_mut().push(event))
+        };
+        platform.on_screen_lock(record("replaced"));
+        platform.on_screen_lock(record("lock"));
+        platform.on_system_sleep(record("sleep"));
+        platform.on_system_wake(record("wake"));
+        let send = |message, event: u32| unsafe {
+            SendMessageW(platform.handle, message, Some(WPARAM(event as usize)), None)
+        };
+        send(WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK);
+        send(WM_POWERBROADCAST, PBT_APMSUSPEND);
+        send(WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC);
+        send(WM_POWERBROADCAST, PBT_APMRESUMESUSPEND);
+        send(WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK);
+        send(WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK);
+        assert_eq!(*heard.borrow(), ["lock", "sleep", "wake", "lock"]);
     }
 
     #[test]

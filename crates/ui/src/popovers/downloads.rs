@@ -243,7 +243,7 @@ pub(crate) enum FileDrag {
     LeavesSidebarAlone,
 }
 
-fn row(c: &Chrome, download: &Download, drag: FileDrag) -> AnyElement {
+fn row(c: &Chrome, download: &Arc<Download>, drag: FileDrag) -> AnyElement {
     let p = c.p;
     let id = download.id.to_string();
     let exists = file_exists(download);
@@ -294,7 +294,7 @@ fn row(c: &Chrome, download: &Download, drag: FileDrag) -> AnyElement {
         .on_mouse_down(gpui::MouseButton::Right, {
             let emit = c.emit.clone();
             let id = id.clone();
-            let pressed = download.clone();
+            let pressed = Arc::clone(download);
             move |event, window, cx| {
                 cx.stop_propagation();
                 let (emit, id, at) = (emit.clone(), id.clone(), event.position);
@@ -598,9 +598,10 @@ pub(crate) fn button_rect_in(
         .strip_hidden()
         .then(|| crate::window::layout::strip_rect(layout.width));
     if let Some(strip) = layout.strip.or(peeked) {
-        let corner_room = crate::window::caption_buttons::strip_corner_room(
+        let corner_room = crate::sidebar::tab_strip::strip_controls_room(
             layout,
             crate::window::caption_buttons::platform(),
+            strip,
         );
         let x = strip.right() - crate::sidebar::strip_layout::CONTROLS_INSET - corner_room - size;
         return Some(Rect::new(
@@ -1434,15 +1435,24 @@ mod tests {
     #[test]
     fn a_floating_sidebar_hangs_the_panel_by_its_button() {
         use state::model::EffectiveLayout;
-        let arc = floating(EffectiveLayout::ArcSidebar);
-        let peek = arc.peek.expect("the sidebar is peeking");
-        assert!(arc.sidebar.is_none());
-        let footer = button_rect_in(&arc, true, false).expect("the footer button");
+        let with_field = floating(EffectiveLayout::FieldSidebar);
+        let peek = with_field.peek.expect("the sidebar is peeking");
+        assert!(with_field.sidebar.is_none());
+        let footer = button_rect_in(&with_field, true, false).expect("the footer button");
         assert!(peek.contains(footer.x, footer.y) && footer.bottom() <= peek.bottom());
-        assert!(footer.y > arc.height / 2.0);
-        let placed = place((arc.width, arc.height), Some(footer), false, false, true);
+        assert!(footer.y > with_field.height / 2.0);
+        let placed = place(
+            (with_field.width, with_field.height),
+            Some(footer),
+            false,
+            false,
+            true,
+        );
         assert_eq!(placed.top, None);
-        assert_eq!(placed.bottom, Some(arc.height - footer.y + ARROW_GAP));
+        assert_eq!(
+            placed.bottom,
+            Some(with_field.height - footer.y + ARROW_GAP)
+        );
         let docked = floating(EffectiveLayout::Sidebar);
         let peek = docked.peek.expect("the sidebar is peeking");
         let header = button_rect_in(&docked, false, false).expect("the header button");

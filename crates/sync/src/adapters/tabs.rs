@@ -104,7 +104,7 @@ pub fn device_tabs_value(state: &BrowserState, profile: &ProfileId, name: &str) 
         .filter(|t| {
             t.profile_id == *profile
                 && t.pin.is_none()
-                && !t.page.is_asleep()
+                && !(t.page.is_asleep() && state.in_pinned_container(t.id.as_str()))
                 && is_web_url(&t.url)
                 && state
                     .windows
@@ -113,7 +113,7 @@ pub fn device_tabs_value(state: &BrowserState, profile: &ProfileId, name: &str) 
                 && !t.live.peek
         })
         .collect();
-    open.sort_by_key(|t| std::cmp::Reverse(t.last_active_at));
+    open.sort_by_key(|t| (t.page.is_asleep(), std::cmp::Reverse(t.last_active_at)));
     let tabs: Vec<Value> = open
         .into_iter()
         .take(MAX_DEVICE_TABS)
@@ -471,33 +471,26 @@ fn front_window_showing(state: &BrowserState, profile: &ProfileId) -> Option<Win
         .cloned()
 }
 
-fn host_of(url: &str) -> String {
-    let lower = url.to_ascii_lowercase();
-    let rest = lower
-        .strip_prefix("https://")
-        .or_else(|| lower.strip_prefix("http://"))
-        .map(|_| &url[url.find("://").map_or(0, |i| i + 3)..]);
-    let Some(rest) = rest else {
-        return url.to_owned();
-    };
-    let rest = rest
-        .strip_prefix("www.")
-        .or_else(|| rest.strip_prefix("WWW."))
-        .unwrap_or(rest);
-    let end = rest.find(['/', '?', '#', ':']).unwrap_or(rest.len());
-    if end == 0 {
-        url.to_owned()
-    } else {
-        rest[..end].to_owned()
-    }
-}
-
 pub fn plural(count: usize, noun: &str) -> String {
     if count == 1 {
         format!("1 {noun}")
     } else {
         format!("{count} {noun}s")
     }
+}
+
+fn sent_tab_site(address: &str) -> Option<String> {
+    let parsed = url::Url::parse(address).ok()?;
+    let host = parsed.host_str()?;
+    let host = host
+        .strip_prefix("www.")
+        .filter(|h| !h.is_empty())
+        .unwrap_or(host);
+    let site = state::omnibox::url::display_host(host);
+    Some(match parsed.port() {
+        Some(port) => format!("{site}:{port}"),
+        None => site,
+    })
 }
 
 pub fn received_toast_text(
@@ -521,13 +514,11 @@ pub fn received_toast_text(
     } else {
         format!("{} from {from}", plural(count, "Tab"))
     };
-    let message = (count == 1).then(|| {
-        if last.t.is_empty() {
-            host_of(&last.u)
-        } else {
-            last.t.clone()
-        }
-    });
+    let message = match count {
+        1 if last.t.is_empty() => sent_tab_site(&last.u),
+        1 => Some(last.t.clone()),
+        _ => None,
+    };
     let icon = match (labels.len(), senders.last()) {
         (1, Some((kind, name))) => device_symbol(*kind, name),
         _ => "macbook.and.iphone",
@@ -535,7 +526,7 @@ pub fn received_toast_text(
     (title, message, icon)
 }
 
-type Opened = (WindowId, TabId, SendRecord, DeviceKind, String);
+type Opened<'a> = (WindowId, TabId, &'a SendRecord, DeviceKind, String);
 
 #[derive(Clone, Default)]
 struct SentTabAnchors {
@@ -585,6 +576,9 @@ pub fn deliver_sent_tabs(
     };
     let mut blocked_at: Option<usize> = None;
     for (idx, (key, send)) in arrived.iter().enumerate() {
+        let end = send.u.find(['?', '#']).unwrap_or(send.u.len());
+        let mut address = send.u[..end].replace('\\', "/");
+        address.push_str(&send.u[end..]);
         let state = cx.host.state();
         let sender = devices.get(&send.from);
         let name = sender
@@ -614,7 +608,7 @@ pub fn deliver_sent_tabs(
                     .dispatch(Action::NewTab {
                         window: window.clone(),
                         tab: NewTab {
-                            url: Some(send.u.clone()),
+                            url: Some(address),
                             profile: Some(profile.clone()),
                             background: true,
                             after,
@@ -628,7 +622,7 @@ pub fn deliver_sent_tabs(
                 .dispatch(Action::OpenWindow {
                     kind: WindowKind::Main,
                     profile: Some(profile.clone()),
-                    url: Some(send.u.clone()),
+                    url: Some(address),
                     frame: None,
                 })
                 .map(|o| {
@@ -650,13 +644,7 @@ pub fn deliver_sent_tabs(
                     .entry(window.clone())
                     .or_default()
                     .push(tab.clone());
-                opened.push((
-                    window,
-                    tab,
-                    send.clone(),
-                    summary::device_kind_of(sender),
-                    name,
-                ));
+                opened.push((window, tab, send, summary::device_kind_of(sender), name));
             }
             Ok(None) => {
                 delivered.push(key.clone());
@@ -686,7 +674,7 @@ pub fn deliver_sent_tabs(
     for (window, tabs) in by_window {
         let Some(last) = tabs.last() else { continue };
         let senders: Vec<(DeviceKind, String)> = tabs.iter().map(|t| (t.3, t.4.clone())).collect();
-        let (title, message, icon) = received_toast_text(&senders, &last.2, tabs.len());
+        let (title, message, icon) = received_toast_text(&senders, last.2, tabs.len());
         let text = match message {
             Some(message) => format!("{title}\n{message}"),
             None => title,
@@ -1052,6 +1040,60 @@ mod tests {
     }
 
     #[test]
+    fn an_untitled_sent_tab_names_the_site_it_opens() {
+        let pdf = format!("https://e.example/{}.pdf", "é".repeat(4000));
+        for (url, site, address) in [
+            (
+                "https://evil.example/",
+                "evil.example",
+                "https://evil.example/",
+            ),
+            (
+                "https://github.com:x@evil.example/",
+                "evil.example",
+                "https://github.com:x@evil.example/",
+            ),
+            (
+                "https://github.com@evil.example/",
+                "evil.example",
+                "https://github.com@evil.example/",
+            ),
+            (
+                r"https://evil.example\@github.com/",
+                "evil.example",
+                "https://evil.example/@github.com/",
+            ),
+            (
+                r"https://www.example.com\a?x=\y#\z",
+                "example.com",
+                r"https://www.example.com/a?x=\y#\z",
+            ),
+            ("https://www./", "www.", "https://www./"),
+            ("https://www.:3000/", "www.:3000", "https://www.:3000/"),
+            ("https://[::1]:8080/", "[::1]:8080", "https://[::1]:8080/"),
+            (&pdf, "e.example", &pdf),
+        ] {
+            let (cx, profile, win) = mac_window(None, "https://existing.example/");
+            let key = format!("{SEND}untitled");
+            let mut visible = IndexMap::new();
+            sent_to_mac(&mut visible, &key, url, 100);
+            let mut adapter = SentTabsAdapter::new(&cx, &profile);
+            assert!(apply_at(&mut adapter, &visible, &key_set([&key]), 1000));
+            let toasts = &cx.host.state().windows[&win].chrome.toasts;
+            assert_eq!(
+                toasts.back().and_then(|toast| toast.message.lines().nth(1)),
+                Some(site),
+                "{url}"
+            );
+            assert_eq!(
+                window_urls(&cx, &win),
+                vec!["https://existing.example/", address],
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
     fn sent_tabs_apply_marks_rule_cancelled_send_received() {
         use std::sync::atomic::Ordering;
 
@@ -1252,5 +1294,325 @@ mod tests {
             ],
             "unrelated sync update for another device must not clear A's anchor while B is still pending"
         );
+    }
+
+    #[test]
+    fn device_tabs_keeps_sleeping_open_tabs_and_excludes_asleep_pinned_containers() {
+        use state::model::{TabPage, TabPin};
+        use state::tabs::Tab;
+        use std::sync::Arc;
+
+        let (cx, profile, win) = mac_window(None, "https://awake-old.example/");
+        let awake_old = cx.host.state().windows[&win].tab_ids[0].clone();
+        let make = |url: &str| {
+            open_tab(
+                &cx,
+                &win,
+                NewTab {
+                    url: Some(url.into()),
+                    profile: Some(profile.clone()),
+                    ..NewTab::default()
+                },
+            )
+        };
+        let asleep_recent = make("https://asleep-recent.example/");
+        let asleep_reloaded = make("https://asleep-reloaded.example/");
+        let asleep_grouped = make("https://asleep-grouped.example/");
+        let pin_row_awake = make("https://pin-row-awake.example/");
+        let pin_row_asleep = make("https://pin-row-asleep.example/");
+        let pin_tile_awake = make("https://pin-tile-awake.example/");
+        let pin_tile_asleep = make("https://pin-tile-asleep.example/");
+        let pinned_folder_awake = make("https://pinned-folder-awake.example/");
+        let pinned_folder_asleep = make("https://pinned-folder-asleep.example/");
+        let awake_new = make("https://awake-new.example/");
+
+        cx.host
+            .dispatch(Action::GroupTabs {
+                tabs: vec![asleep_grouped.clone()],
+                name: "Regular".into(),
+                pinned: false,
+            })
+            .expect("regular group");
+        cx.host
+            .dispatch(Action::GroupTabs {
+                tabs: vec![pinned_folder_awake.clone(), pinned_folder_asleep.clone()],
+                name: "Pinned".into(),
+                pinned: true,
+            })
+            .expect("pinned group");
+        cx.host
+            .dispatch(Action::PinTabs {
+                tabs: vec![pin_row_awake.clone(), pin_row_asleep.clone()],
+                pin: Some(TabPin::Row),
+            })
+            .expect("pin rows");
+        cx.host
+            .dispatch(Action::PinTabs {
+                tabs: vec![pin_tile_awake.clone(), pin_tile_asleep.clone()],
+                pin: Some(TabPin::TILE),
+            })
+            .expect("pin tiles");
+        cx.host
+            .dispatch(Action::ActivateTab {
+                tab: awake_new.clone(),
+            })
+            .expect("activate awake_new");
+        cx.host
+            .dispatch(Action::SleepTabs {
+                tabs: vec![
+                    asleep_recent.clone(),
+                    asleep_grouped.clone(),
+                    pin_row_asleep.clone(),
+                    pin_tile_asleep.clone(),
+                    pinned_folder_asleep.clone(),
+                ],
+            })
+            .expect("sleep tabs");
+
+        let mut state = (*cx.host.state()).clone();
+        assert!(state.tabs[&asleep_recent].page.is_asleep());
+        assert!(state.tabs[&asleep_recent].live.discarded);
+        assert!(state.tabs[&asleep_grouped].page.is_asleep());
+        assert!(!state.in_pinned_container(asleep_grouped.as_str()));
+        assert!(state.tabs[&pinned_folder_asleep].page.is_asleep());
+        assert!(state.in_pinned_container(pinned_folder_asleep.as_str()));
+
+        let configure = |s: &mut BrowserState,
+                         id: &TabId,
+                         page: TabPage,
+                         discarded: bool,
+                         at: i64,
+                         title: &str,
+                         custom: Option<&str>| {
+            let tab = Arc::make_mut(Arc::make_mut(&mut s.tabs).get_mut(id).expect("tab"));
+            tab.page = page;
+            tab.live.discarded = discarded;
+            tab.last_active_at = at;
+            tab.title = title.into();
+            tab.custom_title = custom.map(str::to_owned);
+        };
+        configure(
+            &mut state,
+            &awake_old,
+            TabPage::LOADED,
+            false,
+            200,
+            "Awake Old",
+            None,
+        );
+        configure(
+            &mut state,
+            &awake_new,
+            TabPage::LOADED,
+            false,
+            300,
+            "Awake New",
+            None,
+        );
+        configure(
+            &mut state,
+            &asleep_recent,
+            TabPage::ASLEEP,
+            true,
+            500,
+            "Asleep Recent",
+            None,
+        );
+        configure(
+            &mut state,
+            &asleep_reloaded,
+            TabPage::ASLEEP,
+            false,
+            400,
+            "Original",
+            Some("Custom Asleep"),
+        );
+        configure(
+            &mut state,
+            &asleep_grouped,
+            TabPage::ASLEEP,
+            true,
+            350,
+            "Asleep Grouped",
+            None,
+        );
+        configure(
+            &mut state,
+            &pin_row_awake,
+            TabPage::LOADED,
+            false,
+            700,
+            "Pin Row Awake",
+            None,
+        );
+        configure(
+            &mut state,
+            &pin_row_asleep,
+            TabPage::ASLEEP,
+            false,
+            800,
+            "Pin Row Asleep",
+            None,
+        );
+        configure(
+            &mut state,
+            &pin_tile_awake,
+            TabPage::LOADED,
+            false,
+            710,
+            "Pin Tile Awake",
+            None,
+        );
+        configure(
+            &mut state,
+            &pin_tile_asleep,
+            TabPage::ASLEEP,
+            false,
+            810,
+            "Pin Tile Asleep",
+            None,
+        );
+        configure(
+            &mut state,
+            &pinned_folder_awake,
+            TabPage::LOADED,
+            false,
+            250,
+            "Pinned Folder Awake",
+            None,
+        );
+        configure(
+            &mut state,
+            &pinned_folder_asleep,
+            TabPage::ASLEEP,
+            false,
+            600,
+            "Pinned Folder Asleep",
+            None,
+        );
+
+        let inc_win = WindowId::new("incognito-win");
+        Arc::make_mut(&mut state.windows).insert(
+            inc_win.clone(),
+            Arc::new(state::windows::BrowserWindow::new(
+                inc_win.clone(),
+                WindowKind::Incognito,
+                profile.clone(),
+                1,
+            )),
+        );
+        let inc_id = TabId::new("incognito-tab");
+        let mut inc_tab = Tab::new(
+            inc_id.clone(),
+            inc_win,
+            profile.clone(),
+            "https://incognito.example/",
+            900,
+        );
+        inc_tab.page = TabPage::LOADED;
+        inc_tab.title = "Incognito".into();
+        Arc::make_mut(&mut state.tabs).insert(inc_id, Arc::new(inc_tab));
+
+        let out = device_tabs_value(&state, &profile, "Mac");
+        assert_eq!(out["n"], "Mac");
+        let got: Vec<(&str, &str)> = out["tabs"]
+            .as_array()
+            .expect("tabs array")
+            .iter()
+            .map(|t| (t["u"].as_str().unwrap(), t["t"].as_str().unwrap()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("https://awake-new.example/", "Awake New"),
+                (
+                    "https://pinned-folder-awake.example/",
+                    "Pinned Folder Awake"
+                ),
+                ("https://awake-old.example/", "Awake Old"),
+                ("https://asleep-recent.example/", "Asleep Recent"),
+                ("https://asleep-reloaded.example/", "Custom Asleep"),
+                ("https://asleep-grouped.example/", "Asleep Grouped"),
+            ]
+        );
+    }
+
+    #[test]
+    fn device_tabs_cap_prefers_awake_tabs_before_sleeping_tabs() {
+        use state::model::TabPage;
+        use state::tabs::Tab;
+        use std::sync::Arc;
+
+        let build = |awake_count: i64, asleep_count: i64, asleep_base: i64| {
+            let mut state = BrowserState::from_session(Default::default(), 1);
+            let profile = state.last_active_profile();
+            let win = WindowId::new("main-win");
+            let mut window = state::windows::BrowserWindow::new(
+                win.clone(),
+                WindowKind::Main,
+                profile.clone(),
+                1,
+            );
+            for i in 0..awake_count {
+                let id = TabId::new(format!("awake-{i}"));
+                let mut tab = Tab::new(
+                    id.clone(),
+                    win.clone(),
+                    profile.clone(),
+                    format!("https://awake-{i}.example/"),
+                    100 + i,
+                );
+                tab.page = TabPage::LOADED;
+                tab.title = format!("Awake {i}");
+                tab.last_active_at = 100 + i;
+                window.tab_ids.push(id.clone());
+                Arc::make_mut(&mut state.tabs).insert(id, Arc::new(tab));
+            }
+            for i in 0..asleep_count {
+                let id = TabId::new(format!("asleep-{i}"));
+                let mut tab = Tab::new(
+                    id.clone(),
+                    win.clone(),
+                    profile.clone(),
+                    format!("https://asleep-{i}.example/"),
+                    asleep_base + i,
+                );
+                tab.page = TabPage::ASLEEP;
+                tab.live.discarded = true;
+                tab.title = format!("Asleep {i}");
+                tab.last_active_at = asleep_base + i;
+                window.tab_ids.push(id.clone());
+                Arc::make_mut(&mut state.tabs).insert(id, Arc::new(tab));
+            }
+            Arc::make_mut(&mut state.windows).insert(win, Arc::new(window));
+            let out = device_tabs_value(&state, &profile, "Mac");
+            out["tabs"]
+                .as_array()
+                .expect("tabs array")
+                .iter()
+                .map(|t| t["u"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+
+        let mixed = build(20, 20, 500);
+        let mut expected_mixed: Vec<String> = (0..20)
+            .rev()
+            .map(|i| format!("https://awake-{i}.example/"))
+            .collect();
+        expected_mixed.extend(
+            (10..20)
+                .rev()
+                .map(|i| format!("https://asleep-{i}.example/")),
+        );
+        assert_eq!(mixed.len(), MAX_DEVICE_TABS);
+        assert_eq!(mixed, expected_mixed);
+
+        let full_awake = build(35, 5, 900);
+        let expected_awake: Vec<String> = (5..35)
+            .rev()
+            .map(|i| format!("https://awake-{i}.example/"))
+            .collect();
+        assert_eq!(full_awake.len(), MAX_DEVICE_TABS);
+        assert_eq!(full_awake, expected_awake);
     }
 }

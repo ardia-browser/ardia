@@ -19,10 +19,13 @@ struct ResearchView: View {
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: Spacing.large) {
-          Text(session.query)
-            .textRole(.display).fontWeight(.bold)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityAddTraits(.isHeader)
+          InReadingDirection(session.query) {
+            Text(session.query)
+              .textRole(.display).fontWeight(.bold)
+              .fixedSize(horizontal: false, vertical: true)
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .accessibilityAddTraits(.isHeader)
+          }
           if !session.isFinished {
             status
           }
@@ -250,11 +253,13 @@ struct ResearchView: View {
             .foregroundStyle(SemanticColor.supporting.scheme.style)
         }
       }
-      Text(chip.title)
-        .textRole(.caption)
-        .foregroundStyle(SemanticColor.supporting.scheme.style)
-        .lineLimit(2, reservesSpace: true)
-        .multilineTextAlignment(.leading)
+      InReadingDirection(chip.title) {
+        Text(chip.title)
+          .textRole(.caption)
+          .foregroundStyle(SemanticColor.supporting.scheme.style)
+          .lineLimit(2, reservesSpace: true)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }
     }
     .padding(Spacing.small)
     .frame(width: 176, alignment: .leading)
@@ -280,9 +285,11 @@ struct ResearchView: View {
       needsChatGPT(note: note)
     default:
       VStack(alignment: .leading, spacing: Spacing.small) {
-        VStack(alignment: .leading, spacing: Spacing.small) {
-          ForEach(Array(ResearchAnswer.blocks(session.answer).enumerated()), id: \.offset) { _, block in
-            blockView(block)
+        InReadingDirection(session.answer) {
+          VStack(alignment: .leading, spacing: Spacing.small) {
+            ForEach(Array(ResearchAnswer.blocks(session.answer).enumerated()), id: \.offset) { _, block in
+              blockView(block)
+            }
           }
         }
         .textSelection(.enabled)
@@ -339,22 +346,21 @@ struct ResearchView: View {
   private func blockView(_ block: ResearchAnswer.Block) -> some View {
     switch block {
     case .heading(let text):
-      Text(cited(text))
-        .textRole(.title)
-        .padding(.top, Spacing.tight)
-        .accessibilityAddTraits(.isHeader)
-    case .bullet(let text):
-      HStack(alignment: .firstTextBaseline, spacing: Spacing.tight) {
-        Text(verbatim: "•")
-          .foregroundStyle(SemanticColor.supporting.scheme.style)
-        Text(cited(text))
-          .fixedSize(horizontal: false, vertical: true)
+      InReadingDirection(text) {
+        Text(cited(text)).textRole(.title).frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.top, Spacing.tight).accessibilityAddTraits(.isHeader)
       }
-      .textRole(.body)
+    case .bullet(let text):
+      InReadingDirection(text) {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.tight) {
+          Text(verbatim: "•").foregroundStyle(SemanticColor.supporting.scheme.style)
+          Text(cited(text)).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+        }.frame(maxWidth: .infinity, alignment: .leading).textRole(.body)
+      }
     case .paragraph(let text):
-      Text(cited(text))
-        .textRole(.body)
-        .fixedSize(horizontal: false, vertical: true)
+      InReadingDirection(text) {
+        Text(cited(text)).textRole(.body).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+      }
     }
   }
 

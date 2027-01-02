@@ -12,5 +12,6 @@ mod occlusion_frame;
 mod pip_auto_reopen;
 mod pip_click;
 mod pip_document_window;
+mod pip_page_full_screen;
 mod pip_zoom;
 mod tab_adopt;

@@ -7,6 +7,7 @@ import { envelopeGone } from "../cdp/raw.ts";
 import { Result } from "../daemon/render.ts";
 import { neutralize, stripLoneSurrogates } from "../untrusted.ts";
 import { flag } from "../metrics.ts";
+import { SESSION_USAGE } from "../session.ts";
 import { detachedError, type Page, quiet } from "../state/page.ts";
 import { appTabError, appTabTarget, closeAppTab, isErrorPageUrl, openProfileTab } from "../state/apptabs.ts";
 import { type State, targetScope } from "../state/state.ts";
@@ -17,6 +18,7 @@ import { activeWatch, arrival, arriving, attach, settled } from "../changes/obse
 import type { View } from "../changes/report.ts";
 import { Ctx, wantsShow } from "./ctx.ts";
 import { register } from "./index.ts";
+import { closeFailedTab } from "./opening.ts";
 import { noteLanded, OPEN_FLAGS, openTarget, refuseOnBorrowed, tracksBorrowedNav } from "./borrowed.ts";
 import { applyReadDelta, cmdRead } from "./read-page.ts";
 import { type Flags, need, normalizeUrl, type Parsed, parse } from "./parse.ts";
@@ -399,6 +401,12 @@ async function reopenLostTab(state: State, url: string | null): Promise<string> 
   }
 }
 
+function checkTabLabel(state: State, label: string, owner?: string): void {
+  if (state.targetInfos.has(label)) throw new BrowseError(`The label ${label} is a live tab's target id`);
+  const holder = state.labels.get(label);
+  if (holder !== undefined && holder !== owner) throw new BrowseError(`The label ${label} is already used by another tab`);
+}
+
 export async function newTab(
   ctx: Ctx,
   url: string | null,
@@ -413,7 +421,7 @@ export async function newTab(
   await state.connect();
   const holder = label ? state.labels.get(label) : undefined;
   if (label && holder !== undefined && !state.targetInfos.has(holder)) state.labels.delete(label);
-  if (label && state.labels.has(label)) throw new BrowseError(`The label ${label} is already used by another tab`);
+  if (label) checkTabLabel(state, label);
   let targetId: string;
   if (profile !== null) {
     const opened = await createProfileTarget(state, profile);
@@ -453,7 +461,12 @@ export async function newTab(
   state.pairOpenedLater(targetId);
   state.tabId(targetId);
   if (label) {
-    if (state.labels.has(label)) throw new BrowseError(`The label ${label} is already used by another tab`);
+    try {
+      checkTabLabel(state, label);
+    } catch (error) {
+      if (created === null) await closeFailedTab(state, targetId);
+      throw error;
+    }
     state.labels.set(label, targetId);
   }
   if (activate) {
@@ -643,6 +656,7 @@ function hasScopedSetup(ctx: Ctx, options: Parsed): boolean {
 
 export async function cmdOpen(ctx: Ctx, argv: string[]): Promise<Result> {
   const [options, args] = parse(argv, OPEN_FLAGS);
+  need(args, 0, "open [url]", 1);
   const scoped = targetScope.getStore() ?? null;
   if (options["profile"] === "") throw new Usage(PROFILE_NEEDS_NAME);
   if (options["profile"] && options["here"]) throw new Usage("open --here navigates the tab you picked with `tab active`, so it can't take --profile");
@@ -741,7 +755,7 @@ async function openTab(ctx: Ctx, options: Parsed, args: string[], here: string |
     beforeLoader = page.loader(page.mainFrame);
     if (scoped !== null && options["label"]) {
       const label = String(options["label"]);
-      if (state.labels.has(label) && state.labels.get(label) !== page.targetId) throw new BrowseError(`The label ${label} is already used by another tab`);
+      checkTabLabel(state, label, page.targetId);
       state.labels.set(label, page.targetId);
     }
     cameFrom = page.url;
@@ -933,6 +947,7 @@ export function globMatch(pattern: string, url: string): boolean {
 
 export async function cmdSession(ctx: Ctx, argv: string[]): Promise<Result> {
   const [, args] = parse(argv, { "--json": "bool" });
+  if (args.length > 1 || !["info", "list", "id"].includes(args[0] ?? "info")) throw new Usage(SESSION_USAGE);
   const state = ctx.state;
   if (args[0] === "info") {
     return new Result({

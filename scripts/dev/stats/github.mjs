@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
+import { downloadsOf } from "../../../apps/dashboard/src/lib/release-downloads.ts";
 import { REPO } from "../../lib/repo.mjs";
 
 const TRAFFIC_CACHE = join(homedir(), ".cache/ardia/github-traffic.json");
@@ -15,8 +16,6 @@ export function readCache(file) {
     return null;
   }
 }
-
-export const downloadsOf = (assets, ext) => assets.find((a) => a.name.endsWith(ext))?.downloads ?? 0;
 
 const APP_TAG = /^(?:nightly|v?\d+\.\d+\.\d+(?:-[\w.]+)?)$/;
 const PAGE_SIZE = 100;
@@ -100,9 +99,9 @@ export async function github({ now, since }) {
     stars24h: starTimes.filter((t) => t >= now - 864e5).length,
     forks: repo.forkCount,
     openIssues: repo.issues.totalCount,
-    dmg: releases.reduce((sum, r) => sum + downloadsOf(r.assets, ".dmg"), 0),
-    zips: releases.reduce((sum, r) => sum + downloadsOf(r.assets, ".zip"), 0),
-    latest: latest && { version: latest.version, dmg: downloadsOf(latest.assets, ".dmg"), zip: downloadsOf(latest.assets, ".zip"), published: latest.published },
+    dmg: releases.reduce((sum, r) => sum + downloadsOf(r.assets, "dmg"), 0),
+    zips: releases.reduce((sum, r) => sum + downloadsOf(r.assets, "zip"), 0),
+    latest: latest && { version: latest.version, dmg: downloadsOf(latest.assets, "dmg"), zip: downloadsOf(latest.assets, "zip"), published: latest.published },
     views: views && { count: views.count, uniques: views.uniques },
     referrers: (referrers ?? []).slice(0, 3).map((r) => [r.referrer, r.uniques]),
   };

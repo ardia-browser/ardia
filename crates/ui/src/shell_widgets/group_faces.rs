@@ -189,7 +189,7 @@ impl NativeWidget for TabGroupWidget {
 
     fn doc(&self) -> Option<&str> {
         Some(
-            "Draws a sidebar tab group exactly as the vertical tab list does, in the window's current theme: the colored box, the folder or icon, the title and the disclosure chevron. Children are the group's member rows, drawn inside the box in the order given; pass `TabRow`s at depth 0, since the group indents them, or nest another `TabGroup`. The group draws whatever children it is given, so a closed group passes none, or only its active tab as the sidebar does. Clicking the header emits `toggle` with the open state it asks for. An empty title reads as \"New Group\"; `color` takes the same keys as `ardia/tabs` groups, `\"none\"` draws no box and leaving it out draws the neutral box on hover. Without `width` the group fills its container.",
+            "Draws a sidebar tab group exactly as the vertical tab list does, in the window's current theme: the colored box, the folder or icon, which turns into the disclosure chevron while the pointer is on the header unless `hoverable` is false, and the title. Children are the group's member rows, drawn inside the box in the order given; pass `TabRow`s at depth 0, since the group indents them, or nest another `TabGroup`. The group draws whatever children it is given, so a closed group passes none, or only its active tab as the sidebar does. Clicking the header emits `toggle` with the open state it asks for. An empty title reads as \"New Group\"; `color` takes the same keys as `ardia/tabs` groups, `\"none\"` draws no box and leaving it out draws the neutral box on hover. Without `width` the group fills its container.",
         )
     }
 
@@ -230,19 +230,29 @@ impl NativeWidget for TabGroupWidget {
                     emitter.emit("toggle", &json!(asks));
                 })
             })
-            .child(lead)
-            .child(
-                group_list::group_title(
-                    group.label.clone(),
-                    ink,
-                    look.points(type_size::body()),
-                    look.points(line_height::PROSE_BODY),
+            .child(if group.hoverable {
+                group_list::lead_layers(
+                    div()
+                        .group_hover(group_list::GROUP_HEADER, |style| style.opacity(0.0))
+                        .child(lead),
+                    div()
+                        .opacity(0.0)
+                        .group_hover(group_list::GROUP_HEADER, |style| style.opacity(1.0))
+                        .child(group_list::disclosure(
+                            p.icon,
+                            if group.open { 1.0 } else { 0.0 },
+                        )),
                 )
-                .child(group_list::disclosure(
-                    ink.alpha(0.5),
-                    if group.open { 1.0 } else { 0.0 },
-                )),
-            );
+                .into_any_element()
+            } else {
+                lead
+            })
+            .child(group_list::group_title(
+                group.label.clone(),
+                ink,
+                look.points(type_size::body()),
+                look.points(line_height::PROSE_BODY),
+            ));
         let column = (!members.is_empty()).then(|| {
             group_list::member_column(
                 (sidebar::GROUP_INDENT, sidebar::GROUP_INSET),

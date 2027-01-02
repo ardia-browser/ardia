@@ -41,13 +41,20 @@ test("ps elapsed times parse in every form ps prints", () => {
   expect(elapsedSeconds("soon")).toBeNull();
 });
 
+test("an Ardia that has ended but still has a row in ps is not running", () => {
+  const pid = process.pid + 1;
+  const linux = (state: string) => browserProcesses(`${pid} ${state} 00:03 chrome`, "linux", () => "/usr/lib/ardia/chrome");
+  for (const state of ["Z", "Zl", "X", "x"]) expect(linux(state)).toEqual({ running: false });
+  for (const state of ["R", "Ssl", "D", "T"]) expect(linux(state)).toEqual({ running: true, uptime: 3 });
+  expect(browserProcesses(`${pid} Z+ 00:03 /Applications/Ardia.app/Contents/MacOS/Ardia`, "darwin")).toEqual({ running: false });
+});
+
 test("the youngest Ardia main process decides how long Ardia has been up", () => {
   const pid = process.pid + 1;
   const listing = [`${pid} S 01:00:00 /Applications/Ardia.app/Contents/MacOS/Ardia`, `${pid + 1} S 00:02 /Users/me/Test Builds/Ardia.app/Contents/MacOS/Ardia`, `${pid + 2} S 00:01 /Applications/Ardia.app/Contents/Frameworks/Ardia Helper.app/Contents/MacOS/Ardia Helper`].join("\n");
   expect(browserProcesses(listing, "darwin")).toEqual({ running: true, uptime: 2 });
   expect(browserProcesses(`${pid} S 00:03 chrome`, "linux", () => "/usr/lib/ardia/chrome")).toEqual({ running: true, uptime: 3 });
   expect(browserProcesses(`${pid} S 00:03 chrome`, "linux", () => "/usr/lib/chromium/chrome")).toEqual({ running: false });
-  expect(browserProcesses(`"Ardia.exe","${pid}","Console"`, "win32")).toEqual({ running: true, uptime: null });
   const windows = windowsProcesses(`${pid} 120 "C:\\Program Files\\Ardia\\Ardia.exe"\r\n${pid + 1} 4\r\n${process.pid} 0`);
   expect(windows).toEqual([
     { pid, uptime: 120, launch: '"C:\\Program Files\\Ardia\\Ardia.exe"' },
@@ -238,9 +245,12 @@ test.skipIf(process.platform !== "darwin" && process.platform !== "linux")("a co
     let stderr = "";
     command.stdout.on("data", (chunk) => (stdout += chunk));
     command.stderr.on("data", (chunk) => (stderr += chunk));
-    const exited = once(command, "exit");
-    await new Promise((settle) => setTimeout(settle, 1000));
-    expect(command.exitCode).toBeNull();
+    const exited = once(command, "close");
+    const deadline = performance.now() + 1000;
+    while (performance.now() < deadline) {
+      await Bun.sleep(50);
+      expect(command.exitCode).toBeNull();
+    }
     fake = await new FakeArdia(path.join(t.data, "ArdiaControl.sock")).start();
     const [code] = await exited;
     expect([code, stderr]).toEqual([0, ""]);

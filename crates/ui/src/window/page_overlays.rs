@@ -191,7 +191,7 @@ pub enum PaneOverlayMsg {
         anchor: Option<Rect>,
     },
     PickHistory {
-        index: usize,
+        item: HistoryItem,
         mode: OpenMode,
     },
     ShowFullHistory,
@@ -428,7 +428,7 @@ pub fn web_url(raw: &str) -> Option<String> {
     if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
         return None;
     }
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let (authority, _) = state::omnibox::url::split_scheme_authority(scheme, rest);
     let host = authority.rsplit('@').next().unwrap_or_default();
     let host = match host.strip_prefix('[') {
         Some(bracketed) => bracketed.split(']').next().unwrap_or_default(),
@@ -486,12 +486,13 @@ fn is_link_file(path: &std::path::Path) -> bool {
 }
 
 fn read_small_regular_file(path: &std::path::Path, cap: u64) -> Option<Vec<u8>> {
+    use fs::fs_modes::{NO_WAIT, OpenFlags};
     use std::io::Read;
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
-    let file = options.open(path).ok()?;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .open_flags(NO_WAIT)
+        .open(path)
+        .ok()?;
     let opened = file.metadata().ok()?;
     if !opened.is_file() || opened.len() > cap {
         return None;
@@ -966,23 +967,26 @@ impl PaneOverlays {
                     });
                 }
             }
-            PaneOverlayMsg::PickHistory { index, mode } => {
-                let menu = self.history.clone()?;
-                let item = menu.items.get(index)?;
+            PaneOverlayMsg::PickHistory { item, mode } => {
+                let menu = self.history.as_ref()?;
+                if !menu.items.contains(&item) {
+                    return None;
+                }
+                let tab = menu.tab.clone();
                 telemetry::counts::count("history_menu_picks");
                 if matches!(mode, OpenMode::Current | OpenMode::Split) || item.url.is_empty() {
                     self.history = None;
                     match item.offset {
-                        -1 => host.send(HostCommand::GoBack(menu.tab.clone())),
-                        1 => host.send(HostCommand::GoForward(menu.tab.clone())),
+                        -1 => host.send(HostCommand::GoBack(tab)),
+                        1 => host.send(HostCommand::GoForward(tab)),
                         0 => {}
-                        offset => host.send(HostCommand::GoToOffset(menu.tab.clone(), offset)),
+                        offset => host.send(HostCommand::GoToOffset(tab, offset)),
                     }
                 } else {
                     if mode != OpenMode::Background {
                         self.history = None;
                     }
-                    open_url(host, window, &menu.tab, &item.url, mode);
+                    open_url(host, window, &tab, &item.url, mode);
                 }
             }
             PaneOverlayMsg::ShowFullHistory => {
@@ -1890,18 +1894,21 @@ fn history_popover(c: &Chrome, menu: &HistoryMenu, fits: usize, left: f32, top: 
         );
         let emit = c.emit.clone();
         let middle = c.emit.clone();
+        let picked = item.clone();
+        let opened = item.clone();
         crate::primitives::controls::MenuRow::raw(
-            SharedString::from(format!("history-item-{index}")),
+            SharedString::from(format!("history-item:{}:{}", item.offset, item.url)),
             item.title.clone(),
             &p,
         )
+        .selector(format!("history-item-{index}"))
         .icon_element(render_favicon(&favicon, 16.0, &p))
         .tooltip((!item.url.is_empty()).then(|| SharedString::from(readable_url(&item.url))))
         .on_click(move |event, window, cx| {
             cx.stop_propagation();
             emit.send(
                 Msg::PaneOverlay(PaneOverlayMsg::PickHistory {
-                    index,
+                    item: picked.clone(),
                     mode: history_open_mode(event),
                 }),
                 window,
@@ -1913,7 +1920,7 @@ fn history_popover(c: &Chrome, menu: &HistoryMenu, fits: usize, left: f32, top: 
             let modifiers = event.modifiers;
             middle.send(
                 Msg::PaneOverlay(PaneOverlayMsg::PickHistory {
-                    index,
+                    item: opened.clone(),
                     mode: open_mode_for(
                         crate::keybindings::primary_held(&modifiers),
                         modifiers.shift,
@@ -2587,6 +2594,9 @@ mod tests {
             Some("https://user@[::1]:8080/x".into())
         );
         assert_eq!(web_url("https://a b.com"), None);
+        assert_eq!(web_url("https://\\"), None);
+        assert_eq!(web_url("https://user@\\good.com"), None);
+        assert!(web_url("https://\\example.com/x").is_some());
     }
 
     fn scratch_dir(name: &str) -> std::path::PathBuf {
@@ -2842,19 +2852,19 @@ mod tests {
 
     #[test]
     fn the_loading_glow_shows_whenever_no_address_field_can_carry_the_load() {
-        let arc_field = layout_of(EffectiveLayout::ArcSidebar, 1.0, 0.0);
-        assert!(arc_field.sidebar_field && arc_field.sidebar.is_some());
-        assert!(!loading_glow_room(&arc_field, false));
-        let arc_minimal = minimal_layout_of(EffectiveLayout::ArcSidebar);
-        assert!(arc_minimal.sidebar.is_some() && !arc_minimal.sidebar_field);
-        assert!(loading_glow_room(&arc_minimal, false));
-        for kind in [EffectiveLayout::ArcSidebar, EffectiveLayout::TopStrip] {
+        let with_field = layout_of(EffectiveLayout::FieldSidebar, 1.0, 0.0);
+        assert!(with_field.sidebar_field && with_field.sidebar.is_some());
+        assert!(!loading_glow_room(&with_field, false));
+        let minimal_field = minimal_layout_of(EffectiveLayout::FieldSidebar);
+        assert!(minimal_field.sidebar.is_some() && !minimal_field.sidebar_field);
+        assert!(loading_glow_room(&minimal_field, false));
+        for kind in [EffectiveLayout::FieldSidebar, EffectiveLayout::TopStrip] {
             let mut under_bars = minimal_layout_of(kind);
             under_bars.toolbar += crate::bookmarks_bar::fit::HEIGHT;
             assert!(loading_glow_room(&under_bars, false), "{kind:?}");
         }
-        let arc_hidden = layout_of(EffectiveLayout::ArcSidebar, 0.0, 0.0);
-        assert!(loading_glow_room(&arc_hidden, false));
+        let hidden_field = layout_of(EffectiveLayout::FieldSidebar, 0.0, 0.0);
+        assert!(loading_glow_room(&hidden_field, false));
         let toolbar = layout_of(EffectiveLayout::Sidebar, 1.0, 0.0);
         assert!(toolbar.toolbar > 0.0);
         assert!(!loading_glow_room(&toolbar, false));
@@ -2908,8 +2918,8 @@ mod tests {
 
     #[test]
     fn a_sidebar_history_menu_follows_a_floating_sidebar_still_sliding_in() {
-        let sliding = layout_of(EffectiveLayout::ArcSidebar, 0.0, 0.5);
-        let out = layout_of(EffectiveLayout::ArcSidebar, 0.0, 1.0);
+        let sliding = layout_of(EffectiveLayout::FieldSidebar, 0.0, 0.5);
+        let out = layout_of(EffectiveLayout::FieldSidebar, 0.0, 1.0);
         let moved = out.peek.expect("out").x - sliding.peek.expect("sliding").x;
         assert!(moved > 0.0, "the floating sidebar is still sliding in");
         let mut overlays = opened_in(HistoryPlacement::of(&sliding));
@@ -2919,14 +2929,14 @@ mod tests {
             .and_then(|menu| menu.anchor)
             .expect("open");
         assert_eq!(anchor.x, 120.0 + moved);
-        let docked = layout_of(EffectiveLayout::ArcSidebar, 1.0, 0.0);
+        let docked = layout_of(EffectiveLayout::FieldSidebar, 1.0, 0.0);
         assert!(overlays.place_history(HistoryPlacement::of(&docked)));
         assert!(!overlays.history_open());
     }
 
     #[test]
     fn a_history_menu_closes_when_the_window_resizes_before_it_draws() {
-        let before = layout_of(EffectiveLayout::ArcSidebar, 1.0, 0.0);
+        let before = layout_of(EffectiveLayout::FieldSidebar, 1.0, 0.0);
         let mut overlays = opened_in(HistoryPlacement::of(&before));
         let mut wider = before;
         wider.width += 100.0;

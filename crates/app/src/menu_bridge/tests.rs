@@ -385,6 +385,76 @@ fn every_utility_window_opens_windows_when_no_browser_window_is_left() {
     }
 }
 
+#[gpui::test]
+fn little_ardia_from_a_menu_comes_to_the_person_and_from_a_script_does_not(
+    cx: &mut gpui::TestAppContext,
+) {
+    use ui::UiHost;
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let store = std::sync::Arc::new(crate::test_fixtures::fresh_store(
+        state::ids::IdGen::with_launch("menu-little"),
+    ));
+    let engine: std::sync::Arc<dyn engine::BrowserEngine> =
+        std::sync::Arc::new(engine::MockBrowserEngine::started());
+    let app = crate::AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
+    app.start();
+    app.pump();
+    let home = app.store().snapshot().profile_order[0].clone();
+    app.dispatch_action(Action::CreateProfile {
+        name: "Work".into(),
+        color: None,
+        icon: None,
+    })
+    .expect("a second profile");
+    let work = app
+        .store()
+        .snapshot()
+        .profile_order
+        .iter()
+        .find(|profile| **profile != home)
+        .expect("a second profile")
+        .clone();
+    let handle: gpui::AnyWindowHandle = cx.add_window(|_, _| gpui::Empty).into();
+    for behind in [false, true] {
+        for arg in [None, Some(work.as_str())] {
+            for menu in [true, false] {
+                close_every_window(&app);
+                if behind {
+                    let main = app
+                        .dispatch_action(Action::OpenWindow {
+                            kind: WindowKind::Main,
+                            profile: Some(home.clone()),
+                            url: None,
+                            frame: None,
+                        })
+                        .expect("a window")
+                        .window
+                        .expect("a window");
+                    app.register_gpui_window(main, handle);
+                }
+                let ran = if menu {
+                    app.run_menu_command("newLittleArdia", arg)
+                } else {
+                    app.run_command("newLittleArdia", arg)
+                };
+                let case = format!("menu {menu}, window open {behind}, profile {arg:?}: {ran:?}");
+                assert!(matches!(ran, Ok(CommandOutcome::Ran)), "{case}");
+                let state = app.store().snapshot();
+                let little = state
+                    .windows
+                    .values()
+                    .find(|window| window.kind == WindowKind::LittleArdia)
+                    .expect("a Little Ardia window");
+                let wanted = arg.unwrap_or(home.as_str());
+                assert_eq!(little.profile_id.as_str(), wanted, "{case}");
+                let opening = crate::little_handoff::take_opening(&little.id);
+                assert_eq!(opening.summoned, menu, "{case}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_command_this_platform_refuses_says_why_on_every_route() {
     let _scope = crate::control_scope::ControlScope::isolated();
@@ -528,5 +598,50 @@ fn moving_a_private_tab_to_a_new_window_is_refused_before_a_window_opens() {
         assert!(app.run_command(command, None).is_err(), "{command}");
         assert_eq!(window_count(), before, "{command} opens no window");
         assert_eq!(window_of(&tab), Some(private.clone()), "{command}");
+    }
+}
+
+#[test]
+fn replace_pinned_url_runs_only_on_a_pinned_tab_that_left_its_address() {
+    let app = routed_app();
+    let window = app.focused_window().expect("a window");
+    let tab = app
+        .store()
+        .snapshot()
+        .active_tab(window.as_str())
+        .expect("a page")
+        .id
+        .clone();
+    let home = "https://routes.example/";
+    let section = "https://routes.example/#section";
+    let away = "https://elsewhere.example/";
+    for (pinned, url, replaced) in [
+        (false, away, None),
+        (true, home, Some(home)),
+        (true, section, Some(home)),
+        (true, away, Some(away)),
+    ] {
+        let show = |url: &str| {
+            app.dispatch_action(Action::UpdatePage {
+                tab: tab.clone(),
+                update: state::PageUpdate {
+                    url: Some(url.into()),
+                    ..state::PageUpdate::default()
+                },
+            })
+            .expect("the page moved");
+        };
+        show(home);
+        app.dispatch_action(Action::SetPin {
+            tab: tab.clone(),
+            pin: pinned.then_some(state::model::TabPin::Row),
+        })
+        .expect("the pin changed");
+        show(url);
+        let ran = app.run_command("replacePinnedUrl", None).is_ok();
+        assert_eq!(ran, url == away && pinned, "{url}, pinned: {pinned}");
+        let state = app.store().snapshot();
+        let address = state.tabs[&tab].pinned_url.as_deref();
+        assert_eq!(address, replaced, "{url}, pinned: {pinned}");
     }
 }

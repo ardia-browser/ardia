@@ -31,6 +31,7 @@ public final class DeckModel {
     }
   }
   @ObservationIgnored private var stackOrder: [String] = []
+  @ObservationIgnored private var stackVisit = 0
   public var confirmation: DeckConfirmation?
   public var groupEditor: DeckGroupEditor?
   public private(set) var groupRevision = 0
@@ -269,12 +270,14 @@ public final class DeckModel {
   private func startStackOrder() {
     let current = source.snapshot
     guard layout == .stack, !current.stack.isEmpty else { return }
+    stackVisit += 1
     stackOrder = current.stack
     savedScroll = [:]
     spaceScroll = [:]
   }
 
   public func enter(focusing selectedID: String?) {
+    query = ""
     startStackOrder()
     if !gapClosing.isAnimating {
       gapClosing.set(0)
@@ -336,7 +339,7 @@ public final class DeckModel {
   public func open(_ tab: DeckTab) -> Bool {
     guard source.perform(.select(id: tab.id)) else { return false }
     lastFocusedID = tab.id
-    leftAt = (tab.id, CGFloat(scroll.value))
+    leftAt = isSearching ? nil : (tab.id, CGFloat(scroll.value))
     return true
   }
 
@@ -1006,6 +1009,42 @@ extension DeckModel: TabGrouping {
       systemImage: "sparkles",
       action: Toast.Action(title: DeckCopy.undo) { [weak self] in self?.undoTidy(added) }
     ))
+  }
+}
+
+extension DeckModel {
+  public func sort(by key: TabSortKey) {
+    sortTabs(snapshot.tabs(on: side).map(\.id), by: key)
+  }
+
+  public func sortTabs(_ tabIDs: [String], by key: TabSortKey) {
+    guard let plan = source.sortPlan(tabIDs, by: key) else {
+      app.toasts.show(Toast(key: "deckSort", title: TabSortCopy.alreadySorted, systemImage: TabSortCopy.symbol))
+      return
+    }
+    guard source.perform(.arrange(ids: plan.stored)) else {
+      app.toasts.show(Toast(key: "deckSort", title: TabSortCopy.sortFailed, tone: .warning, outcome: .error))
+      return
+    }
+    show(stack: plan.order)
+    let visit = stackVisit
+    app.haptics.play(.commit)
+    app.toasts.show(Toast(
+      key: "deckSort",
+      title: TabSortCopy.sorted(plan.count),
+      systemImage: TabSortCopy.symbol,
+      action: Toast.Action(title: DeckCopy.undo) { [weak self] in self?.undoSort(plan, visit: visit) }
+    ))
+  }
+
+  private func undoSort(_ plan: TabSortPlan, visit: Int) {
+    if let stored = source.sortUndo(plan) { _ = source.perform(.arrange(ids: stored)) }
+    show(stack: visit == stackVisit ? plan.shown : [])
+  }
+
+  private func show(stack ids: [String]) {
+    stackOrder = DeckOrder.arranging(ids, in: stackOrder)
+    refresh()
   }
 }
 

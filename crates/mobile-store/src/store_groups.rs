@@ -1,10 +1,13 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 
+use browsing::tab_sort::{SortTab, TabSort, TabSortKey, plan_sort, undo_order};
+
 use crate::tab_groups::{
     self, GroupsData, MOST_GROUP_TABS, MOST_GROUPS, StoredGroup, TabGroup, TidyOutcome, TidyTab,
     clean_name, default_name, plan_tidy,
 };
+use crate::tabs::TabsData;
 use crate::{Store, StoreError, StoreResult, TabAction, check_id, ids};
 
 struct LiveTab {
@@ -18,6 +21,18 @@ fn checked_ids(tab_ids: &[String], live: usize) -> StoreResult<()> {
         return Err(StoreError::Invalid("tab ids"));
     }
     tab_ids.iter().try_for_each(|id| check_id(id))
+}
+
+fn sortable(data: &TabsData) -> Vec<SortTab<'_>> {
+    let tabs = data.open.iter().chain(data.privates.iter()).enumerate();
+    tabs.map(|(position, tab)| SortTab {
+        id: &tab.id,
+        url: &tab.url,
+        title: &tab.title,
+        space: tab.space_id.as_deref().unwrap_or_default(),
+        position,
+    })
+    .collect()
 }
 
 impl Store {
@@ -248,6 +263,35 @@ impl Store {
         Ok(true)
     }
 
+    #[must_use]
+    pub fn sort_plan(&self, tab_ids: &[String], key: TabSortKey) -> Option<TabSort> {
+        let groups = self.tab_groups();
+        let data = self.tabs.read();
+        let live = sortable(&data);
+        let by_id: HashMap<&str, &SortTab<'_>> = live.iter().map(|tab| (tab.id, tab)).collect();
+        let mut seen = HashSet::new();
+        let shown: Vec<SortTab<'_>> = tab_ids
+            .iter()
+            .filter(|id| seen.insert(id.as_str()))
+            .filter_map(|id| by_id.get(id.as_str()).copied().copied())
+            .collect();
+        let privately = data.is_private_tab(shown.first()?.id);
+        if shown
+            .iter()
+            .any(|tab| data.is_private_tab(tab.id) != privately)
+        {
+            return None;
+        }
+        plan_sort(&shown, &groups, key)
+    }
+
+    #[must_use]
+    pub fn sort_undo(&self, sort: &TabSort) -> Option<Vec<String>> {
+        let groups = self.tab_groups();
+        let data = self.tabs.read();
+        undo_order(sort, &sortable(&data), &groups)
+    }
+
     pub fn tidy_tabs(&self, tab_ids: &[String], now: i64) -> StoreResult<TidyOutcome> {
         let mut groups = self.groups.write();
         let live = self.live_tabs();
@@ -334,6 +378,8 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+
+    use browsing::tab_sort::TabSortKey;
 
     use crate::tab_groups::{MOST_GROUP_TABS, MOST_GROUPS};
     use crate::{OpenRequest, Store, TabAction, TabOrigin};
@@ -437,6 +483,80 @@ mod tests {
                 .any(|g| g.id == tidied.id && g.tab_ids.contains(&later))
         );
         assert_eq!(store.snapshot().open.len(), 7);
+    }
+
+    #[test]
+    fn a_sort_keeps_other_spaces_and_groups_in_place_and_undo_puts_it_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open_store(dir.path());
+        let open = |host: &str, space: &str, now: i64| {
+            let mut request = OpenRequest::new(format!("https://{host}.test/"), TabOrigin::Typed);
+            request.space_id = Some(space.to_owned());
+            let opened = store.apply(TabAction::Open { request }, now).unwrap();
+            opened.opened.unwrap().id
+        };
+        let d = open("d", "home", 1);
+        let other = open("b", "work", 2);
+        let g1 = open("z", "home", 3);
+        let c = open("c", "home", 4);
+        let g2 = open("y", "home", 5);
+        let a = open("a", "home", 6);
+        let group = [g1.clone(), g2.clone()];
+        store.create_tab_group("G", &group, 7).unwrap();
+        let order = || -> Vec<String> {
+            let open = store.snapshot().open;
+            open.into_iter().map(|tab| tab.id).collect()
+        };
+        let before = order();
+        let secret = open_tab(&store, "https://a.test/", true, 7);
+        let mixed = [d.clone(), secret];
+        assert_eq!(store.sort_plan(&mixed, TabSortKey::Site), None);
+        let home = [&d, &g1, &c, &g2, &a].map(String::clone);
+        let sort = store.sort_plan(&home, TabSortKey::Site).unwrap();
+        assert_eq!(sort.tabs, 3);
+        let ids = sort.stored.clone();
+        store.apply(TabAction::Arrange { ids }, 8).unwrap();
+        assert_eq!(order(), [&a, &other, &g1, &g2, &c, &d].map(String::clone));
+        assert_eq!(store.sort_plan(&sort.order, TabSortKey::Site), None);
+        store.flush().unwrap();
+        store.close().unwrap();
+        let store = open_store(dir.path());
+        let pair = [a, c.clone()];
+        let grouped = store.create_tab_group("New", &pair, 9).unwrap();
+        assert_eq!(store.sort_undo(&sort), None);
+        store.ungroup_tab_group(&grouped.id).unwrap();
+        let space = |space: &str| TabAction::MoveToSpace {
+            id: c.clone(),
+            space_id: Some(space.to_owned()),
+        };
+        store.apply(space("work"), 9).unwrap();
+        assert_eq!(store.sort_undo(&sort), None);
+        store.apply(space("home"), 9).unwrap();
+        let ids = store.sort_undo(&sort).unwrap();
+        store.apply(TabAction::Arrange { ids }, 9).unwrap();
+        let after: Vec<String> = store.snapshot().open.into_iter().map(|t| t.id).collect();
+        assert_eq!(after, before);
+        assert_eq!(store.sort_undo(&sort), None);
+    }
+
+    #[test]
+    fn sorting_private_tabs_moves_the_revision_on_and_saves_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open_store(dir.path());
+        let b = open_tab(&store, "https://b.test/", true, 1);
+        let a = open_tab(&store, "https://a.test/", true, 2);
+        let ids = [b.clone(), a.clone()];
+        let sort = store.sort_plan(&ids, TabSortKey::Site).unwrap();
+        let before = store.revision();
+        let ids = sort.stored.clone();
+        let sorted = store.apply(TabAction::Arrange { ids }, 3).unwrap();
+        assert_eq!(sorted.revision, before + 1);
+        assert_eq!(sorted.delta.put, []);
+        let order: Vec<String> = store.deck_order().into_iter().map(|t| t.id).collect();
+        assert_eq!(order, [a, b]);
+        let ids = sort.stored;
+        let again = store.apply(TabAction::Arrange { ids }, 4).unwrap();
+        assert_eq!(again.revision, sorted.revision);
     }
 
     #[test]

@@ -82,9 +82,12 @@ impl AppCoordinator {
             _ => (command, arg),
         };
         let ran = Ok(CommandOutcome::Ran);
-        let state = self.store().snapshot();
         let window = target_window.or_else(|| focused_window(&self.shown_state()));
         let untargeted = target_tab.is_none();
+        if untargeted && let Some(window) = &window {
+            self.finish_switch_before_command(window, command);
+        }
+        let state = self.store().snapshot();
         let peek_page = window
             .as_ref()
             .filter(|_| Command::from_key(command).is_some_and(|c| c.acts_on_peek()))
@@ -383,6 +386,14 @@ impl AppCoordinator {
             }
             BridgeCommand::App(Command::ReturnToPinnedUrl) => {
                 act(Action::ReturnToPinnedUrl { tab: need_tab()? })
+            }
+            BridgeCommand::App(Command::ReplacePinnedUrl) => {
+                let tab = need_tab()?;
+                state
+                    .tab(tab.as_str())
+                    .filter(|t| state::actions::can_replace_pinned_url(&state, t))
+                    .ok_or("the tab isn't away from a pinned address")?;
+                act(Action::SetPinnedUrl { tab, url: None })
             }
             BridgeCommand::App(cmd @ (Command::MoveTabDown | Command::MoveTabUp)) => {
                 let window = need_window()?;

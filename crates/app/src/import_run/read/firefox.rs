@@ -66,9 +66,13 @@ pub(super) fn read_firefox(
         }
         sidebar => {
             if wants(plan, "tabs") {
-                read.tabs = patience.if_there(&patience::TABS, dir, firefox_reads, |dir, _| {
-                    firefox::load_session(dir).map(|session| session.tabs)
-                });
+                read.tabs = if leaves_out_a_space(plan, profile) {
+                    Some(Err(ZEN_SPACES_UNKNOWN.to_owned()))
+                } else {
+                    patience.if_there(&patience::TABS, dir, firefox_reads, |dir, _| {
+                        firefox::load_session(dir).map(|session| session.tabs)
+                    })
+                };
             }
             if let Some(Some(Err(Some(Err(problem))))) = sidebar {
                 if wants(plan, "favorites") {

@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import net from "node:net";
+import { browsePipeName, PipeSocket, WindowsPipeServer, type LocalSocket } from "../../windows-pipe.ts";
 import path from "node:path";
 import { Float, type Value } from "../../json.ts";
 import { armWatchdog, disarmWatchdog, peerUid, removeDirAt, renameExclusiveAt } from "../../libc.ts";
@@ -8,7 +9,7 @@ import { codeJsonAnswer, decorateFailure } from "../answer-codes.ts";
 import { allowedFlags, commandName } from "../args.ts";
 import { cleanMetrics, outputChars } from "../answer.ts";
 import { AUTO_LOCK, AUTO_REGISTRY, EVICT_TOKEN, readRegistry, reservationHolds, withRegistry, writeRegistry } from "../session.ts";
-import { codeOf, uid } from "../../paths.ts";
+import { codeOf, home, uid, WINDOWS } from "../../paths.ts";
 import { Cancelled, currentSignal, withSignal } from "../cdp/cancel.ts";
 import { BrowseError, ConnectionLost, Unreachable } from "../daemon-errors.ts";
 import { type Endpoint, EndpointError, resolve, resolveInstance } from "../endpoint.ts";
@@ -34,6 +35,7 @@ import { steeringNotice } from "./steering.ts";
 import { stripLoneSurrogates } from "../untrusted.ts";
 import { parseText } from "../../json.ts";
 import { hooks } from "../commands/index.ts";
+import { refuseCloseWords } from "../commands/parse.ts";
 import { Ctx } from "../commands/ctx.ts";
 import { resetSpares, scheduleWarmSpare, stopSpares } from "../script/host.ts";
 import { State } from "../state/state.ts";
@@ -113,7 +115,7 @@ function invalidRequest(request: Request): string | null {
   return null;
 }
 
-function socketFd(socket: net.Socket): number | null {
+function socketFd(socket: LocalSocket): number | null {
   const handle = (socket as unknown as { _handle?: { fd?: unknown } })._handle;
   return typeof handle?.fd === "number" ? handle.fd : null;
 }
@@ -164,11 +166,13 @@ export class Daemon {
     arm: armWatchdog,
     disarm: disarmWatchdog,
   };
-  exit: (code: number) => void = (code) => process.exit(code);
+  exit: (code: number) => void = (code) => {
+    process.exitCode = code;
+  };
   private watchdogState: "idle" | "armed" | "failed" = "idle";
   private stopNow: () => void = () => {};
   private readonly stopped: Promise<void>;
-  private server: net.Server | null = null;
+  private server: net.Server | WindowsPipeServer | null = null;
   private readonly persistentSockets = new Set<{ stopAccepting: () => void; drain: () => Promise<void>; destroy: () => void }>();
   private readonly callerCache = new Map<string, Caller | null>();
   readonly producing: Record<ProducerLane, number> = { read: 0, other: 0, wait: 0 };
@@ -254,7 +258,16 @@ export class Daemon {
     return openPrivateDirAt(this.dirFd, name, true);
   }
 
-  private listen(): Promise<net.Server> {
+  private async listen(): Promise<net.Server | WindowsPipeServer> {
+    if (process.platform === "win32") {
+      const file = browsePipeName(this.config.dataRoot, this.sock);
+      return new WindowsPipeServer(file, (socket) => {
+        this.handle(socket).catch((error: unknown) => log.exception("request failed", error));
+      }, (error) => {
+        log.exception("accepting a named-pipe connection failed", error);
+        this.beginStop();
+      });
+    }
     const folder = `.${this.key}.bind`;
     const bindFd = this.bindFolder();
     const previous = process.umask(0o177);
@@ -316,6 +329,7 @@ export class Daemon {
     stopSpares();
     for (const entry of this.persistentSockets) entry.stopAccepting();
     if (this.watchdogState !== "idle") return;
+    if (process.platform === "win32") this.server?.close();
     const id = this.sockId ?? { dev: 0n, ino: 0n };
     let result: number;
     try {
@@ -336,7 +350,7 @@ export class Daemon {
   async run(onReady?: () => void): Promise<number> {
     if (this.lockFd === null) return 0;
     this.enterFolder();
-    if (socketIsOurs(this.sock, this.dirFd)) unlinkQuietly(this.sock, this.dirFd);
+    if (process.platform !== "win32" && socketIsOurs(this.sock, this.dirFd)) unlinkQuietly(this.sock, this.dirFd);
     this.server = await this.listen();
     writePrivateJson(
       `${this.key}.json`,
@@ -351,7 +365,8 @@ export class Daemon {
       ]),
     );
     const onSignal = () => this.beginStop();
-    for (const signal of ["SIGTERM", "SIGHUP", "SIGINT"] as const) process.on(signal, onSignal);
+    const signals: NodeJS.Signals[] = process.platform === "win32" ? ["SIGINT", "SIGBREAK"] : ["SIGTERM", "SIGHUP", "SIGINT"];
+    for (const signal of signals) process.on(signal, onSignal);
     let idle: ReturnType<typeof setInterval> | null = null;
     let watch: ReturnType<typeof setInterval> | null = null;
     try {
@@ -381,7 +396,7 @@ export class Daemon {
       this.enterStopping();
       if (idle !== null) clearInterval(idle);
       if (watch !== null) clearInterval(watch);
-      for (const signal of ["SIGTERM", "SIGHUP", "SIGINT"] as const) process.off(signal, onSignal);
+      for (const signal of signals) process.off(signal, onSignal);
     }
     if (this.watchdogState === "failed") {
       this.server.close();
@@ -803,7 +818,7 @@ export class Daemon {
     return encodeAnswer(code, out, err, fields, this.replyLimit, argv0, asJson);
   }
 
-  private async handlePersistent(socket: net.Socket, first: Request, initialTail: Buffer): Promise<void> {
+  private async handlePersistent(socket: LocalSocket, first: Request, initialTail: Buffer): Promise<void> {
     const inFlight = new Map<number, AbortController>();
     const allStops = new Set<AbortController>();
     const tasks = new Set<Promise<void>>();
@@ -1056,13 +1071,13 @@ export class Daemon {
     socket.destroy();
   }
 
-  async handle(socket: net.Socket): Promise<void> {
+  async handle(socket: LocalSocket): Promise<void> {
     const fd = socketFd(socket);
     let peer: number | null = null;
     try {
       peer = fd === null ? null : peerUid(fd);
     } catch {}
-    if (peer !== uid()) {
+    if (!(socket instanceof PipeSocket) && peer !== uid()) {
       socket.destroy();
       return;
     }
@@ -1185,7 +1200,7 @@ export class Daemon {
     const options = record(request["options"]);
     if (!commandWords(argv)) return render(options, null, new BrowseError(INVALID_ARGV, null, "usage"));
     const name = canonical(argv[0]);
-    const cwd = typeof request["cwd"] === "string" && request["cwd"] ? request["cwd"] : (process.env["HOME"] ?? "/");
+    const cwd = typeof request["cwd"] === "string" && request["cwd"] ? request["cwd"] : (WINDOWS ? home() || process.cwd() : process.env["HOME"] ?? "/");
     const ctx = new Ctx(this.state, options, cwd, record(request["env"]), typeof request["stdin"] === "string" ? request["stdin"] : null, name);
     if (options["no_auto_dialog"]) this.state.autoDialog = false;
     if (options["pin_tab"] !== undefined && options["pin_tab"] !== null) this.state.pinTab = Boolean(options["pin_tab"]);
@@ -1203,7 +1218,15 @@ export class Daemon {
       return render(options, null, this.busyError(false), name);
     }
     const caller = parseCaller(request["caller"]) ?? (typeof request["thin_ppid"] === "number" ? this.resolveThinCaller(request["thin_ppid"]) : null);
-    if (name === "close") return this.close(ctx, caller);
+    if (name === "close") {
+      try {
+        refuseCloseWords(words);
+      } catch (error) {
+        if (!(error instanceof BrowseError)) throw error;
+        return render(options, null, error, name);
+      }
+      return this.close(ctx, caller);
+    }
     const lane = laneOf(name, words, this.state);
     if (lane.kind === "read") return this.executeRead(ctx, name, words, options);
     let patience = queueWait(name, words, QUEUE_WAIT, name === "read" && Boolean(request["patient_queue"]));
@@ -1497,7 +1520,7 @@ export function parseRequest(line: Buffer): Request | null {
   return null;
 }
 
-function readFirstLine(socket: net.Socket, signal?: AbortSignal): { first: Promise<{ line: Buffer; tail: Buffer }>; gone: Promise<void>; detach: () => Buffer } {
+function readFirstLine(socket: LocalSocket, signal?: AbortSignal): { first: Promise<{ line: Buffer; tail: Buffer }>; gone: Promise<void>; detach: () => Buffer } {
   const chunks: Buffer[] = [];
   const bufferedExtra: Buffer[] = [];
   let size = 0;
@@ -1595,7 +1618,7 @@ function readFirstLine(socket: net.Socket, signal?: AbortSignal): { first: Promi
   return { first, gone, detach };
 }
 
-export function readRequest(socket: net.Socket): { line: Promise<Buffer>; gone: Promise<void> } {
+export function readRequest(socket: LocalSocket): { line: Promise<Buffer>; gone: Promise<void> } {
   const { first, gone } = readFirstLine(socket);
   const line = first.then(({ line: data }) => {
     socket.resume();
@@ -1638,7 +1661,7 @@ export class ResponseBudget {
     readonly timers: () => Timers,
   ) {}
 
-  open(socket: net.Socket, onPressure: (high: boolean) => void = () => {}, onDrop: () => void = () => {}): Outbound {
+  open(socket: LocalSocket, onPressure: (high: boolean) => void = () => {}, onDrop: () => void = () => {}): Outbound {
     const outbound = new Outbound(this, socket, onPressure, onDrop);
     this.outbounds.add(outbound);
     return outbound;
@@ -1742,7 +1765,7 @@ export class Outbound {
 
   constructor(
     private readonly budget: ResponseBudget,
-    readonly socket: net.Socket,
+    readonly socket: LocalSocket,
     private readonly onPressure: (high: boolean) => void,
     private readonly onDrop: () => void,
   ) {

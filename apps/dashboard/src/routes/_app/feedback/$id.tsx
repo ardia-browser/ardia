@@ -2,12 +2,13 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { ArrowLeft, Download, ExternalLink, Paperclip } from "lucide-react";
 import { Panel } from "@/components/blocks";
-import { Fact, IssueChip, KindPill, STATUS_HINT, SourcePill, StatusPill, VersionTag, formatBytes } from "@/components/people-ui";
+import { Fact, IssueChip, KindPill, STATUS_HINT, SourcePill, StatusPill, VersionTag } from "@/components/people-ui";
 import { PersonName } from "@/components/person";
 import { SectionError } from "@/components/section";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { formatAgo, formatDate, formatDateTime } from "@/lib/format";
+import { formatFeedbackOs } from "@/lib/feedback-os";
+import { formatAgo, formatBytes, formatDate, formatDateTime } from "@/lib/format";
 import { getFeedbackReport } from "@/lib/people-api";
 
 export const Route = createFileRoute("/_app/feedback/$id")({
@@ -73,7 +74,7 @@ function ReportBody({ report: r, buildsProblem, githubProblem }: Detail) {
           <PersonName id={r.person} size={24} />
         </Fact>
         <Fact label="Version">{r.version ? <VersionTag version={r.version} channel={r.channel} /> : "–"}{r.build ? <span className="block font-mono text-xs text-muted-foreground">build {r.build}</span> : null}</Fact>
-        <Fact label="Mac">{r.os ? `macOS ${r.os}` : "–"}{r.arch ? <span className="block text-xs text-muted-foreground">{r.arch}</span> : null}</Fact>
+        <Fact label="OS">{formatFeedbackOs(r.os)}{r.arch ? <span className="block text-xs text-muted-foreground">{r.arch}</span> : null}</Fact>
         <Fact label="Issue">
           <span className="flex flex-wrap items-center gap-1.5">
             <IssueChip number={r.issueNumber} url={r.issueUrl} state={r.issue?.state ?? null} watchUntil={r.watchUntil} />

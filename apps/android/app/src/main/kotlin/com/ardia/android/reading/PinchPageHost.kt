@@ -72,7 +72,7 @@ class PinchFrame(context: Context, private val reading: Reading) : FrameLayout(c
 }
 
 @Composable
-fun PinchPageHost(page: Page, reading: Reading, swipeMode: String, onSwipedPastBack: () -> Unit, modifier: Modifier = Modifier.fillMaxSize()) {
+fun PinchPageHost(page: Page, reading: Reading, swipeMode: String, onSwipedPastBack: () -> Unit, uncovered: Boolean, modifier: Modifier = Modifier.fillMaxSize()) {
     val view by page.view.collectAsState()
     LaunchedEffect(page, reading) {
         page.state.collect { reading.sawPage(page.id, it.url, it.isLoading) }
@@ -86,6 +86,7 @@ fun PinchPageHost(page: Page, reading: Reading, swipeMode: String, onSwipedPastB
                 this.swipeMode = swipeMode
                 this.onSwipedPastBack = onSwipedPastBack
                 pullToRefresh = true
+                this.uncovered = uncovered
                 show(view)
             }
         },

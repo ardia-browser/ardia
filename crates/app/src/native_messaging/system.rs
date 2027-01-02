@@ -10,6 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 pub const CHROME_SYSTEM_DIR: &str = "/Library/Google/Chrome/NativeMessagingHosts";
+pub const MACOS_CRYPTEX_DIR: &str =
+    "/System/Cryptexes/App/Library/Google/Chrome/NativeMessagingHosts";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KnownHost {
@@ -87,6 +89,12 @@ pub fn known_hosts() -> Vec<KnownHost> {
                 "calilkfbhgibagenlbchfbiafnacldki",
             ],
         ),
+        known(
+            "com.markmcguill.strongbox",
+            "Strongbox Browser AutoFill Extension",
+            "/Applications/Strongbox.app/Contents/MacOS/afproxy",
+            &["mnilpkfepdibngheginihjpknnopchbn"],
+        ),
     ]
 }
 
@@ -94,6 +102,7 @@ pub const SYSTEM_REGISTERED: &[&str] = &["com.apple.passwordmanager"];
 
 #[derive(Clone, Debug)]
 pub struct Places {
+    pub cryptex_dir: PathBuf,
     pub system_dir: PathBuf,
     pub known: Vec<KnownHost>,
     pub system_registered: Vec<String>,
@@ -102,6 +111,7 @@ pub struct Places {
 impl Default for Places {
     fn default() -> Self {
         Places {
+            cryptex_dir: PathBuf::from(MACOS_CRYPTEX_DIR),
             system_dir: PathBuf::from(CHROME_SYSTEM_DIR),
             known: known_hosts(),
             system_registered: SYSTEM_REGISTERED.iter().map(|s| (*s).to_owned()).collect(),
@@ -287,30 +297,33 @@ fn discover_hosts(places: &Places, watched: &BTreeSet<String>) -> DiscoveredHost
         }
     }
     for name in &places.system_registered {
-        let expected_stamp = pre_source
-            .system_manifests
-            .get(name)
-            .and_then(Option::as_ref);
-        let inspection = inspect_system_manifest(
-            &places.system_dir,
-            name,
-            expected_stamp,
-            &pre_source.known_helpers,
-        );
-        if inspection.read_error {
-            unreadable.insert(name.clone());
-        }
-        if inspection.drifted {
-            source_drifted = true;
-        }
-        if let Some(helper) = inspection.referenced_helper
-            && let Some(existing) = referenced_helpers.insert(helper.path.clone(), helper.clone())
-            && existing != helper
-        {
-            source_drifted = true;
-        }
-        if let Some(system) = inspection.usable {
-            hosts.insert(name.clone(), system);
+        for (dir, stamps) in [
+            (&places.cryptex_dir, &pre_source.cryptex_manifests),
+            (&places.system_dir, &pre_source.system_manifests),
+        ] {
+            let inspection = inspect_system_manifest(
+                dir,
+                name,
+                stamps.get(name).and_then(Option::as_ref),
+                &pre_source.known_helpers,
+            );
+            if inspection.read_error {
+                unreadable.insert(name.clone());
+            }
+            if inspection.drifted {
+                source_drifted = true;
+            }
+            if let Some(helper) = inspection.referenced_helper
+                && let Some(existing) =
+                    referenced_helpers.insert(helper.path.clone(), helper.clone())
+                && existing != helper
+            {
+                source_drifted = true;
+            }
+            if let Some(system) = inspection.usable {
+                hosts.insert(name.clone(), system);
+                break;
+            }
         }
     }
     pre_source.referenced_helpers = referenced_helpers.into_values().collect();

@@ -80,7 +80,7 @@
    if (is_observing_) {
 --- a/chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.cc
 +++ b/chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.cc
-@@ -50,6 +50,8 @@
+@@ -51,6 +51,8 @@
  #include "ardia/core/ac_content_hooks.h"  // nogncheck
 
  bool g_ardia_auto_picture_in_picture_off = false;
@@ -89,7 +89,7 @@
 
  using OcclusionState =
      AutoPictureInPictureWindowOcclusionHelperBase::OcclusionState;
-@@ -443,7 +445,9 @@
+@@ -444,7 +446,9 @@
      // picture-in-picture fires, we should immediately close the auto
      // picture-in-picture. Exit asynchronously so we don't close the window
      // while it is still in the middle of opening.
@@ -100,7 +100,7 @@
        base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
            FROM_HERE,
            base::BindOnce(
-@@ -638,6 +642,9 @@
+@@ -639,6 +643,9 @@
    auto_picture_in_picture_activation_time_ =
        clock_->NowTicks() + blink::kActivationLifespan;
    auto_pip_trigger_reason_ = GetAutoPipReason();

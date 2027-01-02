@@ -1,3 +1,4 @@
+use browsing::tab_sort::{TabSort, TabSortKey};
 use mobile_store::bookmarks::{Bookmark, BookmarkKind};
 use mobile_store::downloads::{
     DownloadCursor, DownloadRecord, DownloadState, DownloadsChange, StoredFile,
@@ -14,7 +15,7 @@ use mobile_store::tab_groups::{TabGroup, TidyOutcome};
 use mobile_store::tabs::Received;
 use mobile_store::{
     AutoArchiveInterval, OpenRequest, SettingKey, SettingValue, Tab, TabAction, TabOrigin,
-    TabPatch, TabSpaces, TabsDeck, TabsSnapshot,
+    TabPatch, TabSpaces, TabsDeck, TabsSnapshot, ThemeColorPatch,
 };
 use omnibox::safety::{DisplayUrl, UrlKind, UrlSource, ValidatedUrl};
 
@@ -59,12 +60,18 @@ pub struct Tab {
     pub is_private: bool,
 }
 
+#[uniffi::remote(Enum)]
+pub enum ThemeColorPatch {
+    Clear,
+    Set { color: String },
+}
+
 #[uniffi::remote(Record)]
 pub struct TabPatch {
     pub url: Option<String>,
     pub title: Option<String>,
     pub favicon_url: Option<String>,
-    pub theme_color: Option<String>,
+    pub theme_color: Option<ThemeColorPatch>,
     pub snapshot_file: Option<String>,
     pub pinned_key: Option<String>,
 }
@@ -141,6 +148,9 @@ pub enum TabAction {
         id: String,
         before: Option<String>,
     },
+    Arrange {
+        ids: Vec<String>,
+    },
     RunAutoArchive {
         interval: AutoArchiveInterval,
         in_use: Vec<String>,
@@ -185,6 +195,22 @@ pub struct TidyOutcome {
     pub tabs: u32,
 }
 
+#[uniffi::remote(Enum)]
+pub enum TabSortKey {
+    Site,
+    Title,
+}
+
+#[uniffi::remote(Record)]
+pub struct TabSort {
+    pub shown: Vec<String>,
+    pub order: Vec<String>,
+    pub was: Vec<String>,
+    pub stored: Vec<String>,
+    pub homes: Vec<String>,
+    pub tabs: u32,
+}
+
 #[uniffi::remote(Record)]
 pub struct ArchiveCursor {
     pub archived_at_ms: i64,
@@ -201,6 +227,8 @@ pub enum SettingKey {
     SearchSuggestions,
     SwitchToOpenTab,
     SearchEngine,
+    SearchEngineSettled,
+    CustomSearchEngines,
     CustomSiteSearches,
     CollapseBottomBar,
     AutoOpenKeyboard,

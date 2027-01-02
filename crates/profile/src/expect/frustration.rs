@@ -133,19 +133,37 @@ pub struct Carried {
     pub signals: [Option<Signal>; 2],
 }
 
+pub const MAX_EXIT_MARKER_BYTES: usize = 1_024;
+
 pub fn exit_marker(quit_ms: u64, stuck_recently: bool, epoch: &str) -> Option<String> {
-    let plain = !epoch.is_empty() && !epoch.contains(char::is_whitespace);
-    plain.then(|| format!("{quit_ms} {} {epoch}", u8::from(stuck_recently)))
+    if epoch.is_empty()
+        || epoch.len() > MAX_EXIT_MARKER_BYTES
+        || epoch.contains(char::is_whitespace)
+    {
+        return None;
+    }
+    let marker = format!("{quit_ms} {} {epoch}", u8::from(stuck_recently));
+    (marker.len() <= MAX_EXIT_MARKER_BYTES).then_some(marker)
 }
 
 pub fn read_exit_marker(marker: &str, now_ms: u64) -> Option<Carried> {
+    if marker.len() > MAX_EXIT_MARKER_BYTES {
+        return None;
+    }
     let mut parts = marker.split_ascii_whitespace();
     let quit_ms = parts.next()?.parse::<u64>().ok()?;
-    let stuck = parts.next()? == "1";
-    let epoch = parts.next()?.to_owned();
+    let stuck = match parts.next()? {
+        "0" => false,
+        "1" => true,
+        _ => return None,
+    };
+    let epoch = parts.next()?;
+    if parts.next().is_some() || epoch.contains(char::is_whitespace) {
+        return None;
+    }
     let relaunched = now_ms >= quit_ms && now_ms - quit_ms < RELAUNCH_AFTER_QUIT_MS;
     Some(Carried {
-        epoch,
+        epoch: epoch.to_owned(),
         signals: [
             stuck.then_some(Signal::QuitAfterStuck),
             relaunched.then_some(Signal::RelaunchAfterQuit),

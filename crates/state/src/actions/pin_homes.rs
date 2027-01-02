@@ -55,6 +55,10 @@ pub fn left_home(tab: &Tab) -> bool {
         .is_some_and(|home| left_pinned_page(&tab.url, home))
 }
 
+pub fn can_replace_pinned_url(state: &BrowserState, tab: &Tab) -> bool {
+    state.in_pinned_container(tab.id.as_str()) && left_home(tab)
+}
+
 pub fn away_from_home(tab: &Tab) -> bool {
     tab.pinned_url.as_deref().is_some_and(|home| {
         !crate::tabs::is_blank_address(home) && !tab.url.is_empty() && !same_address(&tab.url, home)

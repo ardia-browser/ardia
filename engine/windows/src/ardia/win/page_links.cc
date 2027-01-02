@@ -20,9 +20,11 @@
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
+#include "net/base/schemeful_site.h"
 #include "ui/events/event.h"
 #include "ui/events/event_constants.h"
 #include "ui/events/types/event_type.h"
+#include "url/origin.h"
 
 namespace ardia_win {
 
@@ -149,11 +151,19 @@ bool ScriptableDocument(content::RenderFrameHost* frame) {
       content::WebContents::FromRenderFrameHost(frame);
   content::RenderFrameHost* main =
       contents ? contents->GetPrimaryMainFrame() : nullptr;
-  if (!main || frame->GetProcess() != main->GetProcess()) {
+  if (!main) return false;
+  const GURL& url = frame->GetLastCommittedURL();
+  if (frame->GetProcess() == main->GetProcess()) {
+    return url.SchemeIsHTTPOrHTTPS() || url.SchemeIsFile();
+  }
+  if (frame->GetMainFrame() != main || frame->IsNestedWithinFencedFrame() ||
+      !url.SchemeIsHTTPOrHTTPS() || !main->GetLastCommittedURL().SchemeIsHTTPOrHTTPS()) {
     return false;
   }
-  const GURL& url = frame->GetLastCommittedURL();
-  return url.SchemeIsHTTPOrHTTPS() || url.SchemeIsFile();
+  const auto& origin = frame->GetLastCommittedOrigin();
+  const auto& top = main->GetLastCommittedOrigin();
+  return !origin.opaque() && !top.opaque() &&
+         net::SchemefulSite(origin) == net::SchemefulSite(top);
 }
 
 base::DictValue PointValue(gfx::PointF point) {
@@ -288,6 +298,10 @@ void PageLinks::Heard(content::RenderFrameHost* frame,
   }
   if (!ScriptableDocument(frame)) {
     NoteReportForTest({}, {}, "from a frame without an active web or file document");
+    return;
+  }
+  if (frame->GetProcess() != GetWebContents().GetPrimaryMainFrame()->GetProcess() &&
+      !frame->HasTransientUserActivation()) {
     return;
   }
   std::optional<base::DictValue> message =

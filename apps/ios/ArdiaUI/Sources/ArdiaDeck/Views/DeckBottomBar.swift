@@ -53,9 +53,12 @@ struct DeckBottomBar: View {
 struct DeckSearchField: View {
   let deck: DeckModel
 
-  @State private var text = ""
   @FocusState private var focused: Bool
   @Environment(\.glassClarity) private var clarity
+
+  private var queryBinding: Binding<String> {
+    Binding(get: { deck.query }, set: { deck.setQuery($0) })
+  }
 
   var body: some View {
     HStack(spacing: Spacing.tight) {
@@ -64,16 +67,16 @@ struct DeckSearchField: View {
         .dynamicTypeSize(.large)
         .foregroundStyle(.primary)
         .accessibilityHidden(true)
-      TextField(DeckCopy.searchTabs, text: $text)
+      TextField(DeckCopy.searchTabs, text: queryBinding)
         .font(.callout)
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
         .submitLabel(.search)
         .focused($focused)
         .onSubmit { focused = false }
-      if !text.isEmpty {
+      if !deck.query.isEmpty {
         Button {
-          text = ""
+          deck.setQuery("")
         } label: {
           Image(systemName: "xmark.circle.fill")
             .foregroundStyle(.primary)
@@ -85,11 +88,9 @@ struct DeckSearchField: View {
       }
     }
     .padding(.leading, Spacing.page)
-    .padding(.trailing, text.isEmpty ? Spacing.page : 2)
+    .padding(.trailing, deck.query.isEmpty ? Spacing.page : 2)
     .frame(maxWidth: .infinity, minHeight: BarInsets.control, maxHeight: BarInsets.control)
     .clarityGlass(clarity.glass.interactive(), clarity: clarity, in: .capsule)
-    .onChange(of: text) { _, query in deck.setQuery(query) }
-    .onChange(of: deck.side) { _, _ in text = "" }
   }
 }
 
@@ -169,19 +170,7 @@ struct DeckPlusButton: View {
       Button("Reopen Last Closed Tab", systemImage: "arrow.uturn.backward") { deck.undoClose(refocus: nil) }
     }
     if !incognito, !deck.recentlyClosed.isEmpty {
-      Menu {
-        ForEach(deck.recentlyClosed) { tab in
-          Button {
-            withAnimation(animation) { deck.reopenClosed(tab) }
-          } label: {
-            Text(tab.displayTitle)
-            if !tab.host.isEmpty, tab.host != tab.displayTitle { Text(tab.host) }
-          }
-          .accessibilityHint("Reopens this tab.")
-        }
-      } label: {
-        Label("Recently Closed Tabs", systemImage: "clock.arrow.circlepath")
-      }
+      DeckClosedTabsMenu(deck: deck, symbol: "clock.arrow.circlepath")
     }
     Divider()
     if deck.sideTabCount > 1 {
@@ -190,14 +179,7 @@ struct DeckPlusButton: View {
       }
       .accessibilityHint(TabGroupCopy.tidyHint)
     }
-    ForEach(deck.groups) { group in
-      DeckGroupMenuRow(
-        group: group,
-        onToggle: { withAnimation(animation) { deck.toggleCollapsed(group) } },
-        onRename: { deck.requestRename(group) },
-        onUngroup: { withAnimation(animation) { deck.ungroupTabGroup(id: group.id) } }
-      )
-    }
+    DeckGroupMenuRows(deck: deck)
     if !incognito, deck.duplicateCount > 0 {
       Button(TabCleanupCopy.closeDuplicates(deck.duplicateCount), systemImage: "square.on.square") {
         withAnimation(animation) { deck.closeDuplicates() }

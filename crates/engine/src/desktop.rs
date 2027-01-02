@@ -47,6 +47,7 @@ mod host_questions;
 #[path = "desktop_ops.rs"]
 mod ops;
 mod page_chrome;
+mod page_drag;
 #[path = "desktop_peek.rs"]
 mod peek;
 mod profile_folder;
@@ -975,17 +976,15 @@ fn origin_of(url: &str) -> Option<String> {
     if !scheme_ok {
         return None;
     }
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    let host = authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, host)| host);
-    (!host.is_empty()).then(|| {
-        format!(
-            "{}://{}",
-            scheme.to_ascii_lowercase(),
-            host.to_ascii_lowercase()
-        )
-    })
+    let scheme = scheme.to_ascii_lowercase();
+    let rest = if matches!(scheme.as_str(), "http" | "https" | "ws" | "wss" | "ftp") {
+        rest.trim_start_matches(['/', '\\'])
+    } else {
+        rest
+    };
+    let authority = rest.split(['/', '\\', '?', '#']).next().unwrap_or_default();
+    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    (!host.is_empty()).then(|| format!("{scheme}://{}", host.to_ascii_lowercase()))
 }
 
 struct DesktopShared {
@@ -1138,7 +1137,14 @@ impl DesktopShared {
         let event = if private || asked("newWindow") || urls.as_array().is_some_and(Vec::is_empty) {
             json!({ "event": "openWindow", "private": private, "urls": urls })
         } else {
-            json!({ "event": "openUrls", "urls": urls })
+            let opened_by = payload.as_ref().and_then(|payload| payload.get("openedBy"));
+            let named = |field: &str| opened_by.and_then(|app| app.get(field)).cloned();
+            json!({
+                "event": "openUrls",
+                "urls": urls,
+                "bundleId": named("bundleId"),
+                "appName": named("appName"),
+            })
         };
         self.deliver_bridge(&event.to_string());
     }
@@ -1364,7 +1370,9 @@ impl DesktopShared {
             opener,
             window,
             wants_window: flag("window"),
-            popup: rect_of(payload.get("popup")),
+            popup: payload
+                .get("popup")
+                .map(|popup| serde_json::from_value(popup.clone()).unwrap_or_default()),
             click: OfferClick::told(flag("fromClick"), flag("mouseClick")),
             user_gesture: flag("userGesture"),
             target_window,
@@ -1904,6 +1912,10 @@ impl<T: DesktopTransport> DesktopEngine<T> {
             .and_then(Value::as_str)
             .filter(|dir| !dir.is_empty())
             .map(str::to_owned)
+    }
+
+    pub fn host_opened_by(&self) -> Option<crate::events::UrlSender> {
+        crate::bridge_event::url_sender(self.host_info().ok()?.get("openedBy")?)
     }
 
     pub fn host_keeps_crashes_in_profile(&self) -> bool {
@@ -2509,6 +2521,9 @@ fn tab_method(command: &TabCommand) -> Option<(&'static str, Value)> {
 }
 
 pub fn adopted_disposition(offer: &TabOffer) -> &'static str {
+    if offer.popup.is_some() {
+        return "popup";
+    }
     match (offer.foreground, offer.opener.is_some()) {
         (false, _) => "background_tab",
         (true, true) => "foreground_tab",
@@ -3040,6 +3055,9 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
             command @ (WindowCommand::SetInternal { .. } | WindowCommand::SetAutomation { .. }) => {
                 self.set_window_flag(window, command)
             }
+            ref command @ WindowCommand::SetPageArea { ref keep, .. } => {
+                self.set_page_area(window, command, keep)
+            }
             command @ (WindowCommand::ShowInactive | WindowCommand::SetActedFullScreen { .. }) => {
                 self.window_op_command(window, command)
             }
@@ -3233,6 +3251,13 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
             other => match tab_method(&other) {
                 Some((method, args)) => {
                     let (args, native) = self.tab_call(tab, method, args)?;
+                    if let TabCommand::LoadUrl { url, .. } = &other
+                        && let Some(entry) = self.shared.state.lock().tabs.get_mut(&tab)
+                    {
+                        let shown = entry.info.url.trim_end_matches('/');
+                        entry.reannounce_url |=
+                            shown.eq_ignore_ascii_case(url.trim_end_matches('/'));
+                    }
                     self.fire("tab.call", args, native)
                 }
                 None => self.tab_op_command(tab, other),
@@ -3417,6 +3442,10 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
 
     fn app_window_closed(&self, native: u64) {
         self.app_window_closed_now(native)
+    }
+
+    fn page_window_drag_hit(&self, tab: EngineTabId, _press: f64, code: &str) -> Reply<bool> {
+        self.page_drag_hit(tab, code)
     }
 
     fn evaluate_js(&self, tab: EngineTabId, code: &str) -> Reply<Option<Value>> {
@@ -3652,7 +3681,10 @@ mod tests {
             done(Ok(match (verb, method) {
                 ("tab.create", _) => json!({ "tab": 77 }),
                 ("tab.call", "navigationEntries") => {
-                    json!({ "entries": [{ "url": "https://a.test/", "title": "A", "committed": true, "current": true }] })
+                    json!({ "entries": [
+                        { "id": 41, "url": "https://a.test/", "title": "A", "committed": true, "current": true },
+                        { "url": "https://b.test/", "title": "B", "committed": false, "current": false }
+                    ] })
                 }
                 ("tab.call", "getSecurityInfo") => {
                     json!({ "level": "secure", "url": "https://a.test/" })
@@ -4317,6 +4349,7 @@ mod tests {
                     active: Some(second),
                     pinned: 1,
                     size: Some((1504, 816)),
+                    profile: Some(profile),
                 },
             )
             .unwrap();
@@ -4331,6 +4364,7 @@ mod tests {
                     active: None,
                     pinned: 0,
                     size: None,
+                    profile: None,
                 },
             )
             .unwrap();
@@ -4346,11 +4380,12 @@ mod tests {
                 },
             )
             .unwrap();
+        let profile_name = engine.shared.state.lock().profiles[&profile].clone();
         assert_eq!(
             window_ops(&host),
             vec![
                 (
-                    json!({ "op": "extensionWindow", "tabs": [key_of(&engine, second), key_of(&engine, first)], "focused": true, "state": "maximized", "active": key_of(&engine, second), "pinned": 1, "widthDip": 1504, "heightDip": 816 }),
+                    json!({ "op": "extensionWindow", "tabs": [key_of(&engine, second), key_of(&engine, first)], "focused": true, "state": "maximized", "active": key_of(&engine, second), "pinned": 1, "widthDip": 1504, "heightDip": 816, "profile": profile_name }),
                     0x5000
                 ),
                 (
@@ -4548,6 +4583,7 @@ mod tests {
                     active: Some(tab),
                     pinned: 0,
                     size: None,
+                    profile: None,
                 },
             )
             .unwrap();
@@ -4633,6 +4669,15 @@ mod tests {
             origin_of("HTTPS://X.Test:8443/p"),
             Some("https://x.test:8443".into())
         );
+        assert_eq!(
+            origin_of("https://evil.example\\@good.example/x"),
+            Some("https://evil.example".into())
+        );
+        assert_eq!(
+            origin_of("https://\\user@Example.com:8443/p"),
+            Some("https://example.com:8443".into())
+        );
+        assert_eq!(origin_of("https://\\"), None);
         assert_eq!(origin_of("file:///etc/hosts"), None);
         assert_eq!(origin_of("1http://x/"), None);
         assert_eq!(origin_of("blob:https://x.test/1"), None);
@@ -4948,7 +4993,11 @@ mod tests {
         assert_eq!(methods, ["loadUrl", "forceReload", "find", "showDevTools"]);
         assert_eq!(calls[1].1["userInitiated"], json!(true));
         assert_eq!(calls[4].1["panel"], json!("console"));
-        assert_eq!(engine.navigation_entries(tab).unwrap()[0].title, "A");
+        let entries = engine.navigation_entries(tab).unwrap();
+        assert_eq!(entries[0].title, "A");
+        assert_eq!(entries[0].id, Some(41));
+        assert_eq!(entries[1].id, None);
+        assert!(json!(entries[1]).get("id").is_none());
         assert_eq!(
             engine.security_info(tab).unwrap().level,
             SecurityLevel::Secure
@@ -5472,6 +5521,38 @@ mod tests {
     }
 
     #[test]
+    fn a_relaunch_names_the_app_its_links_came_from() {
+        let (engine, host, _window, _profile) = desktop();
+        let events = engine.subscribe();
+        let opened_by = |bundle: &str, name: &str| {
+            json!({
+                "urls": ["https://ardia.dev/"],
+                "openedBy": { "bundleId": bundle, "appName": name },
+            })
+        };
+        send(&host, "relaunch", opened_by("slack.exe", "Slack"));
+        send(&host, "relaunch", opened_by("", ""));
+        let senders: Vec<_> = events
+            .drain()
+            .into_iter()
+            .map(|event| match event {
+                EngineEvent::OpenUrls { sender, .. } => sender,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            senders,
+            [
+                Some(crate::events::UrlSender {
+                    bundle_id: Some("slack.exe".to_owned()),
+                    app_name: Some("Slack".to_owned()),
+                }),
+                None,
+            ]
+        );
+    }
+
+    #[test]
     fn a_relaunch_without_links_asks_for_a_window() {
         let (engine, host, _window, _profile) = desktop();
         let events = engine.subscribe();
@@ -5762,7 +5843,15 @@ mod tests {
             other => panic!("unexpected {other:?}"),
         };
         assert_eq!(offer.opener, Some(source));
-        assert_eq!(offer.popup, Some(Rect::new(5.0, 6.0, 400.0, 300.0)));
+        assert_eq!(
+            offer.popup,
+            Some(PopupBounds {
+                x: Some(5.0),
+                y: Some(6.0),
+                width: Some(400.0),
+                height: Some(300.0),
+            })
+        );
         assert_eq!(
             engine.open_prompts(),
             vec![EngineEvent::TabOffered {
@@ -5783,9 +5872,9 @@ mod tests {
                 window,
                 tab: adopted,
                 opener: Some(source),
-                disposition: "background_tab".into()
+                disposition: "popup".into()
             }],
-            "adopting a background offer doesn't activate it"
+            "a page's pop-up says so, whatever the engine called it"
         );
         assert!(engine.open_prompts().is_empty());
         assert!(engine.adopt_offer(window, &offer.id).is_err());
@@ -5818,6 +5907,39 @@ mod tests {
         let (verb, args, _) = calls[calls.len() - 1].clone();
         assert_eq!(verb, "tab.discard", "and lets go of the offer");
         assert_eq!(args, json!({ "adopt": "offered:14" }));
+    }
+
+    #[test]
+    fn a_popup_keeps_every_side_its_page_gave_and_stays_a_popup_without_the_rest() {
+        let (engine, host, window, profile) = desktop();
+        let events = engine.subscribe();
+        let source = open(&engine, window, profile, true);
+        let sides = [("x", 5.0), ("y", 6.0), ("width", 400.0), ("height", 300.0)];
+        for given in 0..16 {
+            let given = |side: usize| (given >> side & 1 == 1).then_some(sides[side].1);
+            let popup: serde_json::Map<String, Value> = (0..4)
+                .filter_map(|side| Some((sides[side].0.to_owned(), json!(given(side)?))))
+                .collect();
+            events.drain();
+            send(
+                &host,
+                "tab.opened",
+                json!({
+                    "adopt": "offered:20", "url": "", "foreground": true, "window": true,
+                    "profile": "", "opener": key_of(&engine, source), "popup": popup, "parent": "0"
+                }),
+            );
+            let Some(EngineEvent::TabOffered { offer }) = events.drain().pop() else {
+                panic!("the pop-up was offered");
+            };
+            let kept = offer.popup.expect("it is still a pop-up");
+            assert_eq!(
+                [kept.x, kept.y, kept.width, kept.height],
+                [given(0), given(1), given(2), given(3)]
+            );
+            assert_eq!(adopted_disposition(&offer), "popup");
+            engine.refuse_offer("offered:20").unwrap();
+        }
     }
 
     #[test]
@@ -6400,6 +6522,42 @@ mod tests {
         devtools(false);
         report("navigation", page("b.example", 3));
         assert_eq!(shown(), (None, false, Some(false)));
+    }
+
+    #[test]
+    fn loading_the_address_a_tab_already_shows_reports_it_again() {
+        let (engine, host, window, profile) = desktop();
+        let tab = open(&engine, window, profile, true);
+        let key = key_of(&engine, tab);
+        let events = engine.subscribe();
+        let addresses_after = |key: &str, url: &str| {
+            navigate(&host, key, json!({ "url": url }));
+            events
+                .drain()
+                .into_iter()
+                .filter_map(|event| match event {
+                    EngineEvent::UrlChanged { url, .. } => Some(url),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        for (shown, asked) in [
+            ("chrome://settings/", "chrome://settings/"),
+            ("https://a.example/", "https://a.example/"),
+            ("https://a.example/", "HTTPS://A.example"),
+        ] {
+            addresses_after(&key, shown);
+            assert_eq!(addresses_after(&key, shown), [""; 0], "nothing was asked");
+            engine.load_url(tab, asked, true).unwrap();
+            assert_eq!(addresses_after(&key, shown), [shown], "{asked}");
+            assert_eq!(addresses_after(&key, shown), [""; 0], "{asked}, once");
+        }
+        engine.load_url(tab, "https://b.example/", true).unwrap();
+        assert_eq!(
+            addresses_after(&key, "https://a.example/"),
+            [""; 0],
+            "a late report of the page being left doesn't answer the next load"
+        );
     }
 
     #[test]

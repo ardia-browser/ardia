@@ -1,23 +1,19 @@
 #import "ardia/core/public/ArdiaCore.h"
 
-#include <optional>
 #include <string>
-#include <vector>
 
-#include "base/base64.h"
 #include "base/strings/sys_string_conversions.h"
+#include "chrome/browser/ardia/ac_engine.h"
 #include "chrome/browser/extensions/api/side_panel/side_panel_service.h"
 #include "chrome/browser/extensions/extension_action_runner.h"
+#include "content/public/browser/browser_context.h"
 #include "content/public/browser/web_contents.h"
 #include "extensions/browser/extension_action.h"
 #include "extensions/browser/extension_action_manager.h"
 #include "extensions/browser/extension_registry.h"
+#include "extensions/browser/extension_util.h"
 #include "extensions/common/extension.h"
 #include "third_party/skia/include/core/SkColor.h"
-#include "ui/gfx/codec/png_codec.h"
-#include "ui/gfx/image/image.h"
-#include "ui/gfx/image/image_skia.h"
-#include "ui/gfx/image/image_skia_rep.h"
 #import "ardia/core/ardiacore_api_internal.h"
 #import "ardia/core/ardiacore_internal.h"
 #import "ardia/core/ardiacore_tab_internal.h"
@@ -34,17 +30,20 @@ id HexColor(SkColor color) {
                                     SkColorGetG(color), SkColorGetB(color)];
 }
 
-NSString* PngDataURL(const gfx::Image& image) {
-  if (image.IsEmpty()) {
-    return @"";
+const extensions::Extension* EnabledExtension(content::BrowserContext* context,
+                                              const std::string& id) {
+  if (!context) {
+    return nullptr;
   }
-  const gfx::ImageSkiaRep& rep = image.ToImageSkia()->GetRepresentation(2.0f);
-  std::optional<std::vector<uint8_t>> png = gfx::PNGCodec::EncodeBGRASkBitmap(
-      rep.GetBitmap(), false);
-  if (!png) {
-    return @"";
+  extensions::ExtensionRegistry* registry =
+      extensions::ExtensionRegistry::Get(context);
+  const extensions::Extension* extension =
+      registry ? registry->enabled_extensions().GetByID(id) : nullptr;
+  if (extension && context->IsOffTheRecord() &&
+      !extensions::util::IsIncognitoEnabled(id, context)) {
+    return nullptr;
   }
-  return NS("data:image/png;base64," + base::Base64Encode(*png));
+  return extension;
 }
 
 }
@@ -55,10 +54,8 @@ NSString* PngDataURL(const gfx::Image& image) {
   if (!_contents) {
     return @"none";
   }
-  const extensions::Extension* extension =
-      extensions::ExtensionRegistry::Get(_contents->GetBrowserContext())
-          ->enabled_extensions()
-          .GetByID(base::SysNSStringToUTF8(extensionId));
+  const extensions::Extension* extension = EnabledExtension(
+      _contents->GetBrowserContext(), base::SysNSStringToUTF8(extensionId));
   auto* runner = extensions::ExtensionActionRunner::GetForWebContents(_contents);
   if (!extension || !runner) {
     return @"none";
@@ -84,18 +81,13 @@ NSString* PngDataURL(const gfx::Image& image) {
   const int tab_id = self.tabId;
   for (NSString* extensionId in extensionIds) {
     const extensions::Extension* extension =
-        extensions::ExtensionRegistry::Get(context)->enabled_extensions().GetByID(
-            base::SysNSStringToUTF8(extensionId));
+        EnabledExtension(context, base::SysNSStringToUTF8(extensionId));
     extensions::ExtensionAction* action =
         extension ? extensions::ExtensionActionManager::Get(context)
                         ->GetExtensionAction(*extension)
                   : nullptr;
     if (!action) {
       continue;
-    }
-    gfx::Image icon = action->GetExplicitlySetIcon(tab_id);
-    if (icon.IsEmpty()) {
-      icon = action->GetDeclarativeIcon(tab_id);
     }
     NSString* badge = NS(action->GetDisplayBadgeText(tab_id));
     states[extensionId] = @{
@@ -105,7 +97,7 @@ NSString* PngDataURL(const gfx::Image& image) {
       @"badgeTextColor" : HexColor(action->GetBadgeTextColor(tab_id)),
       @"popup" : NS(action->GetPopupUrl(tab_id).spec()),
       @"enabled" : @(action->GetIsVisible(tab_id)),
-      @"icon" : PngDataURL(icon),
+      @"icon" : NS(ardia::ExtensionActionIcon(context, action, tab_id)),
     };
   }
   return states;
@@ -117,8 +109,7 @@ NSString* PngDataURL(const gfx::Image& image) {
   }
   content::BrowserContext* context = _contents->GetBrowserContext();
   const extensions::Extension* extension =
-      extensions::ExtensionRegistry::Get(context)->enabled_extensions().GetByID(
-          base::SysNSStringToUTF8(extensionId));
+      EnabledExtension(context, base::SysNSStringToUTF8(extensionId));
   auto* service = extension ? extensions::SidePanelService::Get(context) : nullptr;
   if (!service) {
     return nil;

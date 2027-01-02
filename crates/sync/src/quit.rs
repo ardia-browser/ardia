@@ -56,7 +56,13 @@ impl SyncEngine {
                 clock,
                 ..
             } = &mut *inner;
-            note_session_writes(&mut doc.lock(), scopes, writer);
+            {
+                let mut meta = doc.lock();
+                if meta.enabled {
+                    crate::session_marks::settle_retired(&mut meta, &self.host.state());
+                }
+                note_session_writes(&mut meta, scopes, writer);
+            }
             let step = Step {
                 deltas: scopes.keys().cloned().collect(),
                 clock: clock.as_ref().map(Clock::last),

@@ -149,6 +149,7 @@ pub fn home_on(platform: state::platform::Platform, command: Command) -> Command
         | RenameTab
         | ChangeTabIcon
         | ReturnToPinnedUrl
+        | ReplacePinnedUrl
         | TabSwitcher
         | Share
         | ReportProblem

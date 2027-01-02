@@ -39,7 +39,6 @@ import os
 import pathlib
 import random
 import shutil
-import signal
 import ssl
 import subprocess
 import sys
@@ -51,6 +50,9 @@ import urllib.parse
 import urllib.request
 import zipfile
 import zlib
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "scripts/platform/linux"))
+from interruptible import Pool as worker_pool, completed, result as result_of, run
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import snapshot_index  # noqa: E402
@@ -64,8 +66,9 @@ MAX_CANDIDATES = 100
 MAX_INDEX_CANDIDATES = 5
 CHUNK = 64 << 20
 STREAMS_PER_FILE = 4
+STREAMS_PER_FILE_STREAMING = 6
 PARALLEL_PARTS = 8
-PARALLEL_PARTS_STREAMING = 3
+PARALLEL_PARTS_STREAMING = 6
 MAX_CONCURRENT_STREAMS = min(24, max(8, (os.cpu_count() or 6) * 4))
 MAX_REDIRECTS = 5
 INLINE_DIGESTS_FILE = ".inline-digests.json"
@@ -82,7 +85,6 @@ URL_REFRESH_AFTER_ERRORS = 2
 RETRYABLE_HTTP_CODES = {408, 429}
 LOCAL_FS_ERRNOS = {errno.ENOSPC, errno.EBADF, errno.EROFS, errno.EACCES, errno.EPERM, errno.EFBIG}
 TRANSIENT_ERRORS = (urllib.error.URLError, http.client.HTTPException, OSError, TimeoutError)
-SIGNAL_CHECK_SECONDS = 0.2
 SLEEP = time.sleep
 NOW = time.time
 UNIFORM = random.uniform
@@ -256,32 +258,6 @@ def open_blob(location, headers=None, timeout=120):
         request = urllib.request.Request(location, headers=headers or {}) if headers else location
         return urllib.request.urlopen(request, timeout=timeout)
     return _BLOB_POOL.open(location, headers=headers, timeout=timeout)
-
-
-def completed(futures):
-    pending = set(futures)
-    while pending:
-        done, pending = concurrent.futures.wait(pending, timeout=SIGNAL_CHECK_SECONDS, return_when="FIRST_COMPLETED")
-        yield from done
-
-
-def result_of(future):
-    while not future.done():
-        concurrent.futures.wait([future], timeout=SIGNAL_CHECK_SECONDS)
-    return future.result(timeout=0)
-
-
-@contextlib.contextmanager
-def worker_pool(workers):
-    pool = concurrent.futures.ThreadPoolExecutor(max_workers=workers)
-    interrupted = False
-    try:
-        yield pool
-    except KeyboardInterrupt:
-        interrupted = True
-        raise
-    finally:
-        pool.shutdown(wait=not interrupted, cancel_futures=interrupted)
 
 
 class LocalFilesystemError(OSError):
@@ -771,10 +747,11 @@ def ranged_download(url, tmp, sleep=None, uniform=None):
 class RangeReader(io.RawIOBase):
     block_size = 32 << 20
 
-    def __init__(self, url, size, pool):
+    def __init__(self, url, size, pool, streams=None):
         self.url = url
         self.size = size
         self.pool = pool
+        self.streams = STREAMS_PER_FILE if streams is None else max(1, streams)
         self.offset = 0
         self.blocks = {}
 
@@ -795,7 +772,7 @@ class RangeReader(io.RawIOBase):
         if self.offset >= self.size:
             return 0
         start = self.offset - self.offset % self.block_size
-        limit = min(start + STREAMS_PER_FILE * self.block_size, self.size)
+        limit = min(start + self.streams * self.block_size, self.size)
         for block in list(self.blocks):
             if not start <= block < limit:
                 self.blocks.pop(block).cancel()
@@ -808,6 +785,12 @@ class RangeReader(io.RawIOBase):
         buffer[:len(chunk)] = chunk
         self.offset += len(chunk)
         return len(chunk)
+
+    def close(self):
+        for future in self.blocks.values():
+            future.cancel()
+        self.blocks.clear()
+        super().close()
 
 
 def extract(source, artifact, dest, digests=None):
@@ -850,17 +833,20 @@ def download(artifact, dest):
     url = SignedUrl(artifact)
     digests = getattr(_stream_ctx, "digests", None)
     shared_pool = getattr(_stream_ctx, "pool", None)
+    streams = getattr(_stream_ctx, "streams_per_file", None) or STREAMS_PER_FILE
     size = blob_size(url)
     if size is None:
         with tempfile.TemporaryFile(dir=dest.parent) as tmp:
             download_unranged(url, tmp)
             extract(tmp, artifact, dest, digests=digests)
     elif shared_pool is not None:
-        with io.BufferedReader(RangeReader(url, size, shared_pool)) as source:
+        buf_size = max(8192, min(size, RangeReader.block_size, 4 << 20))
+        with io.BufferedReader(RangeReader(url, size, shared_pool, streams=streams), buffer_size=buf_size) as source:
             extract(source, artifact, dest, digests=digests)
     else:
-        with worker_pool(STREAMS_PER_FILE) as pool:
-            with io.BufferedReader(RangeReader(url, size, pool)) as source:
+        buf_size = max(8192, min(size, RangeReader.block_size, 4 << 20))
+        with worker_pool(streams) as pool:
+            with io.BufferedReader(RangeReader(url, size, pool, streams=streams), buffer_size=buf_size) as source:
                 extract(source, artifact, dest, digests=digests)
     run_id = (artifact.get("workflow_run") or {}).get("id", "unknown")
     size_gib = artifact.get("size_in_bytes", 0) / 2**30
@@ -1269,7 +1255,7 @@ class StreamUnpacker:
             workers = list(self.workers)
         for ended in workers:
             if not ended.cancel():
-                result_of(ended)
+                result_of(ended, cleanup=True)
         clear_unpack_root(self.root, self.parts)
 
 
@@ -1311,15 +1297,17 @@ def write_inline_digests(parts, digests_by_folder):
         raise LocalFilesystemError(error) from error
 
 
-def fetch_part_with_pool(fn, key, dest, branch, stream_pool):
+def fetch_part_with_pool(fn, key, dest, branch, stream_pool, streams_per_file=None):
     digests = {}
     _stream_ctx.pool = stream_pool
     _stream_ctx.digests = digests
+    _stream_ctx.streams_per_file = streams_per_file
     try:
         fn(key, dest, branch)
     finally:
         _stream_ctx.pool = None
         _stream_ctx.digests = None
+        _stream_ctx.streams_per_file = None
     return digests
 
 
@@ -1356,9 +1344,14 @@ def fetch_snapshot_parts(index, parts, branch, reusable=None, digests_by_folder=
     fatal_error = None
     recoverable_errors = []
     part_workers = PARALLEL_PARTS_STREAMING if unpacker is not None else PARALLEL_PARTS
+    streams_per_file = (
+        min(STREAMS_PER_FILE_STREAMING, max(1, MAX_CONCURRENT_STREAMS))
+        if unpacker is not None
+        else STREAMS_PER_FILE
+    )
     with worker_pool(MAX_CONCURRENT_STREAMS) as stream_pool, worker_pool(part_workers) as pool:
         futures = {
-            pool.submit(fetch_part_with_pool, fetch_artifact, key, dest, branch, stream_pool): (folder, key, dest)
+            pool.submit(fetch_part_with_pool, fetch_artifact, key, dest, branch, stream_pool, streams_per_file): (folder, key, dest)
             for folder, key, dest in to_fetch
         }
         for future in completed(futures):
@@ -1600,10 +1593,4 @@ def main():
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except KeyboardInterrupt:
-        sys.stdout.flush()
-        sys.stderr.flush()
-        signal.signal(signal.SIGINT, signal.SIG_DFL)
-        signal.raise_signal(signal.SIGINT)
+    run(main)

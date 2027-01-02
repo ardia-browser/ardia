@@ -40,10 +40,11 @@ NSHashTable<ACPiPSource *> *LiveSources() {
   return sources;
 }
 
-BOOL WindowSeen(NSWindow *window) {
+BOOL WindowSeen(NSWindow *window, BOOL pageFullScreen) {
   if (!window || !window.visible || window.miniaturized) return NO;
   if (ardia_host::Background()) return YES;
-  return (window.occlusionState & NSWindowOcclusionStateVisible) != 0;
+  if (window.occlusionState & NSWindowOcclusionStateVisible) return YES;
+  return pageFullScreen && (window.styleMask & NSWindowStyleMaskFullScreen) != 0;
 }
 
 BOOL KeyWindowIsOrBelongsTo(NSWindow *window) {
@@ -124,6 +125,7 @@ extern "C" void ardia_bridge_set_consent_epoch(const char *epoch) {
 
 @implementation ACPiPSource {
   BOOL _hostShown;
+  BOOL _hostReported;
   __weak NSWindow *_shownWindow;
   __weak NSWindow *_keyBeforeHide;
   __weak NSWindow *_pipWindow;
@@ -134,6 +136,8 @@ extern "C" void ardia_bridge_set_consent_epoch(const char *epoch) {
   BOOL _appAskedOnShownTab;
   BOOL _toldChromeShown;
   BOOL _hiddenWithAutoOn;
+  BOOL _pageFullScreen;
+  BOOL _inCall;
   NSUInteger _sightTurn;
   NSUInteger _mountTurn;
   NSMutableOrderedSet<NSString *> *_mediaFrames;
@@ -267,7 +271,18 @@ extern "C" void ardia_bridge_set_consent_epoch(const char *epoch) {
     _keyBeforeHide = _shownWindow;
   }
   _hostShown = shown;
+  _hostReported = YES;
   WatchSight();
+  [self reconsiderSightForHost:YES];
+}
+
+- (void)setPageFullScreen:(BOOL)fullScreen {
+  _pageFullScreen = fullScreen;
+  [self reconsiderSightForHost:YES];
+}
+
+- (void)setInCall:(BOOL)inCall {
+  _inCall = inCall;
   [self reconsiderSightForHost:YES];
 }
 
@@ -293,7 +308,7 @@ extern "C" void ardia_bridge_set_consent_epoch(const char *epoch) {
 }
 
 - (BOOL)seenNow {
-  return _hostShown && WindowSeen(self.tab.view.window);
+  return _hostShown && WindowSeen(self.tab.view.window, _pageFullScreen && !_inCall);
 }
 
 - (BOOL)backOnTab {
@@ -352,7 +367,7 @@ extern "C" void ardia_bridge_set_consent_epoch(const char *epoch) {
 
 - (void)reconsiderSightForHost:(BOOL)hostChanged {
   ArdiaCoreTab *tab = self.tab;
-  if (!tab) return;
+  if (!tab || !_hostReported) return;
   if (_hostShown && tab.view.window) _shownWindow = tab.view.window;
   if (_keyBeforeHide) {
     NSWindow *key = NSApp.keyWindow;
@@ -477,6 +492,16 @@ void NoteAutoPictureInPicture(BOOL enabled) { gAutoPictureInPicture = enabled; }
 void NoteHostShown(ArdiaCoreTab *tab, BOOL shown) {
   if (!tab) return;
   [[ACPiPSource forTab:tab] setHostShown:shown];
+}
+
+void NotePageFullScreen(ArdiaCoreTab *tab, BOOL fullScreen) {
+  if (!tab) return;
+  [[ACPiPSource forTab:tab] setPageFullScreen:fullScreen];
+}
+
+void NoteMediaAccess(ArdiaCoreTab *tab, NSDictionary<NSString *, NSNumber *> *access) {
+  if (!tab) return;
+  [[ACPiPSource forTab:tab] setInCall:access[@"camera"].boolValue || access[@"microphone"].boolValue];
 }
 
 void NoteMediaFrame(ArdiaCoreTab *tab, NSString *frame, BOOL main) {

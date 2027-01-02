@@ -1,4 +1,5 @@
 import { sleep } from "../cdp/cancel.ts";
+import { plural } from "../changes/report.ts";
 import { BrowseError, ConnectionLost, OutcomeUnknown, Usage } from "../daemon-errors.ts";
 import { Result } from "../daemon/render.ts";
 import { flag } from "../metrics.ts";
@@ -10,7 +11,7 @@ import { monotonic } from "../state/wait.ts";
 import type { Ctx } from "./ctx.ts";
 import { register } from "./index.ts";
 import { findAct } from "../act/find-act.ts";
-import { need, parse } from "./parse.ts";
+import { ANY_NUMBER, need, parse } from "./parse.ts";
 import { frameOrMain } from "./shared.ts";
 import { checkedState, ELEMENT_STATES, elementIs } from "./read.ts";
 import { descendantsOf, inScope, type Scope, scopedMatches, scopeOf, WITHIN_FLAG } from "./find-act.ts";
@@ -26,6 +27,7 @@ export const FIND_LOCATORS = ["role", "text", "label", "placeholder", "alt", "ti
 export const MAX_CANDIDATES = 8;
 export const CLOSE_ENOUGH = 0.6;
 export const FIND_WAIT = 1.5;
+const ACTION_WORDS: ReadonlyMap<string | undefined, number> = new Map(FIND_ACTIONS.map((action) => [action, ["fill", "type", "select"].includes(action) ? ANY_NUMBER : ["press", "is"].includes(action) ? 2 : 1]));
 const FIND_BACKOFF: readonly number[] = [0.025, 0.05, 0.1, 0.15];
 const TEXT_OF = "(el) => (el.innerText != null ? el.innerText : el.textContent || '').trim()";
 const WORDS = /[\p{L}\p{N}\p{Mn}\p{Mc}\p{Pc}]+/gu;
@@ -226,7 +228,7 @@ async function byVisibleText(
   const more = named.length > MAX_CANDIDATES ? ` (and ${named.length - MAX_CANDIDATES} more)` : "";
   const lines = listed.map((item) => `  ${shown} "${shownName(item.name)}" [ref=${item.ref.slice(1)}]`).join("\n");
   throw new BrowseError(
-    `${named.length} ${shown}s show the text "${name}"${more} (no ${shown} is named that, so their visible text was matched), so nothing was clicked. Use one of their refs (or --nth <n>, from 0):\n${lines}`,
+    `${named.length} ${plural(shown, named.length)} show the text "${name}"${more} (no ${shown} is named that, so their visible text was matched), so nothing was clicked. Use one of their refs (or --nth <n>, from 0):\n${lines}`,
     { candidates: listed, matchedBy: "visible_text" },
     "ambiguous",
   );
@@ -267,7 +269,7 @@ export async function findRole(
         }
       }
     }
-    const hint = (altHint || "") + (close.length && name !== null ? `; the ${shown}s here are: ${close.map((text) => `"${shownName(text)}"`).join(", ")}` : "");
+    const hint = (altHint || "") + (close.length && name !== null ? `; the ${plural(shown, 2)} here are: ${close.map((text) => `"${shownName(text)}"`).join(", ")}` : "");
     const where = scope === null ? "on this page" : `inside --within "${scope.label}"`;
     return new RoleMiss(`No ${shown}${named} ${where}`, hint, { candidates: close }, ofRole, role, shown, name, frame);
   };
@@ -297,7 +299,7 @@ export async function findRole(
   const kind = how === "exact" ? "are named exactly" : "have names containing";
   const fix = how === "exact" ? "Use one of their refs (or --nth <n>, from 0)" : "Use a ref, or the full name (or --nth <n>, from 0)";
   const lines = listed.map((item) => `  ${shown} "${shownName(item.name)}" [ref=${item.ref.slice(1)}]`).join("\n");
-  throw new BrowseError(`${found.length} ${shown}s ${kind} "${name}"${more}, so nothing was clicked. ${fix}:\n${lines}`, { candidates: listed }, "ambiguous");
+  throw new BrowseError(`${found.length} ${plural(shown, found.length)} ${kind} "${name}"${more}, so nothing was clicked. ${fix}:\n${lines}`, { candidates: listed }, "ambiguous");
 }
 
 export const FIND_FLAGS = { "--name": "value", "--exact": "bool", "--partial": "bool", "--no-humanize": "bool", "--nth": "value", ...WITHIN_FLAG } as const;
@@ -333,12 +335,13 @@ async function findWith(ctx: Ctx, argv: string[]): Promise<Result> {
   need(given, 1, "find <locator> <value> [action] [text]");
   if (options["exact"] && options["partial"]) throw new Usage("find takes --exact or --partial, not both");
   const [locator, args, wantedName] = findArguments(given, (options["name"] as string | undefined) ?? null);
-  need(args, 1, "find <locator> <value> [action] [text]");
   if (options["nth"] !== undefined && !/^[0-9]+$/u.test(String(options["nth"]))) throw new Usage(`--nth takes a number counting from 0, not ${String(options["nth"])}`);
   const nth = options["nth"] === undefined ? null : Number(options["nth"]);
   if (nth !== null && locator !== "role") throw new Usage(`--nth works with find role; for a CSS selector use \`find nth <n> <selector>\``);
   if (nth !== null && nth < 0) throw new Usage("--nth counts from 0, so it takes 0 or more");
   if (nth !== null) flag("guessed_syntax", true);
+  const before = locator === "nth" ? 2 : 1;
+  need(args, 1, "find <locator> <value> [action] [text]", before + (ACTION_WORDS.get(args[before]) ?? ANY_NUMBER));
   const page = await ctx.state.page();
   const frame = frameOrMain(ctx, page);
   const exact = Boolean(options["exact"]);

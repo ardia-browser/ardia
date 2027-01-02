@@ -223,7 +223,7 @@ pub fn menu_list(
         .into_iter()
         .enumerate()
         .map(|(index, item)| FittedItem {
-            id: SharedString::from(format!("popup-item:{id}:{index}")),
+            selector: Some(SharedString::from(format!("popup-item:{id}:{index}"))),
             label: item.label,
             checked: item.checked,
             verbatim: item.verbatim,

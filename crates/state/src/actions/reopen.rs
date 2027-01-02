@@ -4,6 +4,18 @@ use super::*;
 
 pub const CLEAR_SELECTED_TAB_CLOSES: &str = "clear_selected_tab_closes";
 
+impl ClosedTab {
+    pub(super) fn pin_to_reopen(&self, state: &BrowserState) -> Option<&TabId> {
+        self.tab_id.as_ref().filter(|id| {
+            self.pinned_tile
+                && state
+                    .tabs
+                    .get(*id)
+                    .is_some_and(|tab| tab.is_pinned() && tab.profile_id == self.tab.profile_id)
+        })
+    }
+}
+
 impl Tx<'_> {
     pub(super) fn clear_unpinned(&mut self, window: &WindowId) -> Result<usize, ActionError> {
         let active = self.require_window(window)?.active_tab().cloned();
@@ -248,6 +260,7 @@ impl Tx<'_> {
                 .sort_by_key(|t| place.get(t).copied().unwrap_or(usize::MAX));
         }
         self.reorder_window(window);
+        self.give_openers_back(window, &HashMap::new(), &HashMap::new());
         if let Some(selected) = snapshot
             .selected
             .filter(|s| self.s.tabs.get(s).is_some_and(|t| t.window_id == *window))
@@ -345,17 +358,13 @@ impl Tx<'_> {
             }
             return Ok(first);
         }
-        if let Some(tile) = entry
-            .tab_id
-            .as_ref()
-            .filter(|id| entry.pinned_tile && self.s.tabs.get(*id).is_some_and(|t| t.is_pinned()))
-            .cloned()
-        {
+        if let Some(tile) = entry.pin_to_reopen(self.s).cloned() {
             if let Some(t) = self.tab_mut(&tile).filter(|t| !t.page.has_page()) {
                 t.url = entry.tab.url.clone();
                 t.title = entry.tab.title.clone();
                 t.favicon = entry.tab.favicon.clone();
                 t.muted = entry.tab.muted;
+                t.zoom = entry.tab.zoom;
                 t.page = TabPage {
                     kind: PageKind::Idle,
                     wake: Some(crate::model::restore_id(&TabId::new(
@@ -475,6 +484,10 @@ impl Tx<'_> {
                 }
             }
             self.reorder_window(&window);
+        }
+        if let Some(old) = entry.tab_id.clone() {
+            let back = HashMap::from([(old, id.clone())]);
+            self.give_openers_back(&window, &back, &HashMap::new());
         }
         self.activate(&id);
         self.reopened_into_emptied(&id);
@@ -643,13 +656,13 @@ impl Tx<'_> {
             renamed.push((g.id.clone(), gid.clone()));
             groups.insert(gid, Arc::new(group));
         }
+        let mapped = |old: &GroupId| {
+            renamed
+                .iter()
+                .find(|(o, _)| o == old)
+                .map(|(_, n)| n.clone())
+        };
         for g in &entry.groups {
-            let mapped = |old: &GroupId| {
-                renamed
-                    .iter()
-                    .find(|(o, _)| o == old)
-                    .map(|(_, n)| n.clone())
-            };
             if let (Some(gid), Some(parent)) =
                 (mapped(&g.id), g.parent_id.as_ref().and_then(mapped))
                 && let Some(group) = groups.get_mut(&gid)
@@ -660,24 +673,16 @@ impl Tx<'_> {
         self.set_groups(groups);
         let mut taken: HashSet<TabId> = HashSet::new();
         for shape in entry.splits.clone().unwrap_or_default() {
-            let view = shape.into_view(self.ids.split(), id.clone());
-            let panes: Option<Vec<TabId>> = view
-                .tab_ids()
-                .iter()
-                .map(|t| {
-                    t.as_str()
-                        .parse::<usize>()
-                        .ok()
-                        .and_then(|i| made.get(i).cloned())
-                })
-                .collect();
-            let Some(panes) = panes.filter(|p| {
-                p.len() >= 2
-                    && p.iter().collect::<HashSet<_>>().len() == p.len()
-                    && p.iter().all(|t| !taken.contains(t))
-            }) else {
+            let Some(view) = shape.restore(
+                self.ids.split(),
+                id.clone(),
+                |t| made.get(t.as_str().parse::<usize>().ok()?).cloned(),
+                |g| mapped(&g.id),
+                |t| taken.contains(t),
+            ) else {
                 continue;
             };
+            let panes = view.tab_ids();
             if panes
                 .iter()
                 .any(|t| self.s.tabs[t].profile_id != self.s.tabs[&panes[0]].profile_id)
@@ -685,12 +690,17 @@ impl Tx<'_> {
                 continue;
             }
             taken.extend(panes.iter().cloned());
-            let view = view.with_pane_ids(&panes).normalized();
             self.splits_mut().insert(view.id.clone(), Arc::new(view));
         }
         self.adopt_parked_pins(&id, &profile_id);
         self.reorder_window(&id);
         let w = self.s.windows[&id].clone();
+        let closed = entry.tabs.iter().map(|t| t.tab_id.clone());
+        let back = closed.zip(&made);
+        let back = back
+            .filter_map(|(old, new)| Some((old?, new.clone())))
+            .collect();
+        self.give_openers_back(&id, &back, &renamed.iter().cloned().collect());
         let pin = entry.active_pin.as_ref().and_then(|key| {
             w.tab_ids
                 .iter()
@@ -786,6 +796,8 @@ impl Tx<'_> {
     }
 
     pub(super) fn clear_recently_closed(&mut self, window: Option<&WindowId>) -> usize {
+        let forgotten = crate::closed::tabs_closed_before_clear(self.s, window, self.now);
+        self.out.changes.forgotten_tabs.extend(forgotten);
         let gone = crate::closed::recently_closed_to_clear(self.s, window);
         let mut keys = crate::closed::history_keys_to_clear(self.s, window);
         let rows = self.s.closed.left_histories.iter();

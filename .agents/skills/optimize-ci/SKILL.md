@@ -7,82 +7,50 @@ description: Measure Ardia's GitHub Actions latency, cache health, and Blacksmit
 
 Measure first from live GitHub Actions data, target the largest dollar and critical-path bottlenecks, and land verified changes without weakening security, vouch gates, cache trust, or test coverage.
 
-## Step 1: Measure live usage, cost, and bottlenecks
-
-Run the audit script before reading or editing workflows:
+## 1. Measure First
 
 ```bash
-python3 scripts/ci/audit.py
+python3 scripts/ci/audit.py                                          # 7-day volume, Blacksmith spend, cache GB
+python3 scripts/ci/audit.py --steps ci.yml --sha "$(git rev-parse HEAD)"
+python3 scripts/ci/audit.py --run-id <run-id>
+python3 scripts/ci/audit.py --caches                                 # GitHub 30 GB cache budget
+python3 scripts/ci/audit.py --json
 ```
 
-Key modes:
-- Default: exact 7-day UTC run counts across all paid workflows including `engine-seed.yml` (avoids GitHub's 2,500 `total_count` cap), all job attempts (`filter=all`, paginated), PR vs `main` per-run Blacksmith cost and median duration, cancelled-run waste, and GitHub's 30 GB repository cache usage (pruned to at most 7.5 GB by `.github/workflows/caches.yml`, with room for the largest observed save under the free 10 GB tier). Pass `--exclude-branch-prefix ci/` to exclude CI-workflow branches from both volume and sampled cost.
-- Step drilldown for an exact PR commit, run ID, or recent runs:
-  ```bash
-  python3 scripts/ci/audit.py --steps gpui.yml --sha "$(git rev-parse HEAD)"
-  python3 scripts/ci/audit.py --steps gpui.yml --event push --limit 1
-  python3 scripts/ci/audit.py --run-id <run-id>
-  ```
-- Cache budget only: `python3 scripts/ci/audit.py --caches`
-- Machine-readable JSON for charts: `python3 scripts/ci/audit.py --json`
+Keep cost projections strictly non-overlapping (multiply independent reductions per job rather than summing) and label estimates as estimated until confirmed on live runs.
 
-When reporting spend or before/after projections to the user, render a visual comparison chart (`html_preview` then `html_render`). Keep cost models strictly non-overlapping (multiply independent reductions per job rather than summing overlapping savings).
+## 2. Core Speed & Cost Levers
 
-## Step 2: Diagnose the highest-ROI levers
+- **Never offload heavy jobs to GitHub runners to save money:** GitHub runners share one org concurrency cap (and only 5 Macs). Keep GitHub runners for short jobs (~1m), vouch gates, signing/notarizing, and pinned `macos-26` / `windows-11-arm` verification; run heavy builds/tests on Blacksmith (see `.agents/guides/ci-runners.md`).
+- **Scope & deduplicate:** test portable code once on Linux x64; keep macOS, Windows, and Linux arm64 to OS/arch builds, native backends, and smoke tests. Skip heavy builds on draft PRs (`full-ci` / `land` override), cancel superseded PR runs, and exclude test-only/mobile-only paths from unrelated build jobs.
+- **Right-size Blacksmith vCPUs:** Blacksmith bills per started minute (`ceil(seconds / 60) * rate`). Match vCPU tier to actual parallelism (`8–16 vCPU` for most builds/packaging; `4 vCPU` for sharded/light suites; `32 vCPU` for Chromium engine builds).
+- **Overlap & parallelize:** start independent downloads/setup in the background (or `background: true` + `- wait: [id]`) alongside cache restores; parallelize independent smoke/distro/package tests; shard multi-minute CPU-bound suites.
+- **Cache hygiene:** GitHub's 30 GB repo cache turns read-only when full (pruned to <= 7.5 GB by `.github/workflows/caches.yml`). Keep Blacksmith cache prefixes out of GitHub cache (`--drop-prefix`), and check logs for `Cache not found` / cold hits.
 
-Work top-down from the audit's Pareto table:
+## 3. Non-Negotiable Invariants
 
-### Cost levers (Blacksmith spend)
-1. **Never offload heavy work to GitHub's runners to save money**: every job in the org shares GitHub's concurrency cap, and only five can be Macs. Heavy jobs there once made seven-second gates wait minutes. GitHub is for short jobs (about a minute or less); see `.agents/guides/ci-runners.md`. Cut spend by scoping, caching and packing instead.
-2. **Cancel superseded runs**: In `gpui.yml`, cancel stale PRs and `main` pushes. Give each release tag run its own concurrency group and exclude tags from cancellation. For workflows that need an active `main` run to finish saving caches, cancel only stale PRs.
-3. **Draft PR gating**: Skip heavy paid platform/packaging builds on draft PRs (trigger on `ready_for_review`; allow `full-ci` and `land` overrides) while keeping fast lint and Linux portable tests running for immediate feedback.
-4. **Eliminate duplicate cross-OS coverage**: Never re-run portable test suites on paid macOS when Linux already runs them in the same workflow and the coverage aggregator verifies the union (`macos_passed | linux_passed`).
-5. **Scope triggers and architectures**:
-   - Exclude test-only paths (`*/tests/*`) from app bundle/packaging triggers.
-   - Exclude mobile-only crates (`crates/mobile*`, `crates/uniffi-bindgen`) from desktop GPUI plans.
-   - Gate `arm64` packaging builds to `main`, releases, `full-ci`, and `arm64`-specific path edits.
-6. **Right-size Blacksmith runners**: Match vCPU tier to actual parallelism. I/O-bound packaging, lint, and short builds rarely scale past 8–16 vCPU. Always check **billed cost** (`ceil(seconds / 60) * rate`) and critical-path timing. Recheck runner sizing when test selection or caching changes the workload, as in `GPUI macOS (native)` (#11898).
-7. **Cache budget hygiene**: GitHub's repository cache (30 GB limit; pruned to at most 7.5 GB by `.github/workflows/caches.yml`, with room for the largest observed save under the free 10 GB tier) turns read-only when full, causing cold builds across all GitHub-hosted jobs. Keep Blacksmith Linux/Windows cache prefixes dropped from GitHub (`--drop-prefix` in `.github/workflows/caches.yml`) and save large Gradle/SDK caches only on `main`.
+- **Vouch gates stay on free `ubuntu-24.04`** — never run paid jobs before vouch passes.
+- **Cache trust:** untrusted `pull_request` runs never write a cache key restored by `main` or another PR (`scripts/ci/cache-trust.test.mjs`).
+- **Runner allowlist & docs:** any Blacksmith runner label change must update `BLACKSMITH_ALLOWED` in `scripts/ci/runners.test.mjs`, `.agents/guides/ci-runners.md`, and `.agents/guides/testing.md`.
+- **Zero comments in code/YAML** (`tools/checks/conventions/conventions.test.mjs`).
+- **Workflow traps:**
+  - `dorny/paths-filter` defaults to OR (`some`): never mix positive and `!negated` globs in the same filter list.
+  - Calling a bash function under `fn || rc=$?` disables `set -e` inside `fn`: guard intermediate steps with `|| return 1`.
+  - Keep `cancel-in-progress: false` on `release.yml` and `engine-ci.yml`.
 
-### Latency levers (wall-clock speed)
-1. **Overlap serial setup**: Start independent downloads (`scripts/ci/metal-toolchain.sh`, `brew install`, `sdkmanager`, `rustup`, `docker pull`) in the background before `actions/cache/restore` and join before first use. A `uses` step can overlap too: give it `background: true` and join it with a `- wait: [id]` step before anything reads its files or outputs (`mobile-core.yml` `xcframework`). actionlint 1.7.12 doesn't know either keyword, hence the ignores in step 4.
-2. **Parallelize independent verification**: Run smoke tests, distro install tests (`deb`, `rpm`, `flatpak`, `flathub-lint`), and DMG packaging/notarization concurrently instead of serially.
-3. **Shard long suites**: Split multi-minute CPU-bound suites across `blacksmith-4vcpu-ubuntu-2404` runners (`--shard i/N`) with a verification aggregator. Measure queue time plus run time.
-4. **Windows Defender exclusions**: Start GPUI exclusions before checkout on both GitHub-hosted and Blacksmith Windows. Check the WinDefend service at runtime and keep unavailable exclusions non-fatal.
-5. **Check cache hit lines**: Inspect `Cargo cache: restored ...` and `Cache not found` in logs. Cold hits usually mean aborted `main` saves, mismatched lockfile/Xcode keys, or a full GitHub repository cache.
+## 4. Verify & Land
 
-## Step 3: Enforce repo invariants
+Run the relevant checks locally before pushing (local Cargo builds are optional — CI runs the full suite):
 
-Every CI change must preserve these guarantees:
-- **Vouch gates stay on free `ubuntu-24.04`**: Never move a `vouch.gate` job off `ubuntu-24.04` or run paid jobs before vouch passes.
-- **Cache trust**: Untrusted `pull_request` runs never write a cache key restored by `main` or another PR (`scripts/ci/cache-trust.test.mjs`).
-- **Runner allowlist & docs**: Any Blacksmith runner label change must update `BLACKSMITH_ALLOWED` in `scripts/ci/runners.test.mjs`, `.agents/guides/ci-runners.md`, and `.agents/guides/testing.md`.
-- **Zero comments in code/YAML**: Never add `#`, `//`, `/* */`, or `<!-- -->` comments (`tools/checks/conventions/conventions.test.mjs`).
-- **`dorny/paths-filter` trap**: Defaults to `predicate-quantifier: some` (ORs patterns). Never mix positive and `!negated` globs in the same filter list; list explicit positive subpaths.
-- **Bash `errexit` trap**: Calling a function under `fn || rc=$?` disables `set -e` inside `fn`. Guard intermediate commands inside such helpers with `|| return 1`.
-- **Do not break release carry-over**: Keep `release.yml` preflight's `paths: &gpui` anchor intact and preserve `cancel-in-progress: false` on `release.yml` and `engine-ci.yml`.
+```bash
+node --test \
+  tools/checks/conventions/conventions.test.mjs \
+  scripts/ci/runners.test.mjs \
+  scripts/ci/cache-trust.test.mjs \
+  scripts/ci/workflow-paths.test.mjs \
+  scripts/ci/prune-caches.test.mjs \
+  .github/land/gate.test.cjs
+actionlint -ignore 'runner-label' -ignore 'unexpected key "background"' -ignore 'step must run script with' .github/workflows/*.yml
+```
 
-## Step 4: Verify locally and land
-
-1. File a GitHub issue first (`gh issue create -R ardia-browser/ardia ...`) and branch from `origin/main`.
-2. Run verification before pushing (use `scripts/dev/agent/worktree-setup "$PWD"` if the worktree lacks `node_modules`). The GPUI Python suite builds temporary crates with Cargo even outside CI. When local Cargo is prohibited, run that suite on an allowed build host or leave it to CI. The Node and actionlint checks run independently.
-   ```bash
-   scripts/dev/agent/run --check -- python3 -IB scripts/ci/test-runner.test.py
-   node --test \
-     tools/checks/conventions/conventions.test.mjs \
-     scripts/ci/runners.test.mjs \
-     scripts/ci/cache-trust.test.mjs \
-     scripts/ci/workflow-paths.test.mjs \
-     scripts/ci/metal-toolchain.test.mjs \
-     scripts/ci/prune-caches.test.mjs \
-     .github/land/gate.test.cjs
-   actionlint -ignore 'runner-label' -ignore 'unexpected key "background"' -ignore 'step must run script with' .github/workflows/*.yml
-   ```
-3. Push with an explicit refspec (`git push -u origin HEAD:refs/heads/<branch>`) and open a PR with `Closes #<issue>` and no attribution lines.
-4. Measure the live PR run's step timings with `audit.py --steps <workflow.yml> --sha "$(git rev-parse HEAD)"` (or `--run-id <id>`) to confirm expected latency and cache hits before merging.
-5. Address Codex comments in one batched push, add `land` (plus `codex-waived` only as `.agents/guides/landing.md` allows) once all checks pass, and squash-merge when `Land gate` turns green.
-
-## Reference
-
-- Runner pricing, free runner specs, and workflow-to-test map: [reference.md](reference.md)
-- Repo runner policy guide: `.agents/guides/ci-runners.md`
+Run `scripts/ci/test-runner.test.py` (on CI/build host if local Cargo is off) and the `scripts/ci/*.test.mjs` file for the area when touching those areas. Measure live PR step timings with `audit.py --run-id <id>` before merging.

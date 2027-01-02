@@ -160,10 +160,10 @@ fn comparable(url: &str) -> String {
     if !valid {
         return trimmed.to_owned();
     }
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let host = rest[..end].to_lowercase();
+    let (authority, tail) = state::omnibox::url::split_scheme_authority(scheme, rest);
+    let host = authority.to_lowercase();
     let host = host.strip_prefix("www.").unwrap_or(&host);
-    format!("{}://{host}{}", scheme.to_lowercase(), &rest[end..])
+    format!("{}://{host}{tail}", scheme.to_lowercase())
 }
 
 fn on_host(host: &str, engine: &SearchEngine) -> bool {
@@ -245,6 +245,61 @@ mod tests {
 
     fn known(id: &str) -> Option<EngineMatch> {
         Some(EngineMatch::Known(id.into()))
+    }
+
+    #[test]
+    fn profile_templates_require_a_search_term_and_a_fixed_web_destination() {
+        let profile = tempfile::tempdir().unwrap();
+        let preferences = profile.path().join("Preferences");
+        let output = std::process::Command::new("node")
+            .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+            .args([
+                "--input-type=module",
+                "-e",
+                "import { HOSTILE_VALUES } from './tools/checks/security/hostile-inputs.mjs';
+                 console.log(JSON.stringify(HOSTILE_VALUES.map(({id, value}) =>
+                   [id, JSON.stringify({default_search_provider_data: {template_url_data: {url: value}}})])));",
+            ])
+            .output()
+            .expect("node reads the shared hostile inputs");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let cases: Vec<(String, String)> = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(!cases.is_empty());
+        for (id, json) in cases {
+            std::fs::write(&preferences, json).unwrap();
+            assert_eq!(read(profile.path()), None, "{id}");
+        }
+
+        let engines = built_in_engines();
+        let select = |url: &str| {
+            let prefs = serde_json::json!({
+                "default_search_provider_data": {
+                    "template_url_data": {"short_name": "Docs", "keyword": "docs", "url": url}
+                }
+            });
+            std::fs::write(&preferences, prefs.to_string()).unwrap();
+            let imported = read(profile.path()).expect("template has a search term");
+            match_engine(&imported, &engines)
+        };
+        for url in [
+            "ftp://docs.example/?q={searchTerms}",
+            "https://{searchTerms}.example/",
+            "https://docs.example:{searchTerms?}/",
+        ] {
+            assert_eq!(select(url), None, "{url}");
+        }
+        assert_eq!(
+            select("https://docs.example/?q={searchTerms?}"),
+            Some(EngineMatch::Custom {
+                name: "Docs".into(),
+                keyword: "docs".into(),
+                url: "https://docs.example/?q=%s".into(),
+            })
+        );
     }
 
     #[test]
@@ -343,5 +398,17 @@ mod tests {
         assert_eq!(read(dir.path()), None);
         std::fs::write(dir.path().join("Preferences"), "{not json").unwrap();
         assert_eq!(read(dir.path()), None);
+    }
+
+    #[test]
+    fn comparable_ends_host_at_backslash_and_trims_leading_separators() {
+        assert_eq!(
+            comparable("https://WWW.Google.com\\search?q=%s"),
+            "https://google.com\\search?q=%s"
+        );
+        assert_eq!(
+            comparable("https://\\www.google.com/search?q=%s"),
+            "https://google.com/search?q=%s"
+        );
     }
 }

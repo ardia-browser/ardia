@@ -85,3 +85,13 @@ internal val extraSymbolsByName: Map<String, () -> ImageVector> = mapOf(
     "desktopcomputer" to { extraDesktopcomputer },
     "eye" to { extraEye },
 )
+internal val extraBooksVertical by lazy {
+    symbol("books.vertical") {
+        stroke { line(4f, 4.5f, 4f, 19.5f); line(8f, 4.5f, 8f, 19.5f); line(12f, 4.5f, 12f, 19.5f); line(15f, 5f, 20f, 19f) }
+    }
+}
+internal val extraArrowUpArrowDown by lazy {
+    symbol("arrow.up.arrow.down") {
+        stroke { line(7.5f, 19f, 7.5f, 5f); polyline(3.5f, 9f, 7.5f, 5f, 11.5f, 9f); line(16.5f, 5f, 16.5f, 19f); polyline(12.5f, 15f, 16.5f, 19f, 20.5f, 15f) }
+    }
+}

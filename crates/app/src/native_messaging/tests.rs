@@ -27,6 +27,7 @@ fn scratch() -> Scratch {
     let system_dir = root.path().join("system");
     crate::test_folders::create_dir_all(&system_dir).expect("system");
     let places = Places {
+        cryptex_dir: root.path().join("cryptex"),
         system_dir,
         known: vec![
             known("com.vault.one", "One", &helper(&apps, "One"), &["aaaa"]),
@@ -149,6 +150,94 @@ fn apples_host_comes_only_from_its_own_registration() {
     .expect("system");
     assert_eq!(sync_hosts(&s.data, &s.places).registered, 1);
     assert_eq!(manifest(&s, "com.apple.passwordmanager"), Some(apple));
+}
+
+fn apple_manifest(s: &Scratch, dir: &Path, app: &str) -> Value {
+    let tool = helper(&s.apps, app);
+    install(&tool, 0o755);
+    let apple = json!({"name": "com.apple.passwordmanager", "path": tool, "type": "stdio", "allowed_origins": ["chrome-extension://apple/"]});
+    crate::test_folders::create_dir_all(dir).expect("dir");
+    std::fs::write(
+        manifest_path(dir, "com.apple.passwordmanager"),
+        apple.to_string(),
+    )
+    .expect("manifest");
+    apple
+}
+
+fn synced_then_warm(s: &Scratch) -> Option<Value> {
+    assert_eq!(
+        sync_hosts_if_stale(&s.data, &s.places).1,
+        LaunchSyncOutcome::Synced
+    );
+    assert_eq!(
+        sync_hosts_if_stale(&s.data, &s.places).1,
+        LaunchSyncOutcome::WarmStampHit
+    );
+    manifest(s, "com.apple.passwordmanager")
+}
+
+#[test]
+fn apples_host_comes_from_macos_when_no_other_browser_registered_it() {
+    let s = scratch();
+    std::fs::remove_dir(&s.places.system_dir).expect("no other browser");
+    assert_eq!(synced_then_warm(&s), None);
+    let shipped = apple_manifest(&s, &s.places.cryptex_dir, "Shipped");
+    assert_eq!(synced_then_warm(&s), Some(shipped.clone()));
+
+    crate::test_folders::create_dir_all(&s.places.system_dir).expect("system");
+    std::os::unix::fs::symlink(
+        manifest_path(&s.places.cryptex_dir, "com.apple.passwordmanager"),
+        manifest_path(&s.places.system_dir, "com.apple.passwordmanager"),
+    )
+    .expect("link");
+    assert_eq!(synced_then_warm(&s), Some(shipped));
+
+    std::fs::remove_dir_all(&s.places.system_dir).expect("unlinked");
+    std::fs::remove_dir_all(&s.places.cryptex_dir).expect("gone");
+    assert_eq!(synced_then_warm(&s), None);
+}
+
+#[test]
+fn apples_host_prefers_the_macos_manifest_and_falls_back_when_it_cant_be_used() {
+    let mut s = scratch();
+    s.places.known.clear();
+    let registered = apple_manifest(&s, &s.places.system_dir, "Registered");
+    assert_eq!(synced_then_warm(&s), Some(registered.clone()));
+    let shipped = apple_manifest(&s, &s.places.cryptex_dir, "Shipped");
+    assert_eq!(synced_then_warm(&s), Some(shipped.clone()));
+
+    let tool = helper(&s.apps, "Shipped");
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o644)).expect("mode");
+    assert_eq!(synced_then_warm(&s), Some(registered.clone()));
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    assert_eq!(synced_then_warm(&s), Some(shipped));
+
+    std::fs::write(
+        manifest_path(&s.places.cryptex_dir, "com.apple.passwordmanager"),
+        "{",
+    )
+    .expect("broken");
+    assert_eq!(synced_then_warm(&s), Some(registered));
+}
+
+#[test]
+fn only_apples_host_is_read_from_the_macos_folder() {
+    let s = scratch();
+    install(&s.places.known[0].path, 0o755);
+    crate::test_folders::create_dir_all(&s.places.cryptex_dir).expect("cryptex");
+    let mut other = built_in_manifest(&s.places.known[0]);
+    other["description"] = json!("Other");
+    std::fs::write(
+        manifest_path(&s.places.cryptex_dir, "com.vault.one"),
+        other.to_string(),
+    )
+    .expect("other");
+    sync_hosts(&s.data, &s.places);
+    assert_eq!(
+        manifest(&s, "com.vault.one"),
+        Some(built_in_manifest(&s.places.known[0]))
+    );
 }
 
 #[test]
@@ -496,6 +585,7 @@ fn adguard_host_is_registered_when_installed_with_its_expected_origins() {
     install(&local_adguard.path, 0o755);
 
     let places = Places {
+        cryptex_dir: root.path().join("cryptex"),
         system_dir,
         known: vec![local_adguard.clone()],
         system_registered: vec![],
@@ -534,6 +624,67 @@ fn adguard_host_is_registered_when_installed_with_its_expected_origins() {
 }
 
 #[test]
+fn strongbox_host_is_registered_when_installed_with_its_expected_origin() {
+    let hosts = known_hosts();
+    let strongbox = hosts
+        .iter()
+        .find(|host| host.name == "com.markmcguill.strongbox")
+        .expect("Strongbox host in known_hosts");
+    assert_eq!(
+        strongbox.description,
+        "Strongbox Browser AutoFill Extension"
+    );
+    assert_eq!(
+        strongbox.path,
+        "/Applications/Strongbox.app/Contents/MacOS/afproxy"
+    );
+    assert_eq!(
+        strongbox.origins,
+        vec!["chrome-extension://mnilpkfepdibngheginihjpknnopchbn/"]
+    );
+
+    let mut s = scratch();
+    let rel = strongbox
+        .path
+        .strip_prefix("/Applications/")
+        .expect("under /Applications");
+    let mut local_strongbox = strongbox.clone();
+    local_strongbox.path = s.apps.join(rel).to_string_lossy().into_owned();
+    install(&local_strongbox.path, 0o755);
+    s.places.known = vec![local_strongbox.clone()];
+    s.places.system_registered.clear();
+
+    let probe = sync_hosts(&s.data, &s.places);
+    assert_eq!(
+        probe,
+        Probe {
+            found: 1,
+            registered: 1,
+            ..Probe::default()
+        }
+    );
+    assert_eq!(
+        manifest(&s, "com.markmcguill.strongbox"),
+        Some(built_in_manifest(&local_strongbox))
+    );
+
+    std::fs::set_permissions(
+        &local_strongbox.path,
+        std::fs::Permissions::from_mode(0o644),
+    )
+    .expect("non-exec");
+    let probe = sync_hosts(&s.data, &s.places);
+    assert_eq!(
+        probe,
+        Probe {
+            unusable: 1,
+            ..Probe::default()
+        }
+    );
+    assert_eq!(manifest(&s, "com.markmcguill.strongbox"), None);
+}
+
+#[test]
 fn known_hosts_are_well_formed_and_cover_every_expected_host() {
     let hosts = known_hosts();
     let names: Vec<&str> = hosts.iter().map(|host| host.name.as_str()).collect();
@@ -545,9 +696,13 @@ fn known_hosts_are_well_formed_and_cover_every_expected_host() {
             "org.keepassxc.keepassxc_browser",
             "me.proton.pass.nm",
             "com.adguard.browser_extension_host.nm",
+            "com.markmcguill.strongbox",
         ]
     );
     assert_eq!(SYSTEM_REGISTERED, &["com.apple.passwordmanager"]);
+    let places = Places::default();
+    assert_eq!(places.cryptex_dir, Path::new(MACOS_CRYPTEX_DIR));
+    assert_eq!(places.system_dir, Path::new(CHROME_SYSTEM_DIR));
 
     let mut seen_names = BTreeSet::new();
     for host in &hosts {

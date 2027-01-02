@@ -15,6 +15,7 @@ chromium chromium-private-profile-browser-lifetime.patch
 chromium chromium-tab-strip-colors-without-active-tab.patch
 chromium chromium-cef-carryover-mac.patch mac
 chromium chromium-autofill-address-bubble-window.patch
+chromium chromium-fedcm-sign-in-prompt.patch
 chromium chromium-device-chooser-hook.patch
 chromium chromium-media-access-hook.patch
 chromium chromium-cast-dialog-hook.patch
@@ -106,8 +107,10 @@ chromium chromium-hold-compositor-for-recent-tabs.patch mac
 chromium chromium-mac-async-root-frame-sink-teardown.patch mac
 chromium chromium-share-picker-finishes-once.patch mac
 chromium chromium-windowless-page-screen-rects.patch mac,win
+chromium chromium-hidden-page-sizes.patch linux,win
 chromium chromium-mac-soft-navigation-time-origin.patch mac
 chromium chromium-mac-mouse-move-cursor-check.patch mac
+chromium chromium-mac-page-surface-size.patch mac
 chromium chromium-freeze-spares-live-connections.patch
 chromium chromium-memory-saver-pinned-tabs.patch
 chromium chromium-embedder-discard-veto.patch
@@ -129,6 +132,7 @@ chromium chromium-media-session-main-frame-handler.patch
 chromium chromium-pip-user-agent-ignores-page-opt-out.patch
 chromium chromium-widevine-without-cdm.patch
 chromium chromium-angle-metal-shader-cache.patch mac
+chromium chromium-angle-metal-bounded-render-pass.patch mac
 chromium chromium-ungoogled-disable-default-extensions.patch
 chromium chromium-ungoogled-disable-missing-key-warning.patch
 chromium chromium-ungoogled-mime-util-ymp.patch
@@ -147,6 +151,7 @@ chromium chromium-mac-secure-enclave-token-watcher.patch mac
 chromium chromium-mac-managed-check-off-ui-thread.patch mac
 chromium chromium-mac-window-restoration.patch mac
 chromium chromium-mac-known-screens-off-main.patch mac
+chromium chromium-mac-new-screen-built-once.patch mac
 chromium chromium-mac-frame-adjustment-skips-space-query.patch mac
 chromium chromium-mac-window-order-only-when-used.patch mac
 chromium chromium-zombie-dealloc-tagged-pointers.patch mac
@@ -184,6 +189,7 @@ chromium chromium-linux-hosted-browser-windows.patch linux
 chromium chromium-linux-wayland-hosted-pages.patch linux
 chromium chromium-linux-paused-page-capture.patch linux
 chromium chromium-linux-wayland-tab-drag.patch linux
+chromium chromium-linux-userns-refusal.patch linux
 chromium chromium-linux-wayland-scroll-without-focus.patch linux
 chromium chromium-linux-accessibility-check-never-blocks.patch linux
 chromium chromium-linux-lost-zygote-report-waits.patch linux
@@ -205,6 +211,7 @@ chromium chromium-hidden-window-navigate.patch
 chromium chromium-web-app-tab-without-click-stays-behind.patch mac
 chromium chromium-hosted-link-preview.patch linux
 chromium chromium-linux-dma-buf-modifier-bits.patch linux
+chromium chromium-linux-hdr-video-reference-luminance.patch linux
 chromium chromium-hosted-location-bar-children-on-demand.patch linux,win
 chromium chromium-idle-timers-off.patch mac,linux
 chromium chromium-isolated-world-trusted-events.patch linux,win
@@ -233,6 +240,11 @@ chromium chromium-blank-page-embedded-document.patch
 chromium chromium-native-hosts-end-after-quit.patch mac,linux
 chromium chromium-mac-page-menu-without-spelling-wait.patch mac
 chromium chromium-restored-form-state-until-restored.patch
+chromium chromium-webrtc-audio-extension-renumber.patch
+chromium chromium-mac-sandbox-pipe-failure.patch mac
+chromium chromium-back-to-opener-deferred-activation.patch
+chromium chromium-web-request-auth-headers.patch
+chromium chromium-linux-file-picker-window-size.patch linux
 
 layer engine/chromium
 layer engine/core mac

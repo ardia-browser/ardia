@@ -5,6 +5,8 @@ use state::model::Orientation;
 use state::windows::Popover;
 use state::{Action, NewTab, TabId};
 
+use super::command_menus::pick_command;
+use super::extension_popup_focus::{popup, show_popup};
 use super::support::{
     Browser, activate, advance_frames as frames, outlast_page_focus_wait, page_holds_focus,
     send_and_park as send,
@@ -219,6 +221,49 @@ fn a_popover_opened_during_the_delay_keeps_the_page_from_being_refocused(cx: &mu
     );
 }
 
+type Act = fn(&Browser, &mut TestAppContext);
+
+#[gpui::test]
+fn a_page_handed_the_keyboard_back_after_a_commit_is_asked_once(cx: &mut TestAppContext) {
+    let covers: [(&str, Act, Act); 3] = [
+        (
+            "command bar",
+            |browser, cx| browser.keys(cx, "cmd-l"),
+            |browser, cx| send(browser, cx, Msg::CloseOverlays),
+        ),
+        (
+            "extension popup",
+            |browser, cx| show_popup(browser, cx, Some(popup(true))),
+            |browser, cx| show_popup(browser, cx, None),
+        ),
+        (
+            "Downloads panel closed by leaving the window",
+            |browser, cx| browser.set_popover(cx, Some(Popover::Downloads)),
+            |browser, cx| {
+                deactivate(browser, cx);
+                activate(cx, browser.handle.into());
+            },
+        ),
+    ];
+    for (cover, open, close) in covers {
+        let (browser, tab) = shown_page(cx);
+        let asks = asks_after_commit_while(&browser, cx, &tab, |browser, cx| {
+            open(browser, cx);
+            browser.redraw(cx);
+        });
+        assert!(asks.is_empty(), "{cover}: it keeps the keyboard: {asks:?}");
+        let before = browser.host.page_focus_asks().len();
+        close(&browser, cx);
+        frames(&browser, cx, 8);
+        assert!(page_holds_focus(&browser, cx, &tab), "{cover}");
+        assert_eq!(
+            browser.host.page_focus_asks().split_off(before),
+            vec![tab],
+            "{cover}"
+        );
+    }
+}
+
 #[gpui::test]
 fn a_context_menu_opened_during_the_delay_keeps_the_page_from_being_refocused(
     cx: &mut TestAppContext,
@@ -332,6 +377,27 @@ fn an_app_menu_dismissed_with_escape_retries_commit_focus(cx: &mut TestAppContex
         vec![tab],
         "closing the app menu restores GPUI focus to the page and retries commit focus"
     );
+}
+
+#[gpui::test]
+fn a_bar_commands_menu_gives_the_page_the_keys_back(cx: &mut TestAppContext) {
+    let (browser, tab) = shown_page(cx);
+    for outside in [false, true] {
+        pick_command(&browser, cx, "Split View with Tab…");
+        assert!(browser.view(cx, |view| view.ui().menu.is_some()));
+        assert!(!page_holds_focus(&browser, cx, &tab));
+        if outside {
+            browser.click_at(cx, point(px(900.), px(700.)));
+        } else {
+            browser.keys(cx, "escape");
+        }
+        frames(&browser, cx, 4);
+        assert!(browser.view(cx, |view| view.ui().menu.is_none()));
+        assert!(
+            page_holds_focus(&browser, cx, &tab),
+            "outside press: {outside}"
+        );
+    }
 }
 
 #[gpui::test]

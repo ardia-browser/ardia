@@ -278,7 +278,10 @@ struct RenderFrameHost {
   const Page& GetPage() const { return page; }
   const GURL& GetLastCommittedURL() const { return url; }
   url::Origin GetLastCommittedOrigin() const { return url::Origin::Create(url); }
-  RenderFrameHost* GetOutermostMainFrame() { return this; }
+  RenderFrameHost* outermost = nullptr;
+  int process = 1;
+  RenderFrameHost* GetOutermostMainFrame() { return outermost ? outermost : this; }
+  int GetProcess() const { return process; }
   Profile* GetBrowserContext() { return nullptr; }
   void NewDocument() { document.InvalidateWeakPtrs(); }
   base::WeakPtrFactory<RenderFrameHost> document{this};
@@ -302,6 +305,8 @@ struct NavigationController {
 };
 struct NavigationHandle {
   bool primary=true,same=false,committed=false; int64_t id=1;
+  RenderFrameHost* frame=nullptr;
+  RenderFrameHost* GetRenderFrameHost() const { return frame; }
   bool IsInPrimaryMainFrame() const { return primary; }
   bool IsSameDocument() const { return same; }
   bool HasCommitted() const { return committed; }

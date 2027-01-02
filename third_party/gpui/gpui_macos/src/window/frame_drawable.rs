@@ -22,15 +22,11 @@ use std::{
     time::Instant,
 };
 
-pub(super) use gpui_apple::drawable::Drawable;
+pub(super) use gpui_apple::{drawable::Drawable, metal_renderer::FrameTarget};
 
-/// What a frame drawn outside a display link's update draws into.
 pub(super) enum FrameDrawable {
-    /// A display link supplies the drawable, or the renderer has no layer.
     Supplied,
-    /// A drawable taken from the layer with the lock released.
-    Acquired(Drawable),
-    /// The layer had no drawable to give.
+    Acquired(FrameTarget),
     Unavailable,
 }
 
@@ -333,16 +329,47 @@ impl Acquisition {
     }
 }
 
+fn chrome_frame_target(state: &MacWindowState, live: bool) -> Option<FrameTarget> {
+    (!live && state.pending_drawable_size.is_none() && !state.drawable_parking.is_parked())
+        .then(|| state.renderer.chrome_frame_target())
+        .flatten()
+}
+
+fn should_prefetch_layer(
+    display_link_attached: bool,
+    deferred_presents: usize,
+    has_chrome_target: bool,
+    retiring_link: bool,
+) -> bool {
+    !display_link_attached
+        && deferred_presents < MAX_DEFERRED_DRAWABLES
+        && !has_chrome_target
+        && !retiring_link
+}
+
+fn should_prefetch_startup(uses_chrome_surfaces: bool, has_chrome_target: bool) -> bool {
+    !uses_chrome_surfaces && !has_chrome_target
+}
+
 pub(super) fn prefetch(state: &MacWindowState, groups: &[gpui::CompositedGroup]) {
     if state.drawable_parking.is_parked() {
         state.drawable_acquisition.cancel_prefetch();
         state.composited_groups.cancel_prefetch();
         return;
     }
-    if !state.renderer.is_display_link_attached()
-        && state.deferred_presents.len() < MAX_DEFERRED_DRAWABLES
-        && let Some(layer) = state.renderer.layer()
-        && !is_bound_to_retiring_link(layer)
+    let layer = state.renderer.layer();
+    let retiring = layer.is_some_and(is_bound_to_retiring_link);
+    let has_chrome_target = !state.renderer.is_display_link_attached()
+        && layer.is_some()
+        && !retiring
+        && chrome_frame_target(state, state.native_window().inLiveResize()).is_some();
+    if let Some(layer) = layer
+        && should_prefetch_layer(
+            state.renderer.is_display_link_attached(),
+            state.deferred_presents.len(),
+            has_chrome_target,
+            retiring,
+        )
     {
         state.drawable_acquisition.prefetch(layer);
     } else {
@@ -361,7 +388,7 @@ pub(super) fn prefetch(state: &MacWindowState, groups: &[gpui::CompositedGroup])
 pub(super) fn immediate(
     window_state: &Mutex<MacWindowState>,
     prepare: impl FnOnce(&mut MacWindowState) -> bool,
-) -> Option<Drawable> {
+) -> Option<FrameTarget> {
     let (drawable, live) = with_unlocked(
         window_state,
         |state| {
@@ -376,10 +403,19 @@ pub(super) fn immediate(
             let acquisition = &state.drawable_acquisition;
             let live = state.native_window().inLiveResize();
             let deadline = Instant::now() + acquisition.budget.gesture_wait(live);
-            let request = acquisition.frame_request(layer);
-            Some((request, deadline, live))
+            let chrome = chrome_frame_target(state, live);
+            let request = if chrome.is_some() {
+                acquisition.cancel_prefetch();
+                None
+            } else {
+                acquisition.frame_request(layer)
+            };
+            Some((chrome, request, deadline, live))
         },
-        |(request, deadline, live)| Some((request.and_then(|r| r.drawable(deadline)), live)),
+        |(chrome, request, deadline, live)| {
+            let target = chrome.or_else(|| request?.drawable(deadline).map(FrameTarget::Drawable));
+            Some((target, live))
+        },
     )?;
     if !live && drawable.is_none() {
         notify_deferred_frame(window_state);
@@ -418,42 +454,75 @@ pub(super) enum Fetch<'a> {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FetchPlan {
+    Layer,
+    Supplied { cancel: bool },
+    Unavailable { cancel: bool },
+    Chrome,
+}
+
+fn plan_fetch(
+    display_link_attached: bool,
+    continuing_gesture: bool,
+    deferred_presents: usize,
+    in_frame_callback: bool,
+    has_layer: bool,
+    retiring_link: bool,
+    has_chrome_target: bool,
+) -> FetchPlan {
+    if display_link_attached {
+        return FetchPlan::Supplied { cancel: true };
+    }
+    if continuing_gesture {
+        return FetchPlan::Unavailable { cancel: false };
+    }
+    if deferred_presents >= MAX_DEFERRED_DRAWABLES || (in_frame_callback && deferred_presents > 0) {
+        return FetchPlan::Unavailable { cancel: true };
+    }
+    if !has_layer {
+        return FetchPlan::Supplied { cancel: true };
+    }
+    if retiring_link {
+        return FetchPlan::Unavailable { cancel: true };
+    }
+    if has_chrome_target {
+        return FetchPlan::Chrome;
+    }
+    FetchPlan::Layer
+}
+
 pub(super) fn layer_to_fetch(state: &MacWindowState) -> Fetch<'_> {
     let continuing_gesture = state.in_frame_callback
         && matches!(&state.frame_source, super::FrameSource::Metal(frames) if !frames.is_attached());
-    if state.renderer.is_display_link_attached() {
-        return Fetch::Skip {
+    let layer = state.renderer.layer();
+    let retiring = layer.is_some_and(is_bound_to_retiring_link);
+    let chrome = (!state.renderer.is_display_link_attached() && layer.is_some() && !retiring)
+        .then(|| chrome_frame_target(state, state.native_window().inLiveResize()))
+        .flatten();
+    match plan_fetch(
+        state.renderer.is_display_link_attached(),
+        continuing_gesture,
+        state.deferred_presents.len(),
+        state.in_frame_callback,
+        layer.is_some(),
+        retiring,
+        chrome.is_some(),
+    ) {
+        FetchPlan::Layer => Fetch::Layer(layer.unwrap()),
+        FetchPlan::Supplied { cancel } => Fetch::Skip {
             drawable: FrameDrawable::Supplied,
-            cancel: true,
-        };
-    }
-    if continuing_gesture {
-        return Fetch::Skip {
+            cancel,
+        },
+        FetchPlan::Unavailable { cancel } => Fetch::Skip {
             drawable: FrameDrawable::Unavailable,
-            cancel: false,
-        };
-    }
-    if state.deferred_presents.len() >= MAX_DEFERRED_DRAWABLES
-        || (state.in_frame_callback && !state.deferred_presents.is_empty())
-    {
-        return Fetch::Skip {
-            drawable: FrameDrawable::Unavailable,
+            cancel,
+        },
+        FetchPlan::Chrome => Fetch::Skip {
+            drawable: FrameDrawable::Acquired(chrome.unwrap()),
             cancel: true,
-        };
+        },
     }
-    let Some(layer) = state.renderer.layer() else {
-        return Fetch::Skip {
-            drawable: FrameDrawable::Supplied,
-            cancel: true,
-        };
-    };
-    if is_bound_to_retiring_link(layer) {
-        return Fetch::Skip {
-            drawable: FrameDrawable::Unavailable,
-            cancel: true,
-        };
-    }
-    Fetch::Layer(layer)
 }
 
 pub(super) fn next_drawable(window_state: &Mutex<MacWindowState>) -> FrameDrawable {
@@ -498,23 +567,26 @@ pub(super) fn next_drawable(window_state: &Mutex<MacWindowState>) -> FrameDrawab
         Some(drawable) => {
             if startup {
                 let state = window_state.lock();
-                if let Some(layer) = state.renderer.layer() {
+                let live = state.native_window().inLiveResize();
+                if should_prefetch_startup(
+                    state.renderer.uses_chrome_surfaces(),
+                    chrome_frame_target(&state, live).is_some(),
+                ) && let Some(layer) = state.renderer.layer()
+                {
                     state.drawable_acquisition.prefetch(layer);
                 }
             }
-            FrameDrawable::Acquired(drawable)
+            FrameDrawable::Acquired(FrameTarget::Drawable(drawable))
         }
         None => FrameDrawable::Unavailable,
     }
 }
 
-/// Draws `scene` into `drawable` the way a display link's frame would, then
-/// leaves the renderer detached again.
-pub(super) fn draw_into(renderer: &mut Renderer, drawable: Drawable, scene: &gpui::Scene) -> bool {
+pub(super) fn draw_into(renderer: &mut Renderer, target: FrameTarget, scene: &gpui::Scene) -> bool {
     renderer.set_display_link_attached(true);
-    renderer.set_frame_drawable(Some(drawable));
+    renderer.set_frame_target(Some(target));
     let drew = renderer.draw(scene).is_some();
-    renderer.set_frame_drawable(None);
+    renderer.set_frame_target(None);
     renderer.set_display_link_attached(false);
     drew
 }
@@ -860,5 +932,140 @@ mod tests {
         let state = Mutex::new(());
         let acquired: Option<()> = with_unlocked(&state, |_| None::<()>, |_| unreachable!());
         assert_eq!(acquired, None);
+    }
+
+    #[test]
+    fn chrome_surfaces_skip_layer_fetches_across_all_window_states() {
+        for display_link_attached in [false, true] {
+            for continuing_gesture in [false, true] {
+                for deferred_presents in 0..=MAX_DEFERRED_DRAWABLES {
+                    for in_frame_callback in [false, true] {
+                        for has_layer in [false, true] {
+                            for retiring_link in [false, true] {
+                                for has_chrome_target in [false, true] {
+                                    let prefetch = should_prefetch_layer(
+                                        display_link_attached,
+                                        deferred_presents,
+                                        has_chrome_target,
+                                        retiring_link,
+                                    );
+                                    if has_chrome_target {
+                                        assert!(
+                                            !prefetch,
+                                            "chrome target must never prefetch a layer drawable"
+                                        );
+                                    }
+                                    if display_link_attached
+                                        || deferred_presents >= MAX_DEFERRED_DRAWABLES
+                                        || retiring_link
+                                    {
+                                        assert!(!prefetch);
+                                    }
+                                    let plan = plan_fetch(
+                                        display_link_attached,
+                                        continuing_gesture,
+                                        deferred_presents,
+                                        in_frame_callback,
+                                        has_layer,
+                                        retiring_link,
+                                        has_chrome_target,
+                                    );
+                                    if has_chrome_target {
+                                        assert_ne!(
+                                            plan,
+                                            FetchPlan::Layer,
+                                            "chrome target must never fall through to nextDrawable()"
+                                        );
+                                    }
+                                    let expected = if display_link_attached {
+                                        FetchPlan::Supplied { cancel: true }
+                                    } else if continuing_gesture {
+                                        FetchPlan::Unavailable { cancel: false }
+                                    } else if deferred_presents >= MAX_DEFERRED_DRAWABLES
+                                        || (in_frame_callback && deferred_presents > 0)
+                                    {
+                                        FetchPlan::Unavailable { cancel: true }
+                                    } else if !has_layer {
+                                        FetchPlan::Supplied { cancel: true }
+                                    } else if retiring_link {
+                                        FetchPlan::Unavailable { cancel: true }
+                                    } else if has_chrome_target {
+                                        FetchPlan::Chrome
+                                    } else {
+                                        FetchPlan::Layer
+                                    };
+                                    assert_eq!(plan, expected);
+                                    for uses_chrome_surfaces in [false, true] {
+                                        let startup_prefetch = should_prefetch_startup(
+                                            uses_chrome_surfaces,
+                                            has_chrome_target,
+                                        );
+                                        assert_eq!(
+                                            startup_prefetch,
+                                            !uses_chrome_surfaces && !has_chrome_target
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn draw_into_chrome_target_never_calls_layer_next_drawable() {
+        use gpui::{DevicePixels, Scene, size};
+
+        let mut renderer = Renderer::new(Default::default(), false, false).unwrap();
+        let full = size(DevicePixels(37), DevicePixels(17));
+        let tiny = size(DevicePixels(1), DevicePixels(1));
+        renderer.update_drawable_size(full);
+        renderer.set_deferred_present_ready(Some(Arc::new(|| {})));
+        renderer.set_chrome_transaction(true);
+
+        let bootstrap = renderer.layer().unwrap().nextDrawable().unwrap();
+        assert!(draw_into(
+            &mut renderer,
+            FrameTarget::Drawable(bootstrap),
+            &Scene::default()
+        ));
+        if let Some(present) = renderer.take_deferred_present() {
+            present.present();
+        }
+        renderer.set_chrome_transaction(false);
+
+        let layer = renderer.layer().unwrap().retain();
+        let _exhausted_pool: Vec<_> = (0..layer.maximumDrawableCount())
+            .map(|_| layer.nextDrawable().expect("exhaust CAMetalLayer pool"))
+            .collect();
+
+        for _ in 0..5 {
+            let target = renderer.chrome_frame_target().expect("bound chrome target");
+            assert!(matches!(target, FrameTarget::Chrome(_)));
+            assert_eq!(target.size(), full);
+            assert_eq!(target.pixel_format(), layer.pixelFormat());
+            assert!(renderer.can_draw_chrome_target(&target));
+            let previous = unsafe { layer.contents() }.unwrap();
+            assert!(draw_into(&mut renderer, target, &Scene::default()));
+            assert!(!renderer.is_display_link_attached());
+            if let Some(present) = renderer.take_deferred_present() {
+                assert!(present.observable_drawable().is_none());
+                present.present();
+            }
+            let current = unsafe { layer.contents() }.unwrap();
+            assert!(!std::ptr::eq(&*previous, &*current));
+        }
+
+        let target = renderer.chrome_frame_target().expect("still bound");
+        renderer.set_drawable_size(tiny, false);
+        assert!(!renderer.can_draw_chrome_target(&target));
+        assert!(renderer.chrome_frame_target().is_none());
+        renderer.set_drawable_size(full, false);
+        assert!(renderer.can_draw_chrome_target(&target));
+        renderer.release_chrome_surfaces();
+        assert!(!renderer.can_draw_chrome_target(&target));
+        assert!(renderer.chrome_frame_target().is_none());
     }
 }

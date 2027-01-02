@@ -21,7 +21,7 @@ PartitionAllocLargeEmptySlotSpanRing,PartitionAllocLargeThreadCacheSize,Partitio
 const ENABLED_FEATURES: &str = "WebContentsDiscard,BrowserInitiatedAutomaticPictureInPicture,MacOcclusionForceShutoff,HoldCompositorWhileOccluded:hold_for/120s,V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,\
 ImprovedStartupBestEffortDelay:StartupDelayStopOnLoadingTimedOut/true,CPUMeasurementInFreezingPolicy:freezing_visible_protection_time/0s,\
 LazyKeyedServiceInstantiation,DeferSpellcheckInitialization,\
-UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust";
+UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust,OriginKeyedProcessesByDefault";
 pub const UNFOCUSED_FULL_SCREEN_REFUSAL: &str = "SuppressFullscreenFromUnfocusedView";
 pub const NATIVE_SHARE_PICKER: &str = "UseSCContentSharingPicker";
 pub const MIDDLE_CLICK_AUTOSCROLL: &str = "HeliumMiddleClickAutoscroll";
@@ -1063,6 +1063,22 @@ mod tests {
     }
 
     #[test]
+    fn mac_retries_the_network_sandbox_on_every_start() {
+        let mut hidden = hidden_test_launch();
+        hidden.extra_switches = strings(&["--disable-features=MediaRouter"]);
+        for options in [LaunchOptions::new("/tmp/x"), hidden] {
+            let args = options.to_args();
+            let persists = |entry: &String| feature_name(entry) == "PersistFailedLaunchState";
+            assert_eq!(
+                disabled_features(&args).iter().any(persists),
+                MACOS,
+                "{args:?}"
+            );
+            assert!(!enabled_features(&args).iter().any(persists), "{args:?}");
+        }
+    }
+
+    #[test]
     fn screen_sharing_uses_the_macos_picker_from_sequoia() {
         assert!(!native_share_picker_on(Some("14.7.1")));
         assert!(native_share_picker_on(Some("15.0")));
@@ -1087,6 +1103,7 @@ mod tests {
 
     mod freezing;
     mod middle_click_autoscroll;
+    mod origin_processes;
     mod renderer;
     mod rust_parsers;
 }

@@ -200,6 +200,7 @@ impl Key {
 
     fn mac_name(self) -> String {
         match self {
+            Key::Char(c) if c.to_uppercase().len() > 1 => c.into(),
             Key::Char(c) => c.to_uppercase().collect(),
             Key::Up => "↑".into(),
             Key::Down => "↓".into(),
@@ -222,7 +223,7 @@ impl Key {
     fn desktop_name(self) -> String {
         match self {
             Key::Char('+') => "Plus".into(),
-            Key::Char(c) => c.to_uppercase().collect(),
+            Key::Char(_) => self.mac_name(),
             Key::Up => "Up".into(),
             Key::Down => "Down".into(),
             Key::Left => "Left".into(),
@@ -847,6 +848,60 @@ mod tests {
         assert_eq!(glyph("⌃⇧=").format(Platform::Linux), "Super+Shift+=");
         assert_eq!(glyph("⌘+").format(Platform::Windows), "Ctrl+Plus");
         assert_eq!(glyph("⌥⌘↓").format(Platform::Mac), "⌥⌘↓");
+    }
+
+    #[test]
+    fn a_letter_without_a_one_letter_capital_keeps_its_own_name() {
+        assert_eq!(glyph("⌘ß").format(Platform::Mac), "⌘ß");
+        assert_eq!(glyph("⌘ß").format(Platform::Windows), "Ctrl+ß");
+        assert_eq!(glyph("⌘ß").format(Platform::Linux), "Ctrl+ß");
+        assert_eq!(glyph("⌘ü").format(Platform::Mac), "⌘Ü");
+    }
+
+    #[test]
+    fn shortcut_labels_keep_multi_char_capitals_and_preserve_standard_keys() {
+        let cases = [
+            ("⌘ß", "⌘ß", "Ctrl+ß", "Ctrl+ß"),
+            ("⇧⌘ß", "⇧⌘ß", "Ctrl+Shift+ß", "Ctrl+Shift+ß"),
+            ("⌃ß", "⌃ß", "Win+ß", "Super+ß"),
+            ("⌘\u{fb00}", "⌘\u{fb00}", "Ctrl+\u{fb00}", "Ctrl+\u{fb00}"),
+            ("⌘\u{fb01}", "⌘\u{fb01}", "Ctrl+\u{fb01}", "Ctrl+\u{fb01}"),
+            ("⌘\u{fb03}", "⌘\u{fb03}", "Ctrl+\u{fb03}", "Ctrl+\u{fb03}"),
+            ("⌘a", "⌘A", "Ctrl+A", "Ctrl+A"),
+            ("⌘ä", "⌘Ä", "Ctrl+Ä", "Ctrl+Ä"),
+            ("⌘ö", "⌘Ö", "Ctrl+Ö", "Ctrl+Ö"),
+            ("⌘ü", "⌘Ü", "Ctrl+Ü", "Ctrl+Ü"),
+            ("⌘+", "⌘+", "Ctrl+Plus", "Ctrl+Plus"),
+            ("⌘=", "⌘=", "Ctrl+=", "Ctrl+="),
+            ("⌘,", "⌘,", "Ctrl+,", "Ctrl+,"),
+            ("⌘§", "⌘§", "Ctrl+§", "Ctrl+§"),
+            ("⌘↑", "⌘↑", "Ctrl+Up", "Ctrl+Up"),
+            ("⌘↩", "⌘↩", "Ctrl+Enter", "Ctrl+Enter"),
+            ("⌥Space", "⌥Space", "Alt+Space", "Alt+Space"),
+            ("⇧⌘⌦", "⇧⌘⌦", "Ctrl+Shift+Del", "Ctrl+Shift+Del"),
+            ("F12", "F12", "F12", "F12"),
+        ];
+        for (input, mac, windows, linux) in cases {
+            let shortcut = glyph(input);
+            assert_eq!(shortcut.format(Platform::Mac), mac, "{input} on Mac");
+            assert_eq!(
+                shortcut.format(Platform::Windows),
+                windows,
+                "{input} on Windows"
+            );
+            assert_eq!(shortcut.format(Platform::Linux), linux, "{input} on Linux");
+        }
+        for input in ["⌘ß", "⌘\u{fb00}", "⌘\u{fb01}"] {
+            let shortcut = glyph(input);
+            for platform in [Platform::Mac, Platform::Windows, Platform::Linux] {
+                let label = shortcut.format(platform);
+                assert_eq!(
+                    Shortcut::parse_search(&label, platform),
+                    Some(shortcut),
+                    "{label} round-trip on {platform:?}"
+                );
+            }
+        }
     }
 
     #[test]

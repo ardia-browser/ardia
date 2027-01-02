@@ -149,7 +149,7 @@ test("the Mac tree is fetched only from trusted runs", () => {
 });
 
 test("only main's engine jobs publish, each in the main-only engine-publish environment", () => {
-  const PUBLISHERS = /engine\/scripts\/ci\/(publish|commit-tables)\.sh|gh release (create|upload)|scripts\/(linux\/)?publish-engine\.sh|series-base-pack\.py publish/;
+  const PUBLISHERS = /engine\/scripts\/ci\/(publish|commit-tables)\.sh|gh release (create|upload)|scripts\/(check\/|platform\/linux\/)?publish-engine\.sh|series-base-pack\.py publish/;
   let publishers = 0;
   for (const name of ENGINE) {
     const text = read(name);
@@ -170,13 +170,13 @@ test("only main's engine jobs publish, each in the main-only engine-publish envi
   assert.match(publish, /\[ "\$\{GITHUB_REF:-\}" = refs\/heads\/main \] \|\|/);
   assert.match(publish, /merge-base --is-ancestor HEAD origin\/main/);
   assert.doesNotMatch(publish, /--clobber/, "a CI publish never replaces an asset a pending table row names");
-  for (const call of publish.match(/scripts\/publish-engine\.sh"[^\n]*/g) || []) {
+  for (const call of publish.match(/scripts\/check\/publish-engine\.sh"[^\n]*/g) || []) {
     assert.match(call, /--keep-assets/, "the Mac publisher runs without replacing assets");
   }
-  assert.ok((publish.match(/scripts\/publish-engine\.sh"/g) || []).length >= 1, "the scan finds the Mac publisher call");
-  const mac = readFileSync(join(REPO, "scripts/publish-engine.sh"), "utf8");
+  assert.ok((publish.match(/scripts\/check\/publish-engine\.sh"/g) || []).length >= 1, "the scan finds the Mac publisher call");
+  const mac = readFileSync(join(REPO, "scripts/check/publish-engine.sh"), "utf8");
   assert.match(mac, /if \[ "\$keep" = 1 \]; then\n  run gh release upload "\$tag" -R "\$REPO" "\$\{assets\[@\]\}"\n/);
-  assert.doesNotMatch(readFileSync(join(REPO, "scripts/build/linux/publish_engine.py"), "utf8"), /--clobber/);
+  assert.doesNotMatch(readFileSync(join(REPO, "scripts/platform/linux/publish_engine.py"), "utf8"), /--clobber/);
 });
 
 test("Engine CI's Land App token opens the tables pull request, and can't write anything else", () => {

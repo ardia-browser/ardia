@@ -375,7 +375,7 @@ test("two libraries with the same function names stay two lines, in either order
 });
 
 test("nearest-engine recordings are never compared against exact-engine baselines", () => {
-  const script = readFileSync(new URL("../build/linux/main-thread-waits.sh", import.meta.url), "utf8");
+  const script = readFileSync(new URL("../platform/linux/main-thread-waits.sh", import.meta.url), "utf8");
   assert.match(script, /if \[\[ "\$exact" != true \]\]; then\n  echo "::notice::[^\n]*isn't compared"\n  exit "\$unwatched"/);
   assert.match(script, /^node scripts\/ci\/tripwire\.mjs unwatched "\$library" \|\| unwatched=\$\?$/m, "a call that is not watched still leaves a recording");
 });

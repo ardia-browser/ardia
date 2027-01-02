@@ -12,7 +12,7 @@ import { Ardia, Case, LONGEST_SOCKET_PATH, addFiles, changedFiles, cookieFolder,
 const USAGE = `usage: node scripts/dev/agent/kill-while-deleting.mjs --app PATH [--jobs N] [--only TEXT] [--report FILE] [--keep]
 
 Deletes made-up profiles in the real Ardia, kills Ardia with SIGKILL on the way, starts it again and looks at what is left.
-PATH is Ardia.app on a Mac, or the ardia binary of an unpacked Linux build (under xvfb-run and scripts/build/linux/keyring-session
+PATH is Ardia.app on a Mac, or the ardia binary of an unpacked Linux build (under xvfb-run and scripts/platform/linux/keyring-session
 when there is no desktop). An old Linux build that ignores the throwaway folder is refused before it starts. A build signed for distribution refuses the test hook that answers the question.
 
 Everything happens in a throwaway folder in the home folder. Ardia runs hidden, and no real profile is read or written.

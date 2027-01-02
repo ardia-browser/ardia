@@ -1,9 +1,10 @@
 import fs from "node:fs";
-import net from "node:net";
+import { connectLocal, controlPipePaths, isWindowsPipe, PipeSocket, type LocalSocket } from "../../windows-pipe.ts";
 import path from "node:path";
 import { hungUp } from "../../full-socket.ts";
 import { peerPid, peerUid } from "../../libc.ts";
-import { LINUX, uid } from "../../paths.ts";
+import { LINUX, uid, WINDOWS } from "../../paths.ts";
+import { servedByPid } from "../../pid-namespace.ts";
 import { appSocket, socketOrder } from "../../socket-folder.ts";
 
 export const ANNOUNCE_TIMEOUT = 1.0;
@@ -94,6 +95,7 @@ export function wire(caller: Caller): Record<string, string> {
 export function announcePaths(controlFile: string, linux: boolean = LINUX, namedRoot?: string): readonly [string, ...string[]] {
   const folder = path.dirname(controlFile);
   const root = namedRoot ?? (linux && path.basename(folder) !== "Chromium" ? folder : path.dirname(folder));
+  if (WINDOWS) return controlPipePaths(root);
   const beside = path.join(root, SOCKET_FILE);
   const app = namedRoot === undefined ? appSocket(root, linux) : undefined;
   return app === undefined ? [beside] : socketOrder([app, beside]);
@@ -108,6 +110,7 @@ export function pairedSocket(endpoint: { readonly source: string; readonly contr
 }
 
 function usableSocket(file: string): boolean {
+  if (isWindowsPipe(file)) return true;
   if (Buffer.byteLength(file) > SUN_PATH_MAX) return false;
   try {
     const info = fs.lstatSync(file);
@@ -119,7 +122,8 @@ function usableSocket(file: string): boolean {
 
 export type Server = "expected" | "gone" | "another user" | "another process";
 
-export function servedBy(socket: net.Socket, pid: number | null): Server {
+export function servedBy(socket: LocalSocket, pid: number | null): Server {
+  if (socket instanceof PipeSocket) return pid === null || socket.serverPid === pid ? "expected" : "another process";
   const fd = (socket as unknown as { _handle?: { fd?: unknown } })._handle?.fd;
   if (typeof fd !== "number") return "another user";
   try {
@@ -129,7 +133,7 @@ export function servedBy(socket: net.Socket, pid: number | null): Server {
   }
   if (pid === null) return "expected";
   try {
-    return peerPid(fd) === pid ? "expected" : "another process";
+    return servedByPid(peerPid(fd), pid) ? "expected" : "another process";
   } catch (error) {
     return hungUp(error) ? "gone" : "another process";
   }
@@ -138,7 +142,7 @@ export function servedBy(socket: net.Socket, pid: number | null): Server {
 export function announce(file: string, caller: Caller, pid: number | null, timeout = ANNOUNCE_TIMEOUT, signal: AbortSignal | null = null): Promise<boolean> {
   if (signal?.aborted || !usableSocket(file)) return Promise.resolve(false);
   return new Promise<boolean>((resolve) => {
-    const socket = net.connect(file);
+    const socket = connectLocal(file);
     let buffer = "";
     let stage = 0;
     const finish = (handshaken: boolean) => {

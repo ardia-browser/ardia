@@ -1,17 +1,17 @@
 # GPUI fast checks
 
-Three layers find slow or broken GPUI code without running the app or the test suites. `scripts/build/check-fast.sh` runs
+Three layers find slow or broken GPUI code without running the app or the test suites. `scripts/platform/check-fast.sh` runs
 the first two in about a minute on a warm target dir; the third runs inside debug builds.
 
 ```sh
-scripts/build/check-fast.sh              # pattern rules, render reach, clippy, rustfmt on files changed since the last run
-scripts/build/check-fast.sh --no-clippy  # the pattern layers only (a few seconds)
-scripts/build/check-fast.sh --all-files  # rustfmt every .rs file under crates/ and third_party/, not only changed ones
+scripts/platform/check-fast.sh              # pattern rules, render reach, clippy, rustfmt on files changed since the last run
+scripts/platform/check-fast.sh --no-clippy  # the pattern layers only (a few seconds)
+scripts/platform/check-fast.sh --all-files  # rustfmt every .rs file under crates/ and third_party/, not only changed ones
 tools/checks/lint-patterns.sh           # the ast-grep rules alone, after their own snippet tests
 node tools/checks/lint-render-reach.mjs # main-thread code that can reach a blocking call
 ```
 
-The final merge check runs `scripts/build/check-fast.sh` before the tests. Every PR runs the pattern rules too: `scripts/check.sh lint` (`tools/checks/lint-patterns.sh --test`) is a step of the GPUI crates job, so an error-level finding fails CI.
+The final merge check runs `scripts/platform/check-fast.sh` before the tests. Every PR runs the pattern rules too: `scripts/check/check.sh lint` (`tools/checks/lint-patterns.sh --test`) is a step of the GPUI crates job, so an error-level finding fails CI.
 
 ## Setup
 
@@ -52,6 +52,8 @@ scripts unless noted. Errors fail the check; warnings are printed.
 | `readdir-without-errno-check` | error | `libc::readdir` without `clear_errno()` right before it and `last_os_error()` first thing in the `if entry.is_null()` branch right after it: it returns NULL for a failed read and for the end of the folder, so a failure passes for a short listing; use `fs::atomic::read_dir_names` |
 | `no-proc-read-to-string` | error | `read_to_string("/proc/..")`: a process name that isn't UTF-8 fails the whole read; use `crate::posix::read_lossy` |
 | `no-pointer-address-map-key` | error | a pointer cast to `usize` or read with `.addr()` used as a map key in `crates/` or `third_party/gpui`, directly or through a `let` in the same block: a freed object's address comes back for a new one |
+| `wide-pointer-to-data-bytes` | error | `msg_send![data, bytes]` received as a pointer to anything wider than a byte: `NSData` promises no alignment, so the read is undefined behavior; read numbers from a `&[u8]` (#15944) |
+| `byte-copy-from-field-reference` | error | `ptr::copy*`, `copy_to*` or `copy_from*` whose source is a pointer to one field (`ptr::from_ref(&quad.bounds).cast::<u8>()`) and whose count isn't a literal `1`: that pointer may only read the field, so a copy that runs into the next one is undefined behavior; start from the whole struct and add `offset_of!` (#15943) |
 | `unsafe-clamp-bound` | error | `.clamp(min, a + w - b)` with a computed `min` and no `.max(min)` floor: the bound can round an ulp below `min` and panic |
 | `lock-held-across-self-call` | error | `if let` / `while let` / `match` / `for` on `x.lock()` whose body locks it again, calls `x.method()` or runs a callback taken from it: the guard lives through the body |
 | `ambient-loop-frame-request` | error | a loop that never ends on its own asking for frames itself (a `::Frame` wake arm or a repeating phase calling `request_animation_frame()`, or `Animation::new(..)…repeat()` / `repeat_synced()` without `with_max_fps` anywhere in the chain); route it through `primitives::ambient::looping` in an `ambient::isolated` view |
@@ -75,8 +77,8 @@ Rules from the GPUI agent skills (https://github.com/cnwzhu/gpui-skills), each t
 | `string-churn-in-render` | warning | elements, code-quality: `.child(x.to_string())` in render instead of `SharedString` |
 
 Skill guidelines left out, because they conflict with our rules or can't be checked from syntax: avoiding `mod.rs`
-files (our crates use them), "comment only the why" (no comments at all here), the spacing scale `p_1()`/`p_2()` (Dia's
-measured pixel values win), doc comments on actions (no comments), `let _ =` on every fallible call (we discard
+files (our crates use them), "comment only the why" (no comments at all here), the spacing scale `p_1()`/`p_2()` (use
+Ardia's layout values), doc comments on actions (no comments), `let _ =` on every fallible call (we discard
 channel-send results on purpose), `WeakEntity` for back-references and safe indexing (need types; clippy's
 `indexing_slicing` is far too noisy here), focus tracking for key handlers (a focused child satisfies it, which syntax
 can't see), `use gpui::*`, `.when()` over `if`, and the `-q`/`./script/clippy` build habits.
@@ -107,7 +109,7 @@ entity or task that owns it. Only an id generator, a cache keyed by its inputs, 
 
 `tools/checks/lint-render-reach.mjs` finds file, keychain, network and other blocking calls that main-thread code can reach.
 It starts from main-thread functions, follows their calls through every crate under `crates/` to any depth, and prints
-the full call chain. `scripts/check.sh lint` runs it in CI, so a new one fails the GPUI lint job.
+the full call chain. `scripts/check/check.sh lint` runs it in CI, so a new one fails the GPUI lint job.
 
 **Where it starts.** `render`, `render_root` and `open_*window*` functions, functions that take `&mut App`, `&mut Window`
 or `&mut Context<..>`, every method in `coordinator/ui_host.rs`, and every `AppCoordinator` method, except one that is
@@ -218,7 +220,7 @@ copy of the profile that lags (never the live one) to see which interaction and 
 
 ## Native quit questions on macOS
 
-`scripts/check.sh dialogs` runs `cargo test --locked -p app -p test-features --test macos_harnesses -- quit_question_attached` on macOS.
+`scripts/check/check.sh dialogs` runs `cargo test --locked -p app -p test-features --test macos_harnesses -- quit_question_attached` on macOS.
 It uses an attached GPUI application, the real AppKit quit warning and the coordinator's engine-event pump.
 It waits for the native window and its Quit and suppression controls, then ends that quit with
 `terminateUnanswered` from a native timer that also runs the shell pump. The alert must become invisible without an answer.

@@ -6,7 +6,7 @@ plugins {
 
 val coreProperties = Properties().apply { file("core.properties").inputStream().use(::load) }
 val repoRoot: File = projectDir.resolve("../../..").canonicalFile
-val coreScript: File = repoRoot.resolve("scripts/mobile/build-android-core.sh")
+val coreScript: File = repoRoot.resolve("scripts/platform/mobile/build-android-core.sh")
 val coreDir: File = projectDir.resolve("core")
 val coreAbis: List<String> = ((findProperty("ardia.core.abis") as String?) ?: coreProperties.getProperty("abis"))
     .split(',')

@@ -14,6 +14,7 @@ enum class ProviderType {
 };
 }
 struct ContentSettingPatternSource {
+  ContentSetting GetContentSetting() const { return setting; }
   ContentSettingsPattern primary_pattern;
   ContentSettingsPattern secondary_pattern;
   content_settings::mojom::ProviderType source = content_settings::mojom::ProviderType::kPrefProvider;

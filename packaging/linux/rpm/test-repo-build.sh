@@ -2,7 +2,7 @@
 set -euo pipefail
 usage='usage: packaging/linux/rpm/test-repo-build.sh <new .rpm> <older .rpm> <out dir>
 
-Builds what scripts/linux/rpm-install-test.sh serves, the way the release signs
+Builds what scripts/platform/linux/rpm-install-test.sh serves, the way the release signs
 it: two throwaway signing keys (new-signing-key.sh), the older and the new .rpm
 signed with the first (sign-release.sh), and three versions of the repository
 for the new one, each with its latest file naming the release it sits on:

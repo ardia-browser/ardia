@@ -50,7 +50,7 @@ impl BaseIndex {
             .get(ANCHOR)
             .filter(|sym| sym.kind == SymKind::Text)
             .map(|sym| sym.unslid_addr)
-            .ok_or_else(|| anyhow!("the binary has no {ANCHOR}; build it with scripts/build/dev-hot so GPUI's hot reload is linked in"))?;
+            .ok_or_else(|| anyhow!("the binary has no {ANCHOR}; build it with scripts/platform/dev-hot so GPUI's hot reload is linked in"))?;
         Ok(Self {
             syms,
             anchor_addr,

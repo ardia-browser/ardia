@@ -20,7 +20,7 @@ from unittest import mock
 import xml.etree.ElementTree as ElementTree
 
 REPO = pathlib.Path(__file__).resolve().parents[4]
-LINUX = REPO / 'scripts/build/linux'
+LINUX = REPO / 'scripts/platform/linux'
 PACKAGING = REPO / 'packaging/linux'
 ARCH = PACKAGING / 'arch'
 ELF = pathlib.Path(shutil.which('true') or '/usr/bin/true')
@@ -893,6 +893,12 @@ class FlatpakTests(unittest.TestCase):
                 result = run(sys.executable, '-IBc', code, formats.__file__, builder)
                 self.assertEqual(result.stdout, 'waiting\ninterrupted\n', result.stderr)
                 self.assertNotIn('finished', result.stderr)
+
+    def test_a_builder_child_that_is_a_zombie_or_being_reaped_no_longer_runs(self):
+        for state, running in (('Z', False), ('X', False), ('x', False), ('R', True), ('S', True), ('D', True)):
+            with self.subTest(state=state), \
+                 mock.patch.object(formats.pathlib.Path, 'read_text', return_value=f'42 (Z) Z name) {state} 1 42 42'):
+                self.assertEqual(formats.process_running(42), running)
 
     @unittest.skipUnless(pathlib.Path('/proc/self/stat').exists(), 'needs /proc')
     def test_stopping_a_wrapped_builder_stops_the_child_its_wrapper_does_not_signal(self):

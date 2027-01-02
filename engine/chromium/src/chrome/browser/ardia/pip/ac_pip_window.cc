@@ -439,6 +439,11 @@ void ArdiaVideoOverlayWindow::ShowInactive() {
   ResetArdiaPictureInPictureFade(GetNativeWindow());
   SetVisibilityChangedAnimationsEnabled(false);
   SetOpacity(1.0f);
+#if BUILDFLAG(IS_MAC)
+  if (!views::Widget::IsVisible()) {
+    views::Widget::SetVisibleOnAllWorkspaces(true);
+  }
+#endif
   views::Widget::ShowInactive();
   VideoOverlayWindowViews::ShowInactive();
   if (fade_animator_) {
@@ -468,7 +473,7 @@ void ArdiaVideoOverlayWindow::Hide() {
     }
   } else {
     ac_hide_timer_.Stop();
-    views::Widget::Hide();
+    FinishHide();
   }
   MaybeUnregisterFrameSinkHierarchy();
   PictureInPictureWindowManager::GetInstance()->OnPictureInPictureWindowHidden(
@@ -476,6 +481,9 @@ void ArdiaVideoOverlayWindow::Hide() {
 }
 
 void ArdiaVideoOverlayWindow::FinishHide() {
+#if BUILDFLAG(IS_MAC)
+  views::Widget::SetVisibleOnAllWorkspaces(false);
+#endif
   views::Widget::Hide();
 }
 
@@ -584,7 +592,9 @@ void ArdiaVideoOverlayWindow::SavePendingBounds() {
   }
 }
 
+#if !BUILDFLAG(IS_LINUX)
 std::unique_ptr<VideoOverlayWindowViews> NewArdiaVideoOverlayWindow(
     content::VideoPictureInPictureWindowController* controller) {
   return std::make_unique<ArdiaVideoOverlayWindow>(controller);
 }
+#endif

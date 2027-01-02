@@ -22,9 +22,9 @@ use crate::site::model::{
     PermissionAsk, PopupsAnswer, SiteAnswer, SitePage, VerificationAsk,
 };
 use crate::site::parts::{
-    self, BLOCKED_POPUPS_WIDTH, Click, DEVICE_CHOOSER_WIDTH, ENGINE_OFFER_WIDTH,
-    EXTERNAL_APP_WIDTH, PERMISSION_WIDTH, PanelRow, PromptBody, UNAVAILABLE_OPACITY, check_row,
-    panel_separator, pill, prompt_body, prompt_popover, sym, sym_weight, well,
+    self, Click, DEVICE_CHOOSER_WIDTH, ENGINE_OFFER_WIDTH, EXTERNAL_APP_WIDTH, PERMISSION_WIDTH,
+    PanelRow, PromptBody, UNAVAILABLE_OPACITY, check_row, panel_separator, pill, prompt_body,
+    prompt_popover, sym, sym_weight, well,
 };
 use crate::site::{PageAnchor, PageSurface, SiteMsg, SiteUi, page_surface_left};
 use crate::window::chrome::Chrome;
@@ -65,7 +65,7 @@ impl PromptPlace {
         (left, self.top_for(left, width))
     }
 
-    fn fit(&self, width: f32) -> f32 {
+    pub(crate) fn fit(&self, width: f32) -> f32 {
         width.min((self.page.w - 2.0 * crate::site::PAGE_MARGIN).max(0.0))
     }
 
@@ -209,11 +209,11 @@ pub fn password_prompt(
             None,
             choices
                 .iter()
-                .enumerate()
-                .map(|(index, name)| {
+                .zip(crate::primitives::row_keys::row_keys(choices))
+                .map(|(name, choice)| {
                     let selected = *name == username;
                     PanelRow::new(
-                        format!("password-choice:{index}"),
+                        format!("password-choice:{choice}"),
                         if name.is_empty() {
                             "No username".to_owned()
                         } else {
@@ -710,6 +710,7 @@ pub fn engine_offer_prompt(
 pub fn blocked_popups_prompt(
     c: &Chrome,
     place: crate::site::seat::PanelPlace,
+    width: f32,
     tab: &TabId,
     popups: &[BlockedPopupItem],
 ) -> Option<AnyElement> {
@@ -760,14 +761,15 @@ pub fn blocked_popups_prompt(
             .child(format!("and {} more", popups.len() - 5))
             .into_any_element()
     });
-    let content = div()
+    let content = place
+        .scroller("blocked-popups-content")
         .pb(px(panel::LIST_PADDING))
         .child(body)
         .child(panel_separator(c))
         .children(rows)
         .children(more)
         .into_any_element();
-    let popover = prompt_popover(c, "blocked-popups", BLOCKED_POPUPS_WIDTH, content, None);
+    let popover = prompt_popover(c, "blocked-popups", width, content, None);
     let card = crate::primitives::appear::rise(
         gpui::ElementId::Name(format!("popups:{}", first.id).into()),
         popover,
@@ -853,10 +855,10 @@ pub fn device_chooser(
     let p = c.p;
     let key = format!("device:{}", chooser.id);
     ui.note_visible(&key);
-    let selected = ui.device_selected(chooser.id);
+    let selected = ui.device_selected(chooser);
     let scanning = chooser.both_buttons_enabled;
     let blocked = chooser.adapter_off || chooser.unauthorized;
-    let valid = scanning || selected.is_some_and(|i| i < chooser.options.len());
+    let valid = scanning || selected.is_some();
     let choose = |index: Option<usize>| -> Vec<Msg> {
         if scanning {
             return vec![answer(
@@ -900,11 +902,10 @@ pub fn device_chooser(
     } else if scanning {
         Vec::new()
     } else {
-        let rows: Vec<AnyElement> = chooser
-            .options
-            .iter()
-            .enumerate()
-            .map(|(index, option)| {
+        let rows: Vec<AnyElement> = (0..)
+            .zip(&chooser.options)
+            .zip(chooser.option_keys())
+            .map(|((index, option), device)| {
                 let is_selected = selected == Some(index);
                 let detail = if option.connected {
                     Some("Connected")
@@ -913,13 +914,13 @@ pub fn device_chooser(
                 } else {
                     None
                 };
-                let mut row = PanelRow::new(format!("device:{index}"), option.name.clone())
+                let mut row = PanelRow::new(format!("device:{device}"), option.name.clone())
                     .selected(is_selected)
                     .on_click(parts::emit_click(
                         c,
                         vec![Msg::Site(SiteMsg::SelectDevice {
                             chooser: chooser.id,
-                            index,
+                            device,
                         })],
                     ))
                     .on_double_click(guarded(c, &key, choose(Some(index))));

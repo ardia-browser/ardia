@@ -8,6 +8,7 @@ use gpui::{
 use serde_json::json;
 use shell::{NativeWidget, WidgetContext};
 
+use crate::primitives::row_keys::row_keys;
 use crate::scale::points;
 use crate::sidebar::{hover_card, peek_backdrop};
 use crate::window::chrome::{CardPage, TabHoverCard};
@@ -124,13 +125,15 @@ impl NativeWidget for TabHoverCardWidget {
             &look.p,
         );
         let listens = cx.emitter.listens("action");
-        let actions: Vec<AnyElement> = CardAction::all(cx.props)
+        let actions = CardAction::all(cx.props);
+        let ids: Vec<String> = actions.iter().map(|action| action.id.to_string()).collect();
+        let actions: Vec<AnyElement> = actions
             .into_iter()
-            .enumerate()
-            .map(|(at, action)| {
+            .zip(row_keys(&ids))
+            .map(|(action, key)| {
                 let emitter = cx.emitter.clone();
                 let tile = hover_card::action_face(
-                    named(&cx.id, &format!("action-{at}")),
+                    named(&cx.id, &format!("action-{key}")),
                     &look.p,
                     action.label,
                 )

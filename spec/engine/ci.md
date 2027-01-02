@@ -122,7 +122,7 @@ another branch's overlay, and after main moves the branch starts again from main
 ## Release-eligible engines
 
 Releases never build an engine: they fetch the prebuilt the engine table pins for their key. Only main publishes one
-(Engine CI's `main-tree` and `main-mac` in the `engine-publish` environment, or `scripts/publish-engine.sh` from
+(Engine CI's `main-tree` and `main-mac` in the `engine-publish` environment, or `scripts/check/publish-engine.sh` from
 `origin/main`), and only main adds table rows. Pull request engines live in the private `ardia-browser/engines` repo
 as `ci-pr-<n>-<run>` and never reach the tables. The release's "The engine is release-eligible" step
 (`engine/scripts/ci/release-eligible.sh`) refuses an adopted engine, a `ci-*` version, and an engine whose recorded
@@ -148,8 +148,8 @@ checkout's macOS engine key.
   other: up to 3 on Linux and Windows, which resume from the disk, and up to 4 on the Mac, which resume from the saved
   cache parts. Run it after a Chromium or Helium move or a change to another seed input, a tripwire failure (with `fresh` for Linux and Windows) or an
   interrupted main build.
-- **Main publishes.** For macOS and Linux, main publishes to the `engine-<key12>` prerelease as `scripts/publish-engine.sh`
-  and `scripts/build/linux/publish-engine.sh` do, and the `tables` job opens one pull request, with its issue, that adds the
+- **Main publishes.** For macOS and Linux, main publishes to the `engine-<key12>` prerelease as `scripts/check/publish-engine.sh`
+  and `scripts/platform/linux/publish-engine.sh` do, and the `tables` job opens one pull request, with its issue, that adds the
   rows to `prebuilt-engines*.tsv`. Every macOS or Linux CPU of one key shares that release under asset names of its
   own, and each CPU has its own table: `prebuilt-engines.tsv` (`ArdiaCore-<key12>.tar.xz`, arm64),
   `prebuilt-engines-mac-x64.tsv` (`ArdiaCore-<key12>-mac-x64.tar.xz`), `prebuilt-engines-linux.tsv`
@@ -159,7 +159,7 @@ checkout's macOS engine key.
   `engine/windows/prebuilt.json` to pin them (`windows_pin.py`).
   - The CPUs of one key race to create their shared release. Whoever creates it tags the commit that built its engine
     (`--target`, never main's moving tip), and every publisher uploads only after checking the tag's commit has the same
-    engine key (`engine_tag_has_key` in `scripts/lib/releases.sh`, `check_tag` in `scripts/build/linux/publish_engine.py`).
+    engine key (`engine_tag_has_key` in `scripts/lib/releases.sh`, `check_tag` in `scripts/platform/linux/publish_engine.py`).
   - The Linux publisher checks the CPU of every ELF file it packs, `chrome_sandbox` included, not only the ones it strips.
   - That PR is opened with `GITHUB_TOKEN`, so its checks don't start by themselves: close and reopen it, or push to it.
   - Main's builds and publishing run on their own when the repository variable `ENGINE_MAIN_PUBLISH` is `true`, without

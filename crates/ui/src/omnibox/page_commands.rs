@@ -12,14 +12,12 @@ impl CommandPanel {
         window: &WindowId,
     ) -> Vec<Arc<PreparedAction>> {
         let own = Some(window).filter(|id| state.window(id.as_str()).is_some());
-        let actions = self.actions.iter();
-        match own.or(self.action_window.as_ref()) {
-            Some(window) => actions
-                .filter(|p| runs_in(state, window, &p.action().id))
-                .cloned()
-                .collect(),
-            None => actions.cloned().collect(),
-        }
+        let window = own.or(self.action_window.as_ref()).unwrap_or(window);
+        self.actions
+            .iter()
+            .filter(|p| runs_in(state, window, &p.action().id))
+            .cloned()
+            .collect()
     }
 }
 
@@ -59,6 +57,11 @@ fn runs_in(state: &BrowserState, window: &WindowId, id: &str) -> bool {
         return true;
     };
     let window = window.as_str();
+    if command == Command::ReplacePinnedUrl {
+        return state
+            .active_tab(window)
+            .is_some_and(|tab| state::actions::can_replace_pinned_url(state, tab));
+    }
     let copies_selected_tabs = matches!(command, Command::CopyUrl | Command::CopyUrlAsMarkdown)
         && state.shown_peek(window).is_none()
         && state.window(window).is_some_and(|shown| {

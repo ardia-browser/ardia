@@ -14,7 +14,7 @@ import appThreadTests from "./app-thread-tests.json" with { type: "json" };
 import "../../scripts/lib/scratch-git.mjs";
 import {
   app, block, counted, engine, files, functionBody, maskLiterals, matches, production, quoted,
-  read, readCache, readCode, root, rust, rustFnQualifiers, rustFns, state, sync, telemetry, testModule, ui, wallClock, webkit,
+  read, readCache, readCode, root, rust, rustFnQualifiers, rustFns, state, sync, telemetry, testModule, trackedFiles, ui, wallClock, webkit,
   withoutComments,
 } from "../../scripts/lib/gpui-source.mjs";
 import { checkRustStructure, closingBrace, outOfLineTestRoots, overOnMain, structBodyStart, topLevelArgs } from "../../scripts/lib/rust-structure.mjs";
@@ -216,11 +216,13 @@ test("a Windows window the app dropped reports no hover, exit, popup input or hi
 
 test("every app update asks again for a frame a window still owes, so scrolls and pinches wake a window whose request was lost (#12020)", () => {
   const app = "third_party/gpui/gpui/src/app.rs";
-  const flush = rustFns(withoutComments(read(app))).find((fn) => fn.name === "flush_effects")?.body ?? "";
+  const fns = rustFns(withoutComments(read(app)));
+  const body = (name) => fns.find((fn) => fn.name === name)?.body ?? "";
+  assert.match(body("flush_effects"), /\.run_effects\(\);/, `${app}: flush_effects runs run_effects`);
   assert.match(
-    flush,
+    body("run_effects"),
     /if window\.invalidator\.is_dirty\(\)\s*\|\| window\.needs_present\.get\(\)\s*\|\| !window\.next_frame_callbacks\.borrow\(\)\.is_empty\(\)\s*\{\s*window\.platform_window\.schedule_frame\(\);/,
-    `${app}: flush_effects schedules a frame for every window that is dirty, holds an unshown frame or has next-frame callbacks`,
+    `${app}: run_effects schedules a frame for every window that is dirty, holds an unshown frame or has next-frame callbacks`,
   );
 });
 
@@ -705,6 +707,7 @@ test("engine callbacks never give up on a busy bridge: no try_lock, and the read
   const deferring = tryLocks.find(({ key }) => key === `${app}/policy.rs:escape_closes_little_ardia`).body;
   assert.match(deferring, /let Some\(bridge\) = self\.bridge\.try_lock\(\) else \{\s*self\.post\(/, "a busy bridge must defer Little Ardia's Escape to the pump, never drop or block on it");
   assert.match(deferring, /little_ardia_ask_waits\(&bridge, /, "Little Ardia's Escape reads the ask from the guard its probe holds, so nothing between the probe and the read can block it");
+  assert.match(deferring, /\} else \{[^}]*crate::bridge_busy::little_ardia_escape_skipped\(&window, /, "an Escape taken on a busy bridge that then does nothing must be counted and logged as 'engine callback skipped: bridge busy'");
   const askWaits = block(policy, /(fn little_ardia_ask_waits\([\s\S]*?\n\}\n)/, "little_ardia_ask_waits");
   for (const body of [deferring.replace(/self\.post\(move \|coordinator\| \{[\s\S]*?\n            \}\);/, ""), askWaits]) {
     assert.doesNotMatch(body, /\.lock\(\)|prompt_waits_on_screen|site_page\(/, "the Escape callback takes no blocking bridge read; only the job it posts to the pump may");
@@ -1107,7 +1110,7 @@ test("macOS chrome moves only with its rendered scene and ready drawable", () =>
   }
   assert.doesNotMatch(body(metal, "draw"), /restore_queues|setContents/, "direct submits must never expose the previous queue");
   assert.doesNotMatch(body(metal, "set_purgeable_volatile"), /restore_queues/, "idle parking must retain the visible IOSurface");
-  assert.match(body(metal, "set_drawable_size"), /if clear_layers && self\.is_apple_gpu \{\s*self\.chrome_surfaces\.drop_spares\(\);\s*\} else if clear_layers \{\s*self\.release_chrome_surfaces\(\);\s*\}\s*self\.set_purgeable_volatile\(\)/);
+  assert.match(body(metal, "set_drawable_size"), /if clear_layers && !self\.is_apple_gpu \{\s*self\.release_chrome_surfaces\(\);\s*\} else \{\s*self\.chrome_surfaces\.drop_spares\(\);\s*\}\s*self\.set_purgeable_volatile\(\)/);
   assert.equal(production(read(metal)).match(/\.restore_queues\(\)/g).length, 1, "only a frame that is ready goes back to the queue");
   assert.equal(production(read(metal)).match(/\.leave_with_the_next_frame\(\)/g)?.length, 1, "only explicit release may leave chrome surfaces, since a settled window can flash the saved queue (#18760)");
   assert.match(body(metal, "release_chrome_surfaces"), /leave_with_the_next_frame\(\);\s*self\.sync_transaction_mode\(\);/, "letting go keeps the current picture until the next frame (#16851)");
@@ -1115,7 +1118,7 @@ test("macOS chrome moves only with its rendered scene and ready drawable", () =>
   assert.doesNotMatch(body(metal, "drop_spares"), /restore_queues|setContents/, "a hidden window must keep its current chrome, not the queue's old picture (#14235)");
   assert.match(body(metal, "observable_drawable"), /TransactionFrame::Chrome\(_\) => None/);
   assert.match(production(read(metal)), /\(!self\.uses_chrome_surfaces\(\)\)\.then_some\(drawable\)/);
-  assert.match(body(metal, "draw"), /self\.observe_display_time\(&drawable\)/);
+  assert.match(body(metal, "draw"), /self\.observe_display_time\(drawable\)/);
   assert.match(body(metal, "draw"), /command_buffer\.addCompletedHandler\(RcBlock::as_ptr\(&self\.failed_frame_observer\)\);[\s\S]*?if transactional \{[\s\S]*?submit\(&command_buffer\);/, "every window frame reports a GPU failure, however it is presented (#10244)");
   assert.match(body(metal, "observe_display_time"), /self\.observable_drawable\(drawable\)[\s\S]*?submitted\.set\(observed\.map\([\s\S]*?if let Some\(drawable\) = observed \{\s*unsafe \{ drawable\.addPresentedHandler/);
   assert.match(present, /this\.renderer\.observable_drawable\(drawable\)[\s\S]*?frames\.watch_gesture_display\(drawable\)[\s\S]*?log\.watch\(drawable,/);
@@ -3898,22 +3901,26 @@ function guardsMadeTooEarlyIn(files) {
     cleaned.flatMap(({ path, code }) => guardNames(code).map((name) => ({ crate: crateOf(path), name, defined: definesType(code, name) }))),
     ({ crate }) => crate,
   );
-  return cleaned.filter(({ text }) => /\bthen_some\s*\(\s*(?:\w+::)*[A-Z]/.test(text)).flatMap(({ path, text }) => {
+  return cleaned.filter(({ text }) => /\bthen_some\s*\(\s*(?:\w+::)*[A-Z]/.test(text)).flatMap(({ path, text, code }) => {
     const elsewhere = (guards.get(crateOf(path)) ?? []).filter(({ name, defined }) => !defined || !definesType(text, name));
-    return guardsMadeTooEarly(text, elsewhere.map(({ name }) => name)).map((name) => `${path}: ${name}`);
+    return guardsMadeTooEarly(text, elsewhere.map(({ name }) => name), code).map((name) => `${path}: ${name}`);
   });
 }
 
-function guardsMadeTooEarly(text, elsewhere = []) {
-  const code = blankLiterals(withoutComments(text));
+function guardsMadeTooEarly(text, elsewhere = [], precleaned = "") {
+  const code = precleaned || blankLiterals(withoutComments(text));
+  const calls = [...code.matchAll(/\.\s*then_some\s*\(\s*(?:\w+::)*?(Self|[A-Z]\w*)\s*[({:]/g)];
+  if (!calls.length) return [];
   const guards = new Set([...guardNames(code), ...elsewhere]);
-  const impls = [...code.matchAll(/\bimpl\b[^{};]*\{/g)].map((match) => {
+  if (!guards.size) return [];
+  const needsImpls = calls.some((match) => match[1] === "Self");
+  const impls = needsImpls ? [...code.matchAll(/\bimpl\b[^{};]*\{/g)].map((match) => {
     const open = match.index + match[0].length - 1;
     const header = match[0].slice(4, -1).replace(/^\s*<[^{}]*?>\s+/, "").split(/\bwhere\b/)[0];
     return { open, end: closingBrace(code, open), name: header.split(/\sfor\s/).at(-1).match(/(?:\w+::)*(\w+)/)?.[1] };
-  });
-  return [...code.matchAll(/\.\s*then_some\s*\(\s*(?:\w+::)*?(Self|[A-Z]\w*)\s*[({:]/g)].flatMap((match) => {
-    const around = impls.filter(({ open, end }) => open < match.index && match.index < end).at(-1);
+  }) : [];
+  return calls.flatMap((match) => {
+    const around = match[1] === "Self" ? impls.filter(({ open, end }) => open < match.index && match.index < end).at(-1) : null;
     const name = match[1] === "Self" ? around?.name : match[1];
     return guards.has(name) ? [name] : [];
   });
@@ -3974,6 +3981,7 @@ const markOutlivesNoCrash = {
 const handlesCrash = /\bIfItCrashes\(|\bcatch_unwind\(|\blet _\w+ = \w*Guard\b/;
 
 function marksKeptByACrash(text) {
+  if (!text.includes("swap") && !text.includes("compare_exchange") && !text.includes("replace")) return [];
   const code = blankLiterals(production(text));
   return [...code.matchAll(/\bfn (\w+)/g)].flatMap((match) => {
     const open = code.indexOf("{", match.index);
@@ -4185,18 +4193,31 @@ function checkClippySuppressions(paths, ceilings, source = read) {
     if (/\/(?:tests|race_lab|fixtures)\/|[/_]tests?\.rs$/.test(path)) continue;
     const text = source(path);
     if (/^\s*#!\[cfg\(test\)\]/.test(text)) continue;
-    const uncommented = withoutComments(text);
-    testRoots.push(...outOfLineTestRoots(path, uncommented, maskLiterals(uncommented)));
+    if (/\bmod\b/.test(text)) {
+      const uncommented = withoutComments(text);
+      testRoots.push(...outOfLineTestRoots(path, uncommented, maskLiterals(uncommented)));
+    }
     candidates.push({ path, text });
   }
+  const seen = new Set();
   const violations = [];
   for (const { path, text } of candidates) {
     if (testRoots.some((root) => path === `${root}.rs` || path.startsWith(`${root}/`))) continue;
+    seen.add(path);
     const counts = clippySuppressionCounts(text);
     for (const lint of ratchetedClippyLints) {
       const allowed = ceilings[lint]?.[path] ?? 0;
       if (counts[lint] > allowed) {
         violations.push(`${path} clippy::${lint} ${counts[lint]} exceeds ${allowed}`);
+      } else if (counts[lint] < allowed) {
+        violations.push(`${path} clippy::${lint} dropped to ${counts[lint]}, lower clippySuppressions in tools/checks/invariants-baseline.json`);
+      }
+    }
+  }
+  for (const lint of ratchetedClippyLints) {
+    for (const [path, allowed] of Object.entries(ceilings[lint] ?? {})) {
+      if (!seen.has(path) && allowed > 0) {
+        violations.push(`${path} clippy::${lint} dropped to 0, lower clippySuppressions in tools/checks/invariants-baseline.json`);
       }
     }
   }
@@ -4220,7 +4241,7 @@ test("the Clippy suppression ratchet rejects new allows, expects and cfg_attr su
   checkClippySuppressions(
     [path, "crates/demo/src/suite.rs"],
     empty,
-    (file) => file === path ? "#[cfg(test)]\nmod suite;\n" : "#[allow(clippy::too_many_arguments)]\nfn t() {}\n",
+    (file) => file === path ? "#[cfg(test)]\nmod/* helpers */suite;\n" : "#[allow(clippy::too_many_arguments)]\nfn t() {}\n",
   );
   checkClippySuppressions(
     ["crates/mobile/src/lib.rs"],
@@ -4236,14 +4257,27 @@ test("the Clippy suppression ratchet rejects new allows, expects and cfg_attr su
   assert.throws(() => check("#![allow(non_snake_case, clippy::missing_safety_doc)]\n"), /clippy::missing_safety_doc 1 exceeds 0/);
   const capped = { too_many_arguments: { [path]: 1 }, missing_safety_doc: {} };
   check("#[allow(clippy::too_many_arguments)]\nfn f() {}\n", capped);
-  check("fn f() {}\n", capped);
+  assert.throws(() => check("fn f() {}\n", capped), /dropped to 0, lower clippySuppressions/);
+  assert.throws(() => checkClippySuppressions([], capped, () => ""), /dropped to 0, lower clippySuppressions/);
   assert.throws(
     () => check("#[allow(clippy::too_many_arguments)]\nfn a() {}\n#[allow(clippy::too_many_arguments)]\nfn b() {}\n", capped),
     /clippy::too_many_arguments 2 exceeds 1/,
   );
 });
 
-const tracked = (...paths) => execFileSync("git", ["ls-files", "-z", "--", ...paths], { cwd: root, encoding: "utf8", maxBuffer: 1 << 30 }).split("\0").filter(Boolean);
+const tracked = (...prefixes) => {
+  const all = trackedFiles();
+  if (!prefixes.length) return all;
+  const matchers = prefixes.map((spec) => {
+    if (!/[*?\[]/.test(spec)) {
+      const dir = spec.endsWith("/") ? spec : `${spec}/`;
+      return (p) => p === spec || p.startsWith(dir);
+    }
+    const regex = new RegExp(`^${spec.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*\/|\*/g, (token) => (token === "**/" ? "(?:.*/)?" : ".*"))}$`);
+    return (p) => regex.test(p);
+  });
+  return all.filter((p) => matchers.some((match) => match(p)));
+};
 const wholesaleDeadCode = (text) => /#!\[\s*(?:allow|expect|cfg_attr\s*\([^\]]*?\b(?:allow|expect))\s*\([^)\]]*\bdead_code\b/.test(withoutComments(text));
 const publicItem = /^[ \t]*pub(?:\((?:crate|super)\))?\s+(?:(?:const|async|unsafe)\s+)*(?:fn|struct|enum|const|static|type|trait)\s+([A-Za-z_]\w*)/gm;
 
@@ -4251,9 +4285,16 @@ function unnamedPublicItems(sources, corpus) {
   const defined = sources.flatMap(([path, text]) => [...production(text).matchAll(publicItem)].map((match) => [path, match[1]]));
   const remaining = new Map();
   for (const [, name] of defined) remaining.set(name, (remaining.get(name) ?? 1) + 1);
+  let narrow = null;
+  let narrowSize = 0;
   for (const text of corpus) {
     if (!remaining.size) break;
-    const pattern = /[A-Za-z_]\w*/g;
+    if (remaining.size <= 160 && (!narrow || remaining.size * 2 <= narrowSize)) {
+      narrow = new RegExp(`\\b(?:${[...remaining.keys()].sort((a, b) => b.length - a.length).join("|")})\\b`, "g");
+      narrowSize = remaining.size;
+    }
+    const pattern = narrow ?? /[A-Za-z_]\w*/g;
+    pattern.lastIndex = 0;
     let match;
     while ((match = pattern.exec(text)) !== null) {
       const word = match[0];
@@ -4281,7 +4322,7 @@ test("every pub item in crates is named somewhere besides its own definition", (
   const corpusPaths = tracked("crates", "engine", "mobile", "plugins", "spec/data", "apps", "scripts", "tools/checks", "third_party/gpui")
     .filter((path) => /\.(?:rs|mm|m|h|hh|c|cc|cpp|swift|kt|java|toml|json|ya?ml|js|cjs|mjs|ts|tsx|py|sh)$/.test(path) && existsSync(join(root, path)));
   const corpus = (function* () {
-    for (const path of corpusPaths) yield readCache.get(path) ?? readFileSync(join(root, path), "utf8");
+    for (const path of corpusPaths) yield read(path);
   })();
   assert.deepEqual(unnamedPublicItems(sources, corpus), [], "delete each unused item, or use it");
 });
@@ -4291,6 +4332,7 @@ const shippedCode = (text) => production(text).replace(testGatedItem, "");
 
 function testOnlyItems(sources, corpus) {
   const roots = sources.flatMap(([path, text]) => {
+    if (!/\bmod\b/.test(text)) return [];
     const uncommented = withoutComments(text);
     return outOfLineTestRoots(path, uncommented, maskLiterals(uncommented));
   });
@@ -4303,9 +4345,13 @@ function testOnlyItems(sources, corpus) {
 
 test("a pub item in ui or theme that only tests use is on the shrinking list", () => {
   const sources = tracked("crates/*/src/*.rs", "crates/*/src/**/*.rs", "crates/*/examples/*.rs").map((path) => [path, read(path)]);
-  const other = tracked("apps", "engine", "scripts", "tools/checks", "third_party/gpui")
-    .filter((path) => /\.(?:rs|mm|m|h|cc|cpp|swift|kt|toml|json|mjs|py|sh)$/.test(path) && !/\.test\.mjs$|-baseline\.json$/.test(path) && existsSync(join(root, path)))
-    .map((path) => readCache.get(path) ?? readFileSync(join(root, path), "utf8"));
+  const other = (function* () {
+    for (const path of tracked("apps", "engine", "scripts", "tools/checks", "third_party/gpui")) {
+      if (/\.(?:rs|mm|m|h|cc|cpp|swift|kt|toml|json|mjs|py|sh)$/.test(path) && !/\.test\.mjs$|-baseline\.json$/.test(path) && existsSync(join(root, path))) {
+        yield read(path);
+      }
+    }
+  })();
   const found = testOnlyItems(sources, other).filter((item) => /^crates\/(?:ui|theme)\//.test(item)).sort();
   assert.deepEqual(found, baseline.testOnlyItems,
     "delete an item only tests use, along with the test of it, or put #[cfg(test)] on a test helper; the testOnlyItems list in tools/checks/invariants-baseline.json only shrinks");
@@ -4320,6 +4366,7 @@ test("the dead code rules reject the leftovers they target", () => {
   assert.deepEqual(unnamedPublicItems([["a.rs", source]], [source, "used();"]), ["a.rs Unused"]);
   const lib = "mod suite_tests;\npub fn shipped() {}\npub fn probed() {}\npub fn leftover() {}\n#[cfg(test)]\npub fn helper() {}\nfn main() { shipped(); }\n#[cfg(test)]\nmod tests {\n    fn t() { leftover(); helper(); }\n}\n";
   assert.deepEqual(testOnlyItems([["crates/a/src/lib.rs", lib], ["crates/a/src/suite_tests.rs", "fn t() { super::probed(); }"]], []), ["crates/a/src/lib.rs probed", "crates/a/src/lib.rs leftover"]);
+  assert.deepEqual(testOnlyItems([["crates/a/src/lib.rs", `#[cfg(test)]\nmod/* helpers */helper;\n${lib}`], ["crates/a/src/helper.rs", "fn t() { super::probed(); }"]], []), ["crates/a/src/lib.rs probed", "crates/a/src/lib.rs leftover"]);
   assert.deepEqual(testOnlyItems([["crates/a/src/lib.rs", lib]], ["probed(); leftover();"]), []);
 });
 
@@ -4749,8 +4796,12 @@ function sharedSeatDeviceBreaks(source) {
     "GPUI offers a drag to the platform only while it has a data device to start it on":
       /\bpub fn can_start_external_drag\(&self\) -> bool \{ self\.0\.upgrade\(\)\.is_some_and\(\|client\| \{ let state = client\.borrow\(\); state\.globals\.data_device_manager\.is_some\(\) && state\.data_device\.is_some\(\) \}\) \}/.test(code),
     "a copy on a shared display goes to the host that owns the data device":
-      write.indexOf("if let Some(written) = write_clipboard_through_host(host, &item) { return written; }") >= 0 &&
-      write.indexOf("if let Some(written) = write_clipboard_through_host(host, &item) { return written; }") < write.indexOf(".set_selection("),
+      write.includes("self.write_to_clipboard_with_result(item,") &&
+      write.includes("if let Some(host) = host { return write_clipboard_through_host(host.as_ref(), &item, done); }") &&
+      write.indexOf("return write_clipboard_through_host(") < write.indexOf("self.write_to_data_device(item)") &&
+      write.indexOf("self.write_to_data_device(item)") < write.indexOf(".set_selection("),
+    "the host gets the PNG together with any text before the text-only fallback":
+      /fn write_clipboard_through_host.*?ClipboardEntry::Image.*?ImageFormat::Png.*?return host\.write_clipboard_image\( ?image\.format\.mime_type\(\), &image\.bytes, item\.text\(\), done,? ?\);.*?host\.write_clipboard_text\(text, done\)/.test(code),
   };
   return Object.entries(rules).filter(([, kept]) => !kept).map(([rule]) => rule);
 }
@@ -4760,7 +4811,8 @@ const sharedSeatReverts = [
   ["seat_selection_devices makes no device on a display GPUI shares with Chromium", /if shares_host_display \{\s*return \(None, None\);\s*\}\s*/],
   ["GPUI says it shares the display when it attaches to Chromium's", /seat_selection_devices\(\s*host\.is_some\(\),/, "seat_selection_devices(\n            false,"],
   ["GPUI offers a drag to the platform only while it has a data device to start it on", /&& state\.data_device\.is_some\(\)/, ""],
-  ["a copy on a shared display goes to the host that owns the data device", /if let Some\(written\) = write_clipboard_through_host\(host, &item\) \{\s*return written;\s*\}\s*/],
+  ["a copy on a shared display goes to the host that owns the data device", /if let Some\(host\) = host \{\s*return write_clipboard_through_host\(host.as_ref\(\), &item, done\);\s*\}/],
+  ["the host gets the PNG together with any text before the text-only fallback", /return host\.write_clipboard_image\([^;]+;/],
 ];
 
 test("Wayland tab drags start on the host device while the pointer is grabbed", () => {
@@ -4777,7 +4829,7 @@ test("GPUI on Chromium's shared Wayland display leaves the seat one data device,
 function unheardCopies(source) {
   const code = maskLiterals(production(source));
   const fns = braceSpans(code, /\bfn\s+(\w+)\b/g);
-  return [...code.matchAll(/(?<=[;{}]\s*)\bcx\s*\.write_to_clipboard\(/g)].flatMap(({ index }) => {
+  return [...code.matchAll(/\bcx\s*\.write_to_clipboard\(/g)].flatMap(({ index }) => {
     const name = innermost(fns, index)?.name;
     const claims = /\bdelete_selection\(|\btoast::copied\(|\btoast_copied_url\(|\bcopied_link_message\(|\.copied = Some\(/;
     return name && claims.test(functionBody(code, name) ?? "") ? [name] : [];
@@ -4786,17 +4838,18 @@ function unheardCopies(source) {
 
 test("nothing deletes text or says Copied without asking whether the clipboard took it (#17359)", () => {
   const offenders = [ui, app].flatMap(rust).flatMap((path) => unheardCopies(read(path)).map((name) => `${path}::${name}`));
-  assert.deepEqual(offenders, [], "another app can hold the clipboard: write_to_clipboard says whether the text is there");
+  assert.deepEqual(offenders, [], "use the clipboard completion before deleting text or claiming success (#17391)");
   const input = production(read(`${ui}/primitives/text_input.rs`));
-  assert.match(functionBody(input, "cut"), /^\{\s*if self\.copy_selection\(cx\) \{\s*self\.delete_selection\(cx\);\s*\}\s*\}$/);
-  assert.match(functionBody(input, "copy_selection"), /let copied = cx\.write_to_clipboard\([^]*\bcopied\s*\}/);
+  assert.match(functionBody(input, "cut"), /^\{\s*self\.copy_selection\(true, window, cx\);\s*\}$/);
+  assert.match(functionBody(input, "copy_selection"), /copy_text\(selected,[^]*input\.text_revision != revision[^]*input\.selection != selection[^]*return;[^]*input\.delete_selection\(cx\)/);
+  assert.match(functionBody(input, "copy_text"), /cx\.write_to_clipboard_with_result\([^]*Ok\(Some\(true\)\) => copied\([^]*if let Ok\(true\) = answer\.await/);
   const native = read("third_party/gpui/gpui_windows/src/clipboard.rs").split("mod native_tests {")[1] ?? "";
   const tests = native.match(/#\[test\]/g) ?? [];
   assert.ok(tests.length > 0);
   assert.equal((native.match(/#\[test\]\s*#\[ignore = /g) ?? []).length, tests.length, "a test that writes the real clipboard wipes what the person copied");
   assert.deepEqual(unheardCopies("fn cut(cx: &mut App) { let text = text(); cx.write_to_clipboard(text); self.delete_selection(cx); }"), ["cut"]);
   assert.deepEqual(unheardCopies("fn copy(cx: &mut App) {\n    cx.write_to_clipboard(text);\n    show(toast::copied(message, now));\n}"), ["copy"]);
-  assert.deepEqual(unheardCopies("fn copy(cx: &mut App) { if !cx.write_to_clipboard(text) { return; } show(toast::copied(message, now)); }"), []);
+  assert.deepEqual(unheardCopies("fn copy(cx: &mut App) { if !cx.write_to_clipboard(text) { return; } show(toast::copied(message, now)); }"), ["copy"]);
 });
 
 test("the shared seat device rule rejects every guard it targets when that guard is reverted", () => {
@@ -4871,7 +4924,7 @@ test("every titled GPUI window advertises the app id its Linux package installs 
 
 test("the window classes match the packaged desktop entries and the Chromium host's classes", () => {
   const classes = matches(read(`${ui}/window/mod.rs`), /WindowClass::\w+ => "([^"]+)"/g).sort();
-  const formats = read("scripts/build/linux/linux_formats.py");
+  const formats = read("scripts/platform/linux/linux_formats.py");
   const packaged = [
     ...matches(block(formats, /^MAIN_DESKTOP_ENTRY = ([\s\S]*?)\nWINDOW_CLASSES/m, "MAIN_DESKTOP_ENTRY"), /StartupWMClass=([\w-]+)\\n/g),
     ...matches(block(formats, /^WINDOW_CLASSES = \{(.*)\}$/m, "WINDOW_CLASSES"), /'([\w-]+)':/g),
@@ -4882,7 +4935,7 @@ test("the window classes match the packaged desktop entries and the Chromium hos
 });
 
 test("Import looks in every Firefox and Zen folder that Ardia's Flatpak may read, and in no other (#16832)", () => {
-  const granted = matches(block(read("scripts/build/linux/linux_formats.py"), /^FLATPAK_IMPORT_FOLDERS = \(([\s\S]*?)^\)/m, "FLATPAK_IMPORT_FOLDERS"), /'([^']+)'/g);
+  const granted = matches(block(read("scripts/platform/linux/linux_formats.py"), /^FLATPAK_IMPORT_FOLDERS = \(([\s\S]*?)^\)/m, "FLATPAK_IMPORT_FOLDERS"), /'([^']+)'/g);
   const folders = matches(read(`${app}/import/browsers.rs`), /"((?:\.|snap\/)[^"]*(?:firefox|zen|opera))"/g);
   const grants = folders.map((folder) => folder.startsWith(".config/") ? folder.replace(".config/", "xdg-config/") : `~/${folder}`);
   assert.deepEqual(grants.sort(), granted.filter((folder) => /(?:firefox|zen|opera)$/.test(folder)).sort(), "add a folder to browsers.rs and to FLATPAK_IMPORT_FOLDERS together: Import finds nothing in one that only one of them has");
@@ -5549,10 +5602,18 @@ test("a Windows launcher update checks and writes the same file inside one trans
   const publish = rustFns(code).filter(({ name }) => name === "replace_launcher");
   assert.ok(publish.some(({ body }) => /\breplace_checked\s*\(/.test(body)));
   const checked = functionBody(code, "replace_checked");
-  assert.match(checked, /file\.read_exact\b[\s\S]*\brewrite\s*\([^)]*\bis_expected\b/);
-  const rewrite = functionBody(maskLiterals(production(read(`${app}/plugins/os_fs/windows/in_place.rs`))), "rewrite");
-  assert.match(rewrite, /CreateFileTransactedW\b[\s\S]*is_expected\(&mut file\)[\s\S]*file\.write_all\b[\s\S]*functions\.commit\)\s*\(/);
-  for (const body of [checked, rewrite]) assert.doesNotMatch(body, /\b(?:write_atomic(?:_if)?|rename(?:_entry)?|replace)\s*\(/);
+  assert.match(functionBody(code, "file_matches"), /file\.read_exact\b[\s\S]*actual == expected/);
+  assert.match(checked, /file_matches\(file, expected\)[\s\S]*\brewrite\s*\([^)]*\bis_expected\b/);
+  const io = maskLiterals(production(read(`${app}/plugins/os_fs/windows/in_place.rs`)));
+  const rewrite = functionBody(io, "rewrite");
+  const stage = functionBody(io, "stage_rewrite");
+  const commit = functionBody(io, "transaction");
+  assert.match(rewrite, /transaction\(\|tx\|[\s\S]*!stage_rewrite\(tx, folder, name, replacement, is_expected\)\?/);
+  assert.match(stage, /CreateFileTransactedW\b[\s\S]*transaction\.0\.as_raw_handle\(\)[\s\S]*is_expected\(&mut file\)[\s\S]*file\.write_all\b/);
+  assert.match(commit, /!stage\(&transaction\)\?\s*\{\s*return Ok\(false\);[\s\S]*functions\.commit\)\(transaction\.0\.as_raw_handle\(\)/);
+  for (const body of [checked, rewrite, stage, commit]) assert.doesNotMatch(body, /\b(?:write_atomic(?:_if)?|rename(?:_entry)?|replace)\s*\(/);
+  const companion = maskLiterals(production(read(`${app}/plugins/programs/os/companion.rs`)));
+  assert.match(functionBody(companion, "publish"), /transaction\(\|tx\|[\s\S]*!stage_rewrite\(tx, folder, &receipt,[\s\S]*stage_rewrite\(tx, folder, &file, IMAGE,/);
 });
 
 test("Unix pointer creation is exclusive and rollback verifies the displaced link before cleanup", () => {
@@ -5796,13 +5857,16 @@ function collectModuleBodies(entryPath, entryUncommented, entryCode, files) {
 }
 
 function launchServicesOnActivation(path, source, files = null) {
+  if (source.search(appActivations) < 0) return [];
   const uncommented = withoutComments(source);
+  const matches = [...uncommented.matchAll(appActivations)];
+  if (!matches.length) return [];
   const code = maskLiterals(uncommented);
   const entryFns = fnBodiesWithImpl(code);
   const allFns = collectModuleBodies(path, uncommented, code, files);
   const byName = Map.groupBy(allFns, (fn) => fn.name);
   const found = [];
-  for (const match of uncommented.matchAll(appActivations)) {
+  for (const match of matches) {
     const start = byName.get(match[1])?.[0] ?? innermostFn(entryFns, match.index);
     if (!start) continue;
     const seen = new Set([start]);
@@ -5894,12 +5958,15 @@ function withoutBackgroundHandOffs(body) {
 }
 
 function ioKitWalksFromEventMonitors(path, source, files = null) {
+  if (source.search(eventMonitors) < 0) return [];
   const uncommented = withoutComments(source);
   const code = maskLiterals(uncommented);
+  const matches = [...code.matchAll(eventMonitors)];
+  if (!matches.length) return [];
   const entryFns = fnBodiesWithImpl(code);
   const byName = Map.groupBy(collectModuleBodies(path, uncommented, code, files), (fn) => fn.name);
   const found = [];
-  for (const match of code.matchAll(eventMonitors)) {
+  for (const match of matches) {
     const start = innermostFn(entryFns, match.index);
     if (!start) continue;
     const seen = new Set([start]);
@@ -6029,7 +6096,7 @@ test("folder_watch only attaches RecursiveMode::Recursive through streams::watch
 });
 
 test("Linux ardia-launch agrees with the Rust plugin store and legacy CLI install paths", () => {
-  const launcher = read("scripts/build/linux/ardia-launch");
+  const launcher = read("scripts/platform/linux/ardia-launch");
   const v3Programs = production(read(`${app}/plugins/v3/programs.rs`));
   const programs = production(read(`${app}/plugins/programs.rs`));
   const linuxCli = production(read(`${app}/cli/platform.rs`));
@@ -6299,6 +6366,8 @@ test("history changes coalesce before publication and queries decode on workers"
   const changes = block(sync, /fn engine_history_changed\([^{]*\{([\s\S]*?)\n    \}/, "history events");
   assert.doesNotMatch(changes, /dispatch_quietly|\.dispatch\(/);
   assert.match(changes, /\.dispatch_batch\(/);
+  const parser = block(sync, /fn of\(event: &'a ServiceEvent\)[^{]*\{([\s\S]*?)\n    \}/, "history deletion parser");
+  for (const reader of [changes, production(read("crates/app/src/control_events/history.rs"))]) assert.match(reader, /EngineDeletions::of\(event\)/);
   assert.match(sync, /history_worker\(app, move \|\| prepare\(base.as_deref\(\)\)\)/);
   for (const path of rust(app)) {
     const source = production(read(path));
@@ -6319,7 +6388,13 @@ test("history changes coalesce before publication and queries decode on workers"
   assert.ok(Number(watcher.match(/constexpr size_t kBatchMax = (\d+)/)?.[1]) <= 256);
   assert.match(watcher, /pending_rows_ \+ count > kBatchMax/);
   assert.match(watcher, /batch\.size\(\) < kBatchMax/);
-  assert.match(watcher, /AddRows\(info\.deleted_rows\(\),/);
+  const deletions = block(watcher, /void OnHistoryDeletions\([^{]+\{([\s\S]*?)\n  \}/, "history deletion scope");
+  assert.match(deletions, /info\.restrict_urls\(\)[\s\S]*AddRows\(info\.deleted_rows\(\),/);
+  assert.match(deletions, /if \(info\.IsAllHistory\(\)\) \{\s*Add\([^;]+Set\("all", true\)/);
+  for (const bound of ["since", "before"]) {
+    assert.ok(deletions.includes(`Set("${bound}",`), bound);
+    assert.ok(parser.includes(`change["${bound}"]`), bound);
+  }
   assert.match(watcher, /AddRows\(changed,/);
 });
 
@@ -6632,9 +6707,11 @@ test("WebKit parses content rule lists in the helper process, never on the app's
     if (!/fn look_up_stored\([\s\S]*?Err\(problem\) => \{\s*log::warn!\([^;]*;\s*compile_in_the_app\(store, key, name, json, answer\);\s*\}/.test(compiling)) found.push("a stored list that doesn't load compiles again, it never counts as refused");
     if (!/Some\(Failure::Ended\)\) \{\s*compile_again\(rulesets\.to_vec\(\), wanted\);\s*return;/.test(compiling)) found.push("after a helper that died, another one tries, up to the guard's limit");
     if (!/Err\(Failure::Ended\) => return self\.step_again\(\),/.test(text(`${folder}/content_rules/mac/isolation.rs`))) found.push("a helper that died never counts against the person's own filters");
-    if (!/app_compile_ended\(&wanted\);\s*if !user\.is_empty\(\) \{\s*isolate_uncompiled\(/.test(compiling)) found.push("the search for a refused filter starts without a marker, because the helper does it");
+    if (!/app_compile_ended\(&wanted\);\s*if !user\.is_empty\(\) && with\(\|b\| b\.loaded_key != wanted\) \{\s*isolate_uncompiled\(/.test(compiling)) found.push("the search for a refused filter starts without a marker, because the helper does it, and never for rules that loaded before");
     const loading = text(`${folder}/content_rules/mac.rs`);
     if (!/fn finish_loading\([^{]*\{\s*if made\.is_some\(\) \{\s*rules_loaded\(&wanted\);\s*\}/.test(loading) || [...(loading + compiling).matchAll(/\brules_loaded\(/g)].length !== 2) found.push("rules that loaded, compiled or cached, clear a marker from an earlier start, and nothing else does");
+    if (!/\binstall\(wanted, made\);\s*\}\s*reselect\(\);\s*\}$/.test(functionBody(loading, "finish_loading").trim())) found.push("after every compile or lookup Ardia asks again what the filters in use need");
+    if (!/if b\.desired_key\.is_empty\(\) \{\s*b\.failed_key = None;\s*\}/.test(loading)) found.push("turning blocking off and on tries a set that failed again");
     if (!/\nfn compile\(rulesets: Vec<String>, wanted: String\) \{\s*if with\(\|b\| b\.desired_key != wanted\) \{\s*with\(\|b\| b\.loading_key = None\);\s*reselect\(\);\s*return;/.test(loading)) found.push("rules compile only under the key of the filters in use");
     if (!/let Ok\(requests\) = until_the_end_of\(io::stdin\(\), move \|\| end\(0\)\) else \{\s*std::process::exit\(126\);\s*\};\s*let served = args/.test(text(`${folder}/content_rules/mac/helper.rs`))) found.push("the helper watches for the end of Ardia before it opens the store");
     if (!/self\.wait\(libc::POLLOUT\)\?;\s*if self\.over\(\) \{\s*return Err\(ErrorKind::TimedOut\.into\(\)\);\s*\}\s*self\.pipe\.write\(/.test(text(`${folder}/content_rules/mac/helper.rs`))) found.push("the clock is read right before each write, so nothing is sent after the limit");
@@ -6651,6 +6728,9 @@ test("WebKit parses content rule lists in the helper process, never on the app's
     [compiling, source.replace("app_compile_ended(&wanted);", "rules_loaded(&wanted);")],
     [`${folder}/content_rules/mac.rs`, production(read(`${folder}/content_rules/mac.rs`)).replace("rules_loaded(&wanted);", "")],
     [`${folder}/content_rules/mac.rs`, production(read(`${folder}/content_rules/mac.rs`)).replace("if with(|b| b.desired_key != wanted) {", "if false {")],
+    [compiling, source.replace(" && with(|b| b.loaded_key != wanted)", "")],
+    [`${folder}/content_rules/mac.rs`, production(read(`${folder}/content_rules/mac.rs`)).replace("    install(wanted, made);\n    }\n    reselect();", "    install(wanted, made);\n    } else {\n        reselect();\n    }")],
+    [`${folder}/content_rules/mac.rs`, production(read(`${folder}/content_rules/mac.rs`)).replace("            b.failed_key = None;\n        }\n        if b.desired_key", "        }\n        if b.desired_key")],
     [compiling, source.replace("compile_in_the_app(store, key, name, json, answer);\n        }", "answer(Err(problem));\n        }")],
     [compiling, source.replace("save_marker(marker, move || {", "std::thread::spawn(move || {")],
     [`${folder}/content_rules/mac/isolation.rs`, production(read(`${folder}/content_rules/mac/isolation.rs`)).replace("Err(Failure::Ended) => return self.step_again(),", "Err(Failure::Ended) => false,")],
@@ -6688,7 +6768,9 @@ test("the freeze watcher counts awake time, never the raw clock", () => {
 });
 
 const rawTimingProblems = (record, frames, cadence) => {
-  const problems = [...production(record).matchAll(/SPANS\[[^\]]+\]\.record\((\w+)\)/g)].filter(([, length]) => length !== "awake").map(([use]) => use);
+  const kept = [...production(record).matchAll(/(?<!fn )\bkeep\([^;]+?,\s*([^,;]+?),?\s*\);/g)];
+  const problems = kept.filter(([, length]) => !["awake", "Duration::from_micros(us)"].includes(length)).map(([use]) => use);
+  if (kept.length < 3) problems.push("record.rs no longer keeps span, key and first-frame timings");
   for (const awake of ["let us = awake_between_ns(ns_at(start), ns_at(end)) / 1_000;", "let us = awake_between_ns(started, end_ns) / 1_000;", "offer_culprit(Culprit::Span(span), awake.as_micros() as u64);"]) {
     if (!production(record).includes(awake)) problems.push(`record.rs no longer has ${awake}`);
   }
@@ -6705,7 +6787,9 @@ test("span, key, command and frame timings leave out the time the machine slept"
     assert.ok(sources[index].includes(from), from);
     return rawTimingProblems(...sources.map((text, at) => (at === index ? text.replace(from, to) : text))).length;
   };
-  assert.equal(broken(0, "SPANS[span as usize].record(awake)", "SPANS[span as usize].record(elapsed)"), 1);
+  assert.equal(broken(0, "keep(span, awake);", "keep(span, elapsed);"), 1);
+  assert.equal(broken(0, "keep(slot.first_frame_span(), awake);", "keep(slot.first_frame_span(), elapsed);"), 1);
+  assert.equal(broken(0, "keep(Span::KeyAction, Duration::from_micros(us));", ""), 1);
   assert.equal(broken(0, "let us = awake_between_ns(started, end_ns) / 1_000;", "let us = end_ns.saturating_sub(started) / 1_000;"), 1);
   assert.equal(broken(1, "slept_ns == 0 && ", ""), 1);
   assert.equal(broken(2, "slept_between_ns(at_ns, stamp) != 0", "false"), 1);
@@ -6994,11 +7078,9 @@ test("every uBlock Origin bridge answers once uBO filters, never only when its s
   const offenders = bridges.filter((path) => waitsOnStartOnly(read(path)));
   assert.deepEqual(offenders.filter((path) => !knownSiblings[path]), [], "a bridge must return on µBlock.readyToFilter before waiting on isReadyPromise, which can stall after uBO already filters");
   assert.deepEqual(Object.keys(knownSiblings).filter((path) => !offenders.includes(path)), [], "remove fixed bridges from knownSiblings");
-  for (const path of ["crates/app/resources/ubo.sh", "engine/scripts/ubo.sh"]) {
-    const ubo = read(path);
-    assert.match(ubo, /"    µb\.readyToFilter = true;\\n"\n\s+"    ardiaFilteringReady\(\);\\n"\)/, `${path} resolves µb.ardiaFilteringReady the moment uBO starts filtering`);
-    assert.match(ubo, /"        return µb\.isReadyPromise\.then\(\( \) => \{\\n",\n\s+"    case 'getLists':\\n"\n\s+"        return µb\.ardiaFilteringReady\.then\(\( \) => \{\\n"\)/, `${path} answers uBO's dashboard getLists once uBO filters, not when its whole start sequence settles`);
-  }
+  const ubo = read("crates/app/resources/ubo.sh");
+  assert.match(ubo, /"    µb\.readyToFilter = true;\\n"\n\s+"    ardiaFilteringReady\(\);\\n"\)/, "ubo.sh resolves µb.ardiaFilteringReady the moment uBO starts filtering");
+  assert.match(ubo, /"        return µb\.isReadyPromise\.then\(\( \) => \{\\n",\n\s+"    case 'getLists':\\n"\n\s+"        return µb\.ardiaFilteringReady\.then\(\( \) => \{\\n"\)/, "ubo.sh answers uBO's dashboard getLists once uBO filters, not when its whole start sequence settles");
 });
 
 test("a desktop engine serves page views exactly when its host answers the nativeView op, so page focus never waits on a view that cannot come", () => {
@@ -7375,7 +7457,7 @@ test("nothing between the engine and the first window waits for the control pipe
 
 test("the content blocker's state read asks uBlock for its version and never opens a file", () => {
   const blocker = "crates/app/src/content_blocker";
-  for (const [path, name] of [["mod.rs", "read_content_blocker"], ["launch.rs", "read_content_blocker_at_launch"], ["launch.rs", "publish_launch_read_timed_out"]]) {
+  for (const [path, name] of [["refresh.rs", "read_content_blocker"], ["refresh.rs", "finish_read"], ["launch.rs", "read_content_blocker_at_launch"], ["launch.rs", "publish_launch_read_timed_out"]]) {
     assert.doesNotMatch(functionBody(read(`${blocker}/${path}`), name), /\bfs::|File::open|manifest\.json|bundled_version/, `${name} runs on the main thread`);
   }
   assert.match(read(`${blocker}/scripts.rs`), /pub const STATE: &str = [\s\S]*?chrome\.runtime\.getManifest\(\)[\s\S]*?version: versionName \|\| version/);
@@ -7613,7 +7695,9 @@ test("a Wayland drag stays with its window until the button is released (#17098)
   const leave = block(client, /wl_pointer::Event::Leave \{ \.\. \} => \{([\s\S]*?)\n            \}/, "the pointer's Leave");
   assert.match(leave, /this\.pointer_left_surface\(\);/, "GNOME 49 and newer send Leave in the middle of a drag, so it can't end the drag by itself");
   assert.doesNotMatch(leave, /pointer_left\(\)/);
-  assert.match(client, /state\.button_pressed = Some\(button\);\s*if let Some\(window\) = &state\.mouse_focused_window \{\s*window\.keep_pointer\(true\);/, "a press takes the pointer over the window's pages");
+  const press = block(client, /this\.settle_before_press\(&window\);([\s\S]*?)window\.handle_input\(input\);/, "the press after settling IME input");
+  assert.match(press, /if !state\s*\.mouse_focused_window\s*\.as_ref\(\)\s*\.is_some_and\(\|focused\| focused\.ptr_eq\(&window\)\)\s*\{\s*return;/, "only the window still under the pointer takes the press");
+  assert.match(press, /state\.button_pressed = Some\(button\);\s*window\.keep_pointer\(true\);/, "a press takes the pointer over the window's pages");
   assert.equal([...client.matchAll(/\.keep_pointer\(false\)/g)].length, 3, "a release, an exit and a fresh Enter each give the pages their input back");
   assert.match(window, /let taken = page_input\.keeps_pointer \|\| native_views\.is_pointer_locked\(\);[\s\S]{0,400}?apply_input_region\([^;]*\.filter\(\|_\| !taken\),?\s*\);/, "a frame drawn during a drag leaves the pages out of the pointer's way");
   assert.match(client, /if state\.held_pointer\.ignores_button\(\s*button_state == wl_pointer::ButtonState::Released\s*&& linux_button_to_gpui\(button\) == state\.button_pressed,\s*\) => \{\}/, "over a page, only the release of the button that drags ends the drag");

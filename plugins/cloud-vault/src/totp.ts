@@ -57,7 +57,7 @@ function algorithmOf(raw: string | null): HashName | null {
 
 function decodeComponent(text: string): string {
   try {
-    return decodeURIComponent(text.replace(/\+/g, " "));
+    return decodeURIComponent(text);
   } catch {
     return text;
   }
@@ -65,7 +65,7 @@ function decodeComponent(text: string): string {
 
 function queryOf(text: string): Map<string, string> {
   const out = new Map<string, string>();
-  for (const pair of text.split("&")) {
+  for (const pair of text.replace(/\+/g, " ").split("&")) {
     if (!pair) continue;
     const at = pair.indexOf("=");
     const key = decodeComponent(at < 0 ? pair : pair.slice(0, at)).toLowerCase();
@@ -87,10 +87,10 @@ export function parseTotp(input: string, requireStrongSecret = false): TotpConfi
     const colon = label.indexOf(":");
     const labelIssuer = colon >= 0 ? label.slice(0, colon).trim() : "";
     const account = (colon >= 0 ? label.slice(colon + 1) : label).trim();
-    const algorithm = algorithmOf(query.get("algorithm") ?? null);
+    const algorithm = algorithmOf(query.get("algorithm") || null);
     if (!algorithm) throw new Error("the code uses an unsupported algorithm");
-    const digits = Number(query.get("digits") ?? "6");
-    const period = Number(query.get("period") ?? "30");
+    const digits = Number(query.get("digits") || "6");
+    const period = Number(query.get("period") || "30");
     const issuer = query.get("issuer") || labelIssuer;
     config = { secret: query.get("secret") ?? "", algorithm, digits, period };
     if (issuer) config.issuer = issuer;

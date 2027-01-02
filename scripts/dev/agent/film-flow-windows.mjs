@@ -7,7 +7,7 @@ import { windowsPipes } from "../verify-packaged-features.mjs";
 import { exited, linuxDeps, pressAsLinux, recordingStartMs, stop, whenPrinted } from "./film-flow-linux.mjs";
 
 const RECORDER = fileURLToPath(new URL("../film-windows.ps1", import.meta.url));
-const KEEP_IN_FRONT = fileURLToPath(new URL("../../build/windows/keep-in-front.ps1", import.meta.url));
+const KEEP_IN_FRONT = fileURLToPath(new URL("../../platform/windows/keep-in-front.ps1", import.meta.url));
 const DESKTOP = Object.freeze({ width: 1440, height: 900 });
 const BORDER = Object.freeze({ side: 8, top: 2 });
 export const FILMING = "film-flow is filming";

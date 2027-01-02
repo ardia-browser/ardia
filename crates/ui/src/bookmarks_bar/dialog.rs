@@ -14,13 +14,13 @@ use super::entry::search_template;
 use super::{BarCtx, BarUi};
 use crate::content::split_view::visible_pane_rects;
 use crate::content::toolbar::lower_pane_bar;
-use crate::pages::bookmarks::{edits, model, resolved_url, tree_row};
+use crate::pages::bookmarks::{edits, item_key, model, resolved_url, tree_row};
 use crate::primitives::controls::{ButtonKind, PushButton};
 use crate::primitives::sheets::dialog_actions;
 use crate::primitives::text_input::{InputEvent, InputStyle, TextInput, focus_input};
 use crate::primitives::tokens::SheetSize;
 use crate::window::chrome::Chrome;
-use crate::window::layout::{ARC_FIELD_GAP, ChromeLayout, Rect};
+use crate::window::layout::{ChromeLayout, Rect, SIDEBAR_FIELD_GAP};
 
 pub const EDITOR_WIDTH: f32 = SheetSize::S.width();
 pub const ADDED_WIDTH: f32 = 320.0;
@@ -55,7 +55,7 @@ impl Place {
             })
             .flatten();
         let field = field_sidebar.map(|sidebar| {
-            let top = sidebar.y + layout.first_row_top - ARC_FIELD_GAP + BELOW_FIELD;
+            let top = sidebar.y + layout.first_row_top - SIDEBAR_FIELD_GAP + BELOW_FIELD;
             if layout.trailing {
                 Anchor::Right {
                     top,
@@ -686,14 +686,14 @@ fn picker(ctx: &BarCtx, tree: &BookmarkTree, fields: &Fields) -> AnyElement {
         .border_color(p.field_border)
         .overflow_y_scroll()
         .p(px(space::XS))
-        .children(rows.iter().enumerate().map(|(index, row)| {
+        .children(rows.iter().map(|row| {
             let pick = ctx.clone();
             let toggle = ctx.clone();
             let picked = row.id.clone();
             let toggled = row.id.clone();
             tree_row(
                 ctx.host.as_ref(),
-                ("bookmark-picker-row", index),
+                item_key(&row.id),
                 row,
                 model::PICKER_ROW,
                 fields.folder.as_ref() == Some(&row.id),

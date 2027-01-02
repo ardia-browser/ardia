@@ -71,7 +71,7 @@ because the other choice is sending a crash twice, one from before sharing was o
 
 ## How it works
 
-1. **Symbols ship with each build.** Engine CI (via `scripts/publish-engine.sh`) uploads `ArdiaCore-<key:12>-symbols.tar.xz` and
+1. **Symbols ship with each build.** Engine CI (via `scripts/check/publish-engine.sh`) uploads `ArdiaCore-<key:12>-symbols.tar.xz` and
    `-uuids.txt` to each `engine-<key:12>` release. Since #2396, `scripts/release/release.sh` does the same for the app
    (`Ardia-<version>-symbols.tar.xz` and `-uuids.txt` on `v<version>`). See `.agents/guides/releasing-reference.md` › Engines.
 2. **A job names the frames.** `scripts/dev/symbolicate-frames.mjs` runs every hour (`.github/workflows/maintenance.yml`):
@@ -119,7 +119,7 @@ The same job, store, maps and table name Linux crash frames. Only the reading di
 - **The dashboard shows these names** once the job has stored them. Its `IMAGE_ID` pattern
   (`apps/dashboard/src/lib/native-frames.ts`) takes UUIDs and 40-digit build IDs.
 
-`scripts/build/linux/symbolize.py` names one report by hand when you already have the archive.
+`scripts/platform/linux/symbolize.py` names one report by hand when you already have the archive.
 
 ## Ranking causes
 
@@ -135,6 +135,10 @@ people, ended, still frozen at 10 s, median seconds, longest seconds, median min
 main thread and machine processor share, commonest activities, commonest last actions, builds. A freeze over 10 seconds
 can count in both `ended` and `still frozen`. A session sends at most 5 freezes, so a repeating one is undercounted.
 Builds up to 0.2.53-nightly.4 send no `wait`.
+`frame-health.sql` compares builds over 7 days by display refresh and interface style: profile swipe miss share, windows
+left idle with transactional presents, focus bursts, session save, engine reply and control call load, and stalls by kind
+of work. The miss share is missed refreshes over all refreshes (`fps_intervals` counts only frames that were shown).
+Builds before a field existed show it empty, not 0.
 
 ## Which version crashed
 

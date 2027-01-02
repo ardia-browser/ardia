@@ -108,6 +108,7 @@ mod macos {
     ];
 
     const FIRST_CHECKS: &[Check] = checks![
+        the_app_names_the_graphics_card_without_a_window,
         a11y_window_teardown_preserves_kvo_observers,
         layout_cycle = layout_cycle::run,
         appearance_change_defers_traffic_light_layout,
@@ -605,6 +606,16 @@ mod macos {
         unsafe { msg_send![class!(NSString), stringWithUTF8String: text.as_ptr()] }
     }
 
+    fn test_pasteboard() -> Retained<AnyObject> {
+        unsafe {
+            let uuid: Retained<AnyObject> = msg_send![class!(NSUUID), UUID];
+            let uuid: Retained<AnyObject> = msg_send![&*uuid, UUIDString];
+            let name: Retained<AnyObject> =
+                msg_send![&*ns_string(c"dev.gpui.test."), stringByAppendingString: &*uuid];
+            msg_send![class!(NSPasteboard), pasteboardWithName: &*name]
+        }
+    }
+
     fn post(name: &CStr) {
         unsafe {
             let name = ns_string(name);
@@ -698,6 +709,13 @@ mod macos {
         );
         post(c"NSTextInputContextKeyboardSelectionDidChangeNotification");
         assert_eq!(layout_changes.get(), 1);
+    }
+
+    fn the_app_names_the_graphics_card_without_a_window() {
+        let platform = MacPlatform::new_attached();
+        let graphics = platform.gpu_specs().expect("the graphics card");
+        assert!(!graphics.device_name.is_empty());
+        assert!(platform.gpu_frame_failures().is_some());
     }
 
     fn attached_application_runs_embedded() {
@@ -1699,9 +1717,7 @@ mod macos {
 
     fn drag_text(plain_text: &AnyObject) -> Retained<AnyObject> {
         let pasteboard: Retained<AnyObject> = unsafe {
-            let pasteboard: *mut AnyObject =
-                msg_send![class!(NSPasteboard), pasteboardWithUniqueName];
-            let pasteboard = Retained::retain(pasteboard).expect("a pasteboard");
+            let pasteboard = test_pasteboard();
             let _: isize = msg_send![&*pasteboard, clearContents];
             let text = ns_string(c"dragged text");
             let written: Bool = msg_send![&*pasteboard, setString: &*text, forType: plain_text];
@@ -4080,8 +4096,7 @@ mod macos {
 
     fn html_only_clipboard_reads_as_plain_text_on_the_main_thread() {
         unsafe {
-            let pasteboard: Retained<AnyObject> =
-                msg_send![class!(NSPasteboard), pasteboardWithUniqueName];
+            let pasteboard = test_pasteboard();
             let html = ns_string(c"public.html");
             let types: Retained<AnyObject> = msg_send![class!(NSArray), arrayWithObject: &*html];
             let _: isize = msg_send![
@@ -4537,6 +4552,7 @@ mod macos {
             .expect("Metal overlay");
         let overlay_layer = unsafe { msg_send![overlay, layer] };
         assert_ne!(bound_surface(layer), bound_surface(overlay_layer));
+        let hold = gpui_macos::hold_drawable_fetches(&*window).expect("hold drawable fetches");
         for x in [9., 9., -32., -32., 9., 9.] {
             let previous = bound_surface(layer);
             draw(x, true);
@@ -4544,10 +4560,20 @@ mod macos {
             assert!(run_main_queue_until(
                 || window.debug_state()["renderer"]["deferred_presents_pending"] == 0
             ));
+            let state = window.debug_state();
+            assert_eq!(
+                state["renderer"]["drawable_acquisition_pending"], false,
+                "bound chrome frame triggered a CAMetalLayer drawable fetch at {x}"
+            );
+            assert_eq!(
+                state["renderer"]["unavailable_drawables"], 0,
+                "bound chrome frame waited on CAMetalLayer::nextDrawable at {x}"
+            );
             assert_ne!(bound_surface(layer), previous);
             let [r, g, b, _] = capture(mirror_layer_tree(root)).at(400, 300);
             assert!(r > 0.8 && g < 0.2 && b < 0.2, "lost steady pixels at {x}");
         }
+        drop(hold);
     }
 
     fn wait_for_presents(window: &dyn PlatformWindow) {

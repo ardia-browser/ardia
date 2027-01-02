@@ -769,6 +769,7 @@
     "navigationEntries": {
       "rustSource": "crates/engine/src/desktop.rs:navigation_entries",
       "wireOp": "navigationEntries",
+      "replyNotes": "Each entry includes id, Chromium's signed 32-bit history entry ID for the live tab. Older engines omit id.",
       "desktop": {
         "verb": "tab.call",
         "wireOp": "navigationEntries",
@@ -1010,7 +1011,7 @@
       },
       "platforms": {
         "macos": "supported",
-        "linux": "tracked",
+        "linux": "supported",
         "windows": "supported"
       }
     },

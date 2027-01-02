@@ -472,6 +472,8 @@ object ArdiaSymbols {
         }
     }
     val airplane: ImageVector get() = extraAirplane
+    val booksVertical: ImageVector get() = extraBooksVertical
+    val arrowUpArrowDown: ImageVector get() = extraArrowUpArrowDown
     val keyFill: ImageVector get() = extraKeyFill
     val gearshapeFill: ImageVector get() = extraGearshapeFill
     val circleLefthalfFilled: ImageVector get() = extraCircleLefthalfFilled
@@ -498,6 +500,8 @@ object ArdiaSymbols {
         "chevron.left.forwardslash.chevron.right" to { chevronLeftForwardslashChevronRight },
         "arrow.right" to { arrowRight },
         "arrow.up.forward" to { arrowUpForward },
+        "books.vertical" to { booksVertical },
+        "arrow.up.arrow.down" to { arrowUpArrowDown },
         "arrow.uturn.backward" to { arrowUturnBackward },
         "arrow.clockwise" to { arrowClockwise },
         "arrow.right.circle" to { arrowRightCircle },

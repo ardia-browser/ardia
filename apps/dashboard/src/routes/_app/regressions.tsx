@@ -8,21 +8,20 @@ import { PersonInline } from "@/components/person";
 import { Loaded, StatsSkeleton, TableSkeleton } from "@/components/section";
 import { Card } from "@/components/ui/card";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { formatExact, formatMs } from "@/lib/format";
+import { formatBytes, formatExact, formatMegabytes, formatMs } from "@/lib/format";
 import { getRegressions } from "@/lib/people-api";
 import { THRESHOLDS } from "@/lib/thresholds";
 import { cn } from "@/lib/utils";
+import { isReleaseVersion } from "@/lib/versions";
 
 type RegressionSearch = { channel?: "stable"; latest?: string; previous?: string };
-
-const VERSION = /^0\.\d+\.\d+(-nightly\.\d+)?$/;
 
 export const Route = createFileRoute("/_app/regressions")({
   validateSearch: (search: Record<string, unknown>): RegressionSearch => {
     const out: RegressionSearch = {};
     if (search.channel === "stable") out.channel = "stable";
-    if (typeof search.latest === "string" && VERSION.test(search.latest)) out.latest = search.latest;
-    if (typeof search.previous === "string" && VERSION.test(search.previous)) out.previous = search.previous;
+    if (typeof search.latest === "string" && isReleaseVersion(search.latest)) out.latest = search.latest;
+    if (typeof search.previous === "string" && isReleaseVersion(search.previous)) out.previous = search.previous;
     return out;
   },
   head: () => ({ meta: [{ title: "Regressions · Ardia" }] }),
@@ -35,8 +34,8 @@ type Row = Data["rows"][number];
 function formatValue(unit: Row["unit"], n: number | null) {
   if (n === null) return "–";
   if (unit === "ms") return formatMs(n);
-  if (unit === "mb") return n >= 1024 ? `${(n / 1024).toFixed(2)} GB` : `${Math.round(n)} MB`;
-  if (unit === "bytes") return n >= 1_048_576 ? `${(n / 1_048_576).toFixed(1)} MB` : `${Math.round(n / 1024)} KB`;
+  if (unit === "mb") return formatMegabytes(n, 2);
+  if (unit === "bytes") return formatBytes(n);
   if (unit === "share") return `${(n * 100).toFixed(2)}%`;
   if (unit === "cpu") return `${n.toFixed(1)}%`;
   return n.toFixed(1);

@@ -268,6 +268,11 @@ struct CoreRuntimeTests {
     _ = try runtime.applyMobile(.move(id: c, before: a), nowMs: 6)
     #expect(runtime.cachedTabsSnapshot == client.tabs.snapshot())
     #expect(runtime.tabsSnapshot().tabs.map(\.id) == [c, a, b])
+    for ids in [[b, c], [c, b]] {
+      _ = try runtime.applyMobile(.arrange(ids: ids), nowMs: 6)
+      #expect(runtime.cachedTabsSnapshot == client.tabs.snapshot())
+      #expect(runtime.tabsSnapshot().tabs.map(\.id) == [ids[0], a, ids[1]])
+    }
 
     let afterClose = try runtime.apply(.close(id: b), nowMs: 7)
     #expect(afterClose == CoreMapping.snapshot(client.tabs.snapshot()))
@@ -290,45 +295,13 @@ struct CoreRuntimeTests {
     #expect(withoutPrivate == CoreMapping.snapshot(client.tabs.snapshot()))
     #expect(runtime.cachedTabsSnapshot == client.tabs.snapshot())
 
-    await runtime.close()
-  }
-
-  @Test("Searches use the Mac's engine while sync provides one the phone knows, and the phone's own otherwise")
-  func searchesUseTheSyncedEngine() async throws {
-    let scratch = try Scratch()
-    defer { scratch.remove() }
-    let (runtime, _) = await scratch.openRuntime()
-    let client = try #require(runtime.client)
-    func sync(_ engineId: String, custom: [CustomEngine] = [], customUrl: String? = nil) {
-      runtime.setSyncView(
-        SyncView(
-          devices: [], profiles: [], logins: [], loginsTruncated: false,
-          search: SyncSearch(engineId: engineId, customUrl: customUrl, customEngines: custom), look: nil))
+    let secret = try ["one", "two"].map {
+      try #require(try runtime.apply(.open(url: "https://\($0).example/", isPrivate: true, fromAnotherApp: false), nowMs: 11).selectedId)
     }
-    try client.settings.set(key: .searchEngine, value: .text("duckduckgo"))
-    runtime.setSyncView(nil)
-    #expect(client.omnibox.currentEngine().id == "duckduckgo")
+    _ = try runtime.applyMobile(.arrange(ids: secret.reversed()), nowMs: 12)
+    #expect(runtime.tabsSnapshot() == CoreMapping.snapshot(client.tabs.snapshot()))
+    #expect(runtime.tabsSnapshot().tabs.filter(\.isPrivate).map(\.id) == secret.reversed())
 
-    sync("kagi")
-    #expect(client.omnibox.currentEngine().id == "kagi")
-    #expect(runtime.syncedEngineName == "Kagi")
-    sync("mine", custom: [CustomEngine(id: "mine", name: "Mine", keyword: "m", url: "https://mine.example/?q=%s")])
-    #expect(client.omnibox.currentEngine().id == "mine")
-    #expect(runtime.syncedEngineName == "Mine")
-    sync("custom", customUrl: "https://one.example/?q=%s")
-    #expect(client.omnibox.currentEngine().host == "one.example")
-    #expect(runtime.syncedEngineName == "Custom")
-    sync("custom")
-    #expect(client.omnibox.currentEngine().id == "duckduckgo")
-    sync("unknown")
-    #expect(client.omnibox.currentEngine().id == "duckduckgo")
-    #expect(runtime.syncedEngineName == nil)
-
-    sync("kagi")
-    #expect(client.settings.get(key: .searchEngine) == .text("duckduckgo"))
-    runtime.setSyncView(nil)
-    #expect(client.omnibox.currentEngine().id == "duckduckgo")
-    #expect(runtime.syncedEngineName == nil)
     await runtime.close()
   }
 

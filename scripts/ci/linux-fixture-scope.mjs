@@ -13,7 +13,7 @@ export const SUITES = [
 ];
 export const DIRECT_ENTRIES = ["engine/linux/tests/bootstrap.test.mjs"];
 export const SCOPABLE_EXACT_FILES = new Set([
-  "scripts/build/linux/linux-port.md",
+  "scripts/platform/linux/linux-port.md",
   "spec/engine/build.md",
   "spec/engine/build-windows.md",
   "infra/site/nginx.conf",

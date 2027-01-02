@@ -94,6 +94,23 @@ class KeyringTests(ImportFixture):
         self.assertIn('undecryptable', [w['code'] for w in wrong['result']['warnings']])
 
 class TabTests(ImportFixture):
+    def test_incomplete_session_scan_never_picks_an_older_file(self):
+        default = self.chrome_profile()
+        (default / 'Last Session').write_bytes(snss_v3())
+        self.assertEqual(len(self.read('chrome', 'Default', ['tabs'])['result']['tabs']), 2)
+        for folder in ('Sessions', 'Sessions_Encrypted'):
+            directory = default / folder
+            directory.mkdir()
+            for count in range(3):
+                if count:
+                    (directory / f'Session_{count}').write_bytes(snss_v3())
+                for index in range(count + 3):
+                    with self.subTest(folder=folder, count=count, index=index):
+                        result = self.json('scan', directory, index, 'read', *self.env_args(), 'chrome', 'Default', 'tabs')['result']
+                        self.assertEqual(result['failed'], ['tabs'])
+                        self.assertEqual(result['warnings'][0]['code'], 'unreadable')
+                        self.assertEqual(result['tabs'], [])
+
     def test_chromium_cleartext_and_encrypted_sessions(self):
         default = self.chrome_profile('Default')
         sessions = default / 'Sessions'
@@ -232,6 +249,20 @@ class CookieAndAutofillTests(ImportFixture):
         self.assertEqual(sorted(c['number'] for c in autofill['cards']), ['4111111111111111', '5555555555554444'])
         self.assertEqual(autofill['addresses'][0], {'name': 'Ada Lovelace', 'organization': 'Engines Ltd', 'street': '12 Analytical St', 'city': 'London',
                                                     'postalCode': 'N1', 'country': 'GB', 'phone': '+44 20 0000', 'email': 'ada@example.com'})
+
+    def test_a_chromium_name_saved_in_parts_keeps_its_middle_name(self):
+        default = self.chrome_profile('Default')
+        db = sqlite3.connect(default / 'Web Data')
+        db.execute('CREATE TABLE addresses (guid VARCHAR PRIMARY KEY)')
+        db.execute('CREATE TABLE address_type_tokens (guid VARCHAR, type INTEGER, value VARCHAR)')
+        db.execute("INSERT INTO addresses VALUES ('a'), ('b'), ('c'), ('d')")
+        db.executemany('INSERT INTO address_type_tokens VALUES (?,?,?)', [
+            ('a', 5, 'Example'), ('a', 4, 'Jordan'), ('a', 3, 'Alex'), ('b', 3, 'Sam'), ('b', 4, ''), ('b', 5, 'Smith'),
+            ('c', 4, 'Robin'), ('c', 7, 'Lee Full'), ('d', 4, 'Kim')])
+        db.commit()
+        db.close()
+        addresses = self.read('chrome', 'Default', ['autofill'])['addresses']
+        self.assertEqual([a['name'] for a in addresses], ['Alex Jordan Example', 'Sam Smith', 'Lee Full', 'Kim'])
 
     def plain_cookies(self, default, values):
         network = default / 'Network'

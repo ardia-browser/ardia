@@ -10,7 +10,7 @@ use futures::channel::oneshot;
 use futures::future::LocalBoxFuture;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_foundation::{
     NSArray, NSCopying, NSDate, NSDictionary, NSError, NSHTTPCookie, NSHTTPCookieDomain,
     NSHTTPCookieExpires, NSHTTPCookieName, NSHTTPCookiePath, NSHTTPCookieSameSiteLax,
@@ -665,6 +665,7 @@ struct Reader {
 }
 
 thread_local! {
+    static READERS_CLOSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static READERS: RefCell<HashMap<ReaderKey, Reader>> = RefCell::new(HashMap::new());
     static READER_GENERATION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
@@ -741,6 +742,9 @@ fn is_current_view(key: &ReaderKey, view: &WKWebView) -> bool {
 }
 
 fn reader_for(key: &ReaderKey, store: &WKWebsiteDataStore) {
+    if READERS_CLOSED.get() {
+        return;
+    }
     let mtm = match MainThreadMarker::new() {
         Some(mtm) => mtm,
         None => return,
@@ -760,6 +764,10 @@ fn reader_for(key: &ReaderKey, store: &WKWebsiteDataStore) {
     let view = unsafe {
         let configuration = WKWebViewConfiguration::new(mtm);
         configuration.setWebsiteDataStore(store);
+        let preferences = configuration.preferences();
+        if preferences.respondsToSelector(sel!(_setShouldAllowUserInstalledFonts:)) {
+            let _: () = msg_send![&*preferences, _setShouldAllowUserInstalledFonts: false];
+        }
         WKWebView::initWithFrame_configuration(
             WKWebView::alloc(mtm),
             NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(0.0, 0.0)),
@@ -803,6 +811,14 @@ pub fn every_cookie(
         }
     });
     unsafe { cookie_store.getAllCookies(&block) };
+}
+
+pub(crate) fn close_all() {
+    READERS_CLOSED.set(true);
+    let keys: Vec<_> = READERS.with(|readers| readers.borrow().keys().cloned().collect());
+    for key in keys {
+        close_reader(&key);
+    }
 }
 
 pub fn close(profile: &str) {
@@ -1066,6 +1082,27 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn after_each_completes_once_after_every_reply_in_any_order() {
+        for stores in 0..=4usize {
+            for mut order in 0..(1..=stores).product::<usize>() {
+                let calls = Rc::new(std::cell::Cell::new(0));
+                let count = calls.clone();
+                let finished = after_each(stores, move || count.set(count.get() + 1));
+                let mut replies = vec![finished.clone(); stores];
+                while !replies.is_empty() {
+                    assert_eq!(calls.get(), 0);
+                    let next = order % replies.len();
+                    order /= replies.len();
+                    replies.remove(next)();
+                }
+                assert_eq!(calls.get(), 1);
+                finished();
+                assert_eq!(calls.get(), 1);
+            }
+        }
+    }
 
     #[test]
     fn foreground_storage_read_starts_while_a_background_reader_is_busy() {

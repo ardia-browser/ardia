@@ -1,5 +1,6 @@
 use super::*;
 use crate::actions::pin_homes::{same_address, went_on_in};
+use crate::actions::tab_mirror::owns_native_page;
 
 pub(super) fn outlives_its_pin(w: &BrowserWindow, t: &Tab) -> bool {
     let shown = w.active_tab_ids.values().any(|active| *active == t.id);
@@ -36,14 +37,9 @@ fn is_entry_of_pin(entry: &crate::closed::ClosedTab, tab: &Tab) -> bool {
         && entry.tab.url == tab.url
 }
 
-fn reopens_in_its_pin(s: &BrowserState, entry: &crate::closed::ClosedTab) -> bool {
-    let pin = entry.tab_id.as_ref().and_then(|id| s.tabs.get(id));
-    entry.pinned_tile && pin.is_some_and(|t| t.is_pinned())
-}
-
 fn is_listed(s: &BrowserState, tab: &Tab, now: Millis) -> bool {
     let mut entries = s.closed.tabs.iter().filter(|c| is_entry_of_pin(c, tab));
-    entries.any(|c| c.closed_at == now || !reopens_in_its_pin(s, c))
+    entries.any(|c| c.closed_at == now || c.pin_to_reopen(s).is_none())
 }
 
 pub(in crate::actions) fn was_opened(tab: &Tab) -> bool {
@@ -219,6 +215,47 @@ impl Tx<'_> {
             }
         }
         self.record_pages(&lost, true);
+    }
+
+    pub(in crate::actions) fn record_pages_dropped_from_lists(
+        &mut self,
+        prev: &BrowserState,
+        dropped: &[Arc<Tab>],
+    ) {
+        let is_picture = |t: &Tab| crate::pin_share::holder_of_page(Some(t)).is_some();
+        let pages = dropped
+            .iter()
+            .filter(|t| holds_address(t) && !is_picture(t));
+        let mut pages: Vec<_> = pages.collect();
+        if pages.is_empty() {
+            return;
+        }
+        pages.sort_by_key(|t| std::cmp::Reverse((owns_native_page(t), t.last_active_at)));
+        let ids: HashSet<_> = dropped.iter().map(|t| &t.id).collect();
+        let families: HashSet<_> = pages.iter().map(|t| (&t.profile_id, t.pin_key())).collect();
+        let in_family = |t: &&Arc<Tab>| families.contains(&(&t.profile_id, t.pin_key()));
+        let forgotten = self.out.changes.forgotten_tabs.iter();
+        let forgotten: HashSet<_> = forgotten
+            .filter_map(|id| prev.tabs.get(id))
+            .map(|t| (&t.profile_id, t.pin_key()))
+            .collect();
+        let mut known = HashSet::new();
+        for t in self.s.tabs.values().filter(in_family) {
+            known.insert((&t.profile_id, t.pin_key(), address_form(&t.url)));
+        }
+        let left = prev.tabs.values().filter(in_family);
+        for was in left.filter(|t| !ids.contains(&t.id)) {
+            let now = self.s.tabs.get(&was.id).unwrap_or(was);
+            known.insert((&was.profile_id, was.pin_key(), address_form(&now.url)));
+        }
+        let lost: Vec<_> = pages
+            .into_iter()
+            .filter(|t| !forgotten.contains(&(&t.profile_id, t.pin_key())))
+            .filter(|t| !is_listed(self.s, t, self.now))
+            .filter(|t| known.insert((&t.profile_id, t.pin_key(), address_form(&t.url))))
+            .cloned()
+            .collect();
+        self.record_pages(&lost, false);
     }
 
     pub(in crate::actions) fn record_replaced_page(&mut self, was: Arc<Tab>) {

@@ -66,7 +66,7 @@ Issue #717. Config files and themes are `spec/config.md`; page scripting over CD
   A question that goes away unanswered refuses the program at once and never counts as a yes, and Ardia doesn't show it
   again. If its window closed, the same 30 s apply. If another question took its place, the program may ask again right
   away, but only once in a row; the next time the 30 s apply. The same waits apply
-  to a program that can only be allowed once. On Linux, where a window draws one question at a time, a program's question isn't shown over
+  to a program that can only be allowed once. On Linux and Windows, where a window draws one question at a time, a program's question isn't shown over
   one that is already open; the program hears that Ardia is asking something else, and the
   rule for a question that lost its place applies. After two Don't Allow answers within a minute for programs
   run by the same tool, such as `python3`, Ardia waits 30 s before it asks about that tool again and says so; an Allow
@@ -111,6 +111,18 @@ Issue #717. Config files and themes are `spec/config.md`; page scripting over CD
   program, or hands the connected socket to one, is keyed as that program, and one that preloads into or traces an
   allowed program runs inside it. None of that gets further than writing an entry into `ArdiaControlApprovals.json`,
   which the user's processes can already do.
+- **Who the program is (Windows).** The app reads the pipe client's pid and its creation time, so a reused pid can't
+  stand in for it. A client running the file at Ardia's own path is a
+  second launch and is admitted launch-only, as on Linux: it can hand over links and nothing else. Any other program rings the same doorbell,
+  keyed by path + a SHA-256 of the file it runs (`control_peer/windows.rs`): Ardia opens the image sharing reads only,
+  so nobody can change or replace it meanwhile, and hashes that open file. A shell, interpreter or relay (the list
+  above plus `cmd`, `powershell`, `wscript`, `mshta`, `rundll32`, `py` and similar), a renamed copy of one in a `PATH`
+  folder, a program on a network drive and one Ardia can't open can only be allowed once. Ardia doesn't read
+  Authenticode signatures yet (#8065), and the doorbell says so instead of calling a program unsigned. The question is a native
+  dialog whose default button is Don't Allow, so Enter or Escape typed for a page never lets a program in. What it doesn't
+  stop: a renamed shell that was altered (bytes added at its end change its hash) or whose original isn't in a local
+  `PATH` folder is keyed like any program, so allowing it allows what it is given; a pipe handle passed to another process keeps the identity of the one that opened it, and code injected into
+  an allowed program runs as that program.
 - **Test instances keep the old rule.** A test instance (a build not signed for distribution with a scratch
   `ARDIA_DATA_DIR`, `.agents/guides/architecture.md` › Launch variables) admits every process of the user, as before, so agents'
   and tests' clients keep working against hidden instances. `ARDIA_TEST controlDoorbell` gives one the doorbell to
@@ -127,7 +139,10 @@ Issue #717. Config files and themes are `spec/config.md`; page scripting over CD
 
 ### Limits
 
-At most 16 connections (more are closed at accept). Per connection: one input line at most 1,048,576 bytes before its
+Ardia accepts up to 32 connections on macOS and Linux and 8 on the Windows named pipe, replying to the next client
+with a refusal at accept time. On the Windows pipe the refusal rides the one spare pipe instance: while it is busy
+refusing a ninth client, a tenth finds every instance in use and gets the pipe-busy error (`ERROR_PIPE_BUSY`) instead
+of a refusal line (Ardia's own launcher waits and retries until its deadline). Per connection: one input line at most 1,048,576 bytes before its
 newline, an incomplete line closes the connection after 30 s, at most 32 requests waiting for a reply, at most 4 MB of
 output buffered. Events beyond 1,000 waiting on one connection, or beyond what fits in the 4 MB, drop the oldest
 waiting events (never a reply, never a partly written line; an event larger than the whole budget is dropped
@@ -399,12 +414,13 @@ clipboard writes, internal pages). That is the point of it, and it is opt-in beh
 | `user.idle`, `user.active` * | `idle` (threshold, s) |
 | `page.error` | `windowId`, `tabId`, `profile`, `url`, `status` |
 | `bookmarks.changed` | `profile`, `added`, `changed`, `removed` (bookmark ids, at most 1000 each), `count` |
-| `history.removed` | accepted by `subscribe`, not currently sent |
+| `history.removed` | `profiles` (every profile that shares that history), `all`, `ranges` (`since`, `before` in ms; `before` is exclusive, null when the range has no end), `urls` |
 | `download.changed` | `id`, `change` (`added`/`updated`/`removed`), `state`, `paused`, `dangerous`, `awaitsKeep`, `filename`, `profile` |
-| `profile.changed` | `profile`, `change` (`created`/`updated`/`removed`), `name`, `keys` (what changed, `default` when it became the default); or `change: "reordered"`, `order` |
+| `profile.changed` | `profile`, `change` (`created`/`updated`/`removed`), `name`, and `keys` (what changed) when `updated` |
 | `permission.prompted` | `windowId`, `tabId`, `id`, `origin`, `permissions`, `queued` |
 | `password.prompted` * | `windowId`, `tabId`, `origin`, `state`, `username`, `usernames` |
 | `menu.opened` | `id`, `kind` (`page`: a context menu a hidden Ardia captured), `windowId`, `tabId`, `items` (a count) |
+| `challenge.shown`, `challenge.cleared` * | `windowId`, `tabId`, `profile`, `url`, `title`, `provider`, `kind`, `state` (`spec/control-socket.md` › Seeing a bot challenge) |
 
 \* Named-only: `"*"` never includes them; a subscriber names each one. Notification text never goes into a hook's
 environment (no `ARDIA_TITLE`, no `ARDIA_URL`) and the runner never logs it.
@@ -421,8 +437,13 @@ environment (no `ARDIA_TITLE`, no `ARDIA_URL`) and the runner never logs it.
   time of the last document commit (`committedAt`) and the main frame's HTTP status (`httpStatus`); a new
   `committedAt` is a document navigation, a new URL alone is same-document.
 - `bookmarks.changed` is one event per profile per change, for a title, address, folder or order change, never for
-  a favicon or a profile's bookmarks loading. `history.removed` is accepted by `subscribe` but not currently sent.
-  `download.changed` skips progress: it's sent when a download starts, finishes, fails, pauses, resumes or is
+  a favicon or a profile's bookmarks loading.
+- `history.removed` passes on each deletion the engine reports, whatever asked for it: the History page, the command bar,
+  Clear Browsing Data, `history.remove` and `history.clear`, sync, an extension or Chromium's own expiry. Removed pages
+  are named in `urls`, and a large removal arrives as several events. `all` and `ranges` name no pages, so a client that
+  keeps a list asks `history.search` again. Nothing is sent for what `history.search` never lists, such as a page seen
+  only in a WebKit tab, or for a deletion before the profile's history has loaded.
+- `download.changed` skips progress: it's sent when a download starts, finishes, fails, pauses, resumes or is
   removed, or when it turns dangerous or waits to be kept.
 - `page.error` is sent once per committed main-frame document whose status is 400 to 599: never for subframes,
   same-document changes, cancelled or stale commits. Builds whose engine doesn't report `httpStatus` send none.
@@ -546,7 +567,7 @@ the data dir (`air-traffic.json`, version 2: an ordered `rules` list and a `fall
   choice when nothing answered (no hook fit, a route hook's profile is gone, or a program hook gave no answer in
   time). With no Everything Else choice the link takes Ardia's usual routing. When the front browser window is
   Incognito as the link arrives, an `http`/`https` link no rule or hook took opens as a tab in that window instead of
-  Everything Else, Little Ardia or the usual routing (Dia's behaviour, #7006); `file:` and app links keep the usual
+  Everything Else, Little Ardia or the usual routing (#7006). `file:` and app links keep the usual
   routing. The window is noted once for a whole batch, before any hook is asked or any of its links opens (so a rule opening an earlier link in a regular window doesn't pull the rest out of Incognito), and if it closes while a hook decides or before the link
   lands, the link opens in a new Incognito window of the same profile, never a regular one, and the rest of its batch
   joins that window; if that profile was deleted meanwhile, the link is dropped.
@@ -574,7 +595,11 @@ the data dir (`air-traffic.json`, version 2: an ordered `rules` list and a `fall
 - **Versions.** Version 2 added `groupKey`; a version 1 file reads unchanged, its rules naming no group. A build from
   before a version reads a newer file as no rules, since downgrades aren't supported.
 - **Source apps.** The app (bundle id, name) of the last 20 distinct apps that sent a link is kept in
-  `link-sources.json` for the app picker, on this Mac only and never sent.
+  `link-sources.json` for the app picker, on this computer only and never sent. On Windows the id is the program's file
+  name (`slack.exe`) and the name its file description: the `Ardia.exe` a link starts looks up the program that started
+  it (`engine/windows/src/ardia/win/link_sender.cc`) and hands both to the running Ardia. A link opened through
+  Windows itself (Explorer, `rundll32`, Search) names no app. Linux names none yet
+  ([#13148](https://github.com/ardia-browser/ardia/issues/13148)).
 - **Try a Link** (`preview` in `crates/ui/src/settings/automations/landing.rs`) routes the link with the same
   `route_link` the real decision uses, then checks the `link.opening` hooks from hooks.json: it names the rule, hook,
   Everything Else or usual routing that would take the link and where it would open, tab group included. A

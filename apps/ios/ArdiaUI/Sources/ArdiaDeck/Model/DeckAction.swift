@@ -16,4 +16,5 @@ nonisolated public enum DeckAction: Hashable, Sendable {
   case removeFromGroups(tabIDs: [String])
   case ungroup(id: String)
   case tidy(tabIDs: [String])
+  case arrange(ids: [String])
 }

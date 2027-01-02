@@ -14,49 +14,7 @@ use crate::control_scope::{ControlScope, PerScope};
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
 
-pub const EVENTS: &[&str] = &[
-    "window.opened",
-    "window.closed",
-    "window.focused",
-    "tab.opened",
-    "tab.closed",
-    "tab.activated",
-    "tab.navigated",
-    "settings.changed",
-    "app.launched",
-    "app.quitting",
-    "app.activated",
-    "app.deactivated",
-    "tab.idle",
-    "tab.resumed",
-    "media.started",
-    "media.stopped",
-    "tab.crashed",
-    "notification.shown",
-    "peek.opened",
-    "peek.closed",
-    "littleArdia.opened",
-    "split.created",
-    "split.closed",
-    "pin.added",
-    "pin.removed",
-    "tab.moved",
-    "profile.switched",
-    "system.sleep",
-    "system.wake",
-    "user.idle",
-    "user.active",
-    "page.error",
-    "bookmarks.changed",
-    "history.removed",
-    "download.changed",
-    "profile.changed",
-    "permission.prompted",
-    "password.prompted",
-    "menu.opened",
-    "challenge.shown",
-    "challenge.cleared",
-];
+pub use state::automation_rules::AUTOMATION_EVENTS as EVENTS;
 
 const NAMED_ONLY: &[&str] = &[
     "notification.shown",
@@ -421,13 +379,6 @@ fn refresh_user_idle() {
     let needs = with_book(|book| user_idle_needs(book));
     crate::control_signals::watch_user_idle(needs);
 }
-
-const SYSTEM_SIGNALS: &[&str] = &[
-    "app.activated",
-    "app.deactivated",
-    "system.sleep",
-    "system.wake",
-];
 
 pub fn stop_all() {
     let watching = with_book(|book| {
@@ -1461,6 +1412,7 @@ pub fn diff(
 }
 
 mod bookmarks;
+mod history;
 mod outbox;
 
 pub use bookmarks::bookmark_changes;
@@ -1750,9 +1702,6 @@ impl AppCoordinator {
             start_idle_thread(self);
         }
         crate::control_ops::challenge::watch(self);
-        if SYSTEM_SIGNALS.iter().any(|name| sub.events.contains(name)) {
-            crate::control_signals::start();
-        }
         refresh_user_idle();
         if sub.events.contains("user.idle") {
             let idle: Vec<i64> = sub
@@ -2169,7 +2118,7 @@ pub(crate) mod tests {
         with_book(|book| book.commits.get(tab).map(|commit| commit.url.clone()))
     }
 
-    struct Lines(Arc<Mutex<Vec<u8>>>);
+    pub(super) struct Lines(pub(super) Arc<Mutex<Vec<u8>>>);
 
     impl Write for Lines {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
@@ -2189,7 +2138,7 @@ pub(crate) mod tests {
             .collect()
     }
 
-    fn wait_for(
+    pub(super) fn wait_for(
         buffer: &Arc<Mutex<Vec<u8>>>,
         app: &AppCoordinator,
         found: impl Fn(&[Value]) -> bool,

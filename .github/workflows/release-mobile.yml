@@ -358,7 +358,7 @@ jobs:
 
   release:
     if: github.event_name == 'workflow_dispatch' && needs.plan.result == 'success' && (inputs.platforms == 'both' || inputs.platforms == 'ios') && ((needs.plan.outputs.ios == 'dry-run' || needs.plan.outputs.ios == 'upload' || needs.plan.outputs.ios == 'device'))
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 30
     concurrency:
       group: ios-release
@@ -367,6 +367,7 @@ jobs:
       build: ${{ steps.plan.outputs.build }}
       version: ${{ steps.plan.outputs.version }}
     env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       ASC_KEY: ${{ github.workspace }}/.ci/asc/AuthKey.p8
       ASC_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
       ASC_ISSUER: ${{ secrets.NOTARY_ISSUER }}
@@ -429,6 +430,16 @@ jobs:
         run: |
           set -euo pipefail
           echo "hash=$(python3 -I scripts/ci/mobile-lock-hash.py --lock Cargo.lock --manifest Cargo.toml --toolchain rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - id: core-sources
+        name: Hash the files the mobile core is built from
+        run: |
+          set -euo pipefail
+          if python3 -I scripts/ci/mobile-lock-hash.py --help | grep -F -e --ios-sources >/dev/null; then
+            hash=$(python3 -I scripts/ci/mobile-lock-hash.py --ios-sources)
+          else
+            hash=$(git ls-tree HEAD -- Cargo.toml rust-toolchain.toml scripts/platform/mobile/build-core.sh scripts/lib/cargo-path.sh spec/data/tlds.ts spec/data/bangList.json crates | git hash-object --stdin)
+          fi
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
       - id: prebuilt
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -436,7 +447,7 @@ jobs:
             mobile/core/ArdiaMobileFFI.xcframework
             mobile/core/Sources/ArdiaMobile/ArdiaMobile.swift
             mobile/core/.inputs-hash
-          key: mobile-core-xcframework-ios-mobile-v1-${{ steps.mobile-lock.outputs.hash }}-${{ hashFiles('rust-toolchain.toml', 'scripts/lib/cargo-path.sh', 'scripts/mobile/build-core.sh', 'Cargo.toml', 'crates/**', 'spec/data/tlds.ts', 'spec/data/bangList.json') }}
+          key: mobile-core-xcframework-ios-mobile-v2-${{ steps.mobile-lock.outputs.hash }}-${{ steps.core-sources.outputs.hash }}
       - id: cas-key
         env:
           PREBUILT_KEY: ${{ steps.prebuilt.outputs.cache-primary-key }}
@@ -760,7 +771,7 @@ jobs:
         run: |
           set -euo pipefail
           missing=""
-          needed="apps/android/scripts/android-version.ts apps/android/scripts/androidRelease.ts apps/android/scripts/sign-release-apk apps/android/scripts/sign-release-apk.test.sh apps/android/scripts/sign-release-aab apps/android/scripts/release-plan apps/android/scripts/release-plan.test.sh apps/android/scripts/build-release-apk apps/android/scripts/check-release-apk apps/android/scripts/check-release-apk.test.py scripts/mobile/phonon/phonon-check.py"
+          needed="apps/android/scripts/android-version.ts apps/android/scripts/androidRelease.ts apps/android/scripts/sign-release-apk apps/android/scripts/sign-release-apk.test.sh apps/android/scripts/sign-release-aab apps/android/scripts/release-plan apps/android/scripts/release-plan.test.sh apps/android/scripts/build-release-apk apps/android/scripts/check-release-apk apps/android/scripts/check-release-apk.test.py scripts/platform/mobile/phonon/phonon-check.py"
           for file in $needed; do
             [ -f "$file" ] || missing="$missing $file"
           done
@@ -839,11 +850,21 @@ jobs:
           if [ -f scripts/ci/mobile-lock-hash.py ]; then
             echo "hash=$(python3 -I scripts/ci/mobile-lock-hash.py --lock Cargo.lock --manifest Cargo.toml --toolchain rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
           fi
+      - id: core-sources
+        name: Hash the files the mobile core is built from
+        run: |
+          set -euo pipefail
+          if python3 -I scripts/ci/mobile-lock-hash.py --help | grep -F -e --android-sources >/dev/null; then
+            hash=$(python3 -I scripts/ci/mobile-lock-hash.py --android-sources)
+          else
+            hash=$(git ls-tree HEAD -- Cargo.toml rust-toolchain.toml scripts/platform/mobile/build-android-core.sh scripts/lib/cargo-path.sh mobile/core/android/uniffi.toml mobile/core/android/core.properties spec/data/tlds.ts spec/data/bangList.json crates | git hash-object --stdin)
+          fi
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
       - id: prebuilt
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: mobile/core/android/core
-          key: mobile-core-android-prebuilt-arm64-mobile-v1-${{ steps.mobile-lock.outputs.hash || hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}-${{ hashFiles('rust-toolchain.toml', 'scripts/lib/cargo-path.sh', 'scripts/mobile/build-android-core.sh', 'mobile/core/android/uniffi.toml', 'mobile/core/android/core.properties', 'Cargo.toml', 'crates/**', 'spec/data/tlds.ts', 'spec/data/bangList.json') }}
+          key: mobile-core-android-prebuilt-arm64-mobile-v2-${{ steps.mobile-lock.outputs.hash || hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}-${{ steps.core-sources.outputs.hash }}
       - id: rust-env
         if: true && steps.prebuilt.outputs.cache-hit != 'true'
         uses: ./.github/actions/rust-env
@@ -890,7 +911,7 @@ jobs:
         uses: ./.github/actions/phonon-android
       - name: Build Android Rust release core
         if: true && steps.prebuilt.outputs.cache-hit != 'true'
-        run: scripts/mobile/build-android-core.sh --abi arm64-v8a --profile mobile
+        run: scripts/platform/mobile/build-android-core.sh --abi arm64-v8a --profile mobile
       - if: github.ref == 'refs/heads/main' && (success() && true && steps.prebuilt.outputs.cache-hit != 'true')
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:

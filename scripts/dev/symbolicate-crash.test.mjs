@@ -334,7 +334,7 @@ test("--help prints the header", () => {
 });
 
 test("publish-engine.sh copies the dSYMs with the framework, packs them before stripping and uploads them", () => {
-  const source = readFileSync(join(scripts, "publish-engine.sh"), "utf8");
+  const source = readFileSync(join(scripts, "check/publish-engine.sh"), "utf8");
   const copy = source.indexOf('"$framework" "$work/Ardia.app/Contents/Frameworks/" "$(dirname "$framework")" "$out/dsyms")');
   const locked = source.indexOf('locked" chromium --wait 500 -- "${copy[@]}"');
   const pack = source.indexOf('pack-symbols.sh" "$work/Ardia.app/Contents/Frameworks/Chromium Framework.framework" "$out/dsyms" "$symbols_archive" "$uuids_file"');
@@ -502,9 +502,10 @@ test("the macOS archive carries both dSYMs through signing and the release check
   const gate = step(publish, /for arch in arm64 x86_64/);
   for (const cpu of ["arm64", "x64"]) {
     const name = upload(sign).with.name.replace(/\$\{\{ matrix.cpu \}\}/, cpu);
-    const download = publish.steps.findIndex((step) => step.with?.name === name);
+    const download = step(publish, new RegExp(`^start ${name} `, "m"));
     assert.ok(download >= 0 && download < gate);
-    assert.equal(publish.steps[download].with.path, "dist/\x24{{ inputs.version }}" + (cpu === "x64" ? "-x86_64" : ""));
+    assert.equal(publish.steps[download].if, undefined);
+    assert.equal(publish.steps[download].run.match(new RegExp(`^start ${name} "(.+)"$`, "m"))[1], "dist/$VERSION" + (cpu === "x64" ? "-x86_64" : ""));
   }
   assert.equal(publish.steps[gate].if, undefined);
   assert.match(publish.steps[gate].run, /test -s .*app_symbols_name.*"\$arch"[\s\S]*test -s .*app_uuids_name.*"\$arch"/);

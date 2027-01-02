@@ -89,7 +89,7 @@ class Host : public TabStripModelObserver,
   bool HandOverWindowCommand(HWND window, WPARAM command, LPARAM point);
   void HoldPagePlace(HWND window, WINDOWPOS& change);
   void PageMoved(HWND window, const WINDOWPOS& change);
-  void PageActivationChanged();
+  void PageActivationChanged(HWND activated);
   void PageDestroyed(HWND window);
   bool OpenAsOffer(BrowserWindowInterface* browser,
                    WindowOpenDisposition disposition,
@@ -103,6 +103,7 @@ class Host : public TabStripModelObserver,
       TabStripModel* tab_strip_model,
       const TabStripModelChange& change,
       const TabStripSelectionChange& selection) override;
+  void OnTabBlockedStateChanged(tabs::TabInterface* tab) override;
 
   void OnBrowserCreated(BrowserWindowInterface* browser) override;
   void OnBrowserClosed(BrowserWindowInterface* browser) override;
@@ -117,6 +118,7 @@ class Host : public TabStripModelObserver,
   content::WebContents* TabWithKey(const std::string& key) const override;
   std::string KeyOfTab(int tab_id) const override;
   std::optional<std::string> DesktopNameOf(Profile* profile) const override;
+  Profile* LoadedProfileNamed(const std::string& name) const override;
   gfx::Rect WindowBounds(uint64_t app_window,
                          const gfx::Size& described) const override;
   ardia::desktop::AppPlace PlaceInApp(const gfx::Rect& bounds) const override;
@@ -170,6 +172,10 @@ class Host : public TabStripModelObserver,
   void DispatchExtensionViewOp(HostedExtensionView& hosted,
                                const base::DictValue& args,
                                ValueReply reply);
+  void SizeHiddenPage(Browser* browser,
+                      const ardia::desktop::DesktopPageKeys& only = std::nullopt);
+  void SizeHiddenPages(HWND parent,
+                       const ardia::desktop::DesktopPageKeys& only);
   void DispatchWindowOp(const base::DictValue& args,
                         HWND window,
                         ValueReply reply);
@@ -218,6 +224,7 @@ class Host : public TabStripModelObserver,
                     bool follow,
                     bool background);
   void ApplyWantedKeyboard(HWND parent);
+  void RememberActivation(HWND parent);
   bool IsUsersParent(HWND parent);
   void ActivateFrontPage(HWND parent);
   std::string KeyboardPage() const;

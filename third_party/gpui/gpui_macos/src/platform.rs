@@ -834,7 +834,7 @@ impl Platform for MacPlatform {
     }
 
     fn primary_display(&self) -> Option<Rc<dyn PlatformDisplay>> {
-        Some(Rc::new(MacDisplay::primary()))
+        MacDisplay::primary().map(|display| Rc::new(display) as Rc<_>)
     }
 
     fn pointer_position(&self) -> Option<(DisplayId, gpui::Point<gpui::Pixels>)> {
@@ -1276,6 +1276,14 @@ impl Platform for MacPlatform {
 
     fn power_mode(&self) -> PowerMode {
         process_info::power_mode()
+    }
+
+    fn gpu_specs(&self) -> Option<gpui::GpuSpecs> {
+        renderer::gpu_specs().log_err()
+    }
+
+    fn gpu_frame_failures(&self) -> Option<gpui::GpuFrameFailures> {
+        Some(renderer::gpu_frame_failures())
     }
 
     fn show_system_notification(&self, notification: gpui::SystemNotification) {

@@ -41,6 +41,13 @@ test("ps elapsed times parse in every form ps prints", () => {
   expect(elapsedSeconds("soon")).toBeNull();
 });
 
+test("dead Linux processes do not count as running browsers", () => {
+  const pid = process.pid + 1;
+  for (const state of ["X", "x", "Z", "X+"]) {
+    expect(browserProcesses(`${pid} ${state} 00:03 chrome`, "linux", () => "/usr/lib/ardia/chrome")).toEqual({ running: false });
+  }
+});
+
 test("the youngest Ardia main process decides how long Ardia has been up", () => {
   const pid = process.pid + 1;
   const listing = [`${pid} S 01:00:00 /Applications/Ardia.app/Contents/MacOS/Ardia`, `${pid + 1} S 00:02 /Users/me/Test Builds/Ardia.app/Contents/MacOS/Ardia`, `${pid + 2} S 00:01 /Applications/Ardia.app/Contents/Frameworks/Ardia Helper.app/Contents/MacOS/Ardia Helper`].join("\n");

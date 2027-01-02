@@ -33,17 +33,20 @@ fn only_zombies_left(belongs: impl Fn(i32, i32) -> bool) -> bool {
     else {
         return false;
     };
-    listing.status.success()
-        && String::from_utf8_lossy(&listing.stdout).lines().all(|row| {
-            let mut fields = row.split_whitespace();
-            let pid = fields.next().and_then(|field| field.parse().ok());
-            let pgid = fields.next().and_then(|field| field.parse().ok());
-            let state = fields.next().unwrap_or_default();
-            match (pid, pgid) {
-                (Some(pid), Some(pgid)) if belongs(pid, pgid) => state.starts_with('Z'),
-                _ => true,
-            }
-        })
+    listing.status.success() && only_ended(&String::from_utf8_lossy(&listing.stdout), belongs)
+}
+
+fn only_ended(listing: &str, belongs: impl Fn(i32, i32) -> bool) -> bool {
+    listing.lines().all(|row| {
+        let mut fields = row.split_whitespace();
+        let pid = fields.next().and_then(|field| field.parse().ok());
+        let pgid = fields.next().and_then(|field| field.parse().ok());
+        let state = fields.next().unwrap_or_default();
+        match (pid, pgid) {
+            (Some(pid), Some(pgid)) if belongs(pid, pgid) => state.starts_with(['Z', 'X', 'x']),
+            _ => true,
+        }
+    })
 }
 
 #[cfg(test)]
@@ -53,6 +56,13 @@ mod tests {
     use std::time::Duration;
 
     use super::{group_gone_within, pid_gone_within};
+
+    #[test]
+    fn dead_rows_do_not_keep_a_group_alive() {
+        let group = |_, pgid| pgid == 42;
+        assert!(super::only_ended("1 42 X\n2 42 x\n3 42 Z+\n4 43 S", group));
+        assert!(!super::only_ended("1 42 X\n2 42 S", group));
+    }
 
     const BRIEFLY: Duration = Duration::from_millis(300);
     const PATIENTLY: Duration = Duration::from_secs(5);

@@ -86,7 +86,7 @@ finish() {
     kill -0 -- "-$leader" 2> /dev/null && group="$leader"
     for pid in $pids; do kill -0 "$pid" 2> /dev/null && signalled="$signalled $pid"; done
     table="$(ps -A -o pid=,pgid=,stat= 2> /dev/null)" || return 1
-    awk -v group="$group" -v pids="$signalled" 'BEGIN { n = split(pids, list, " "); for (i = 1; i <= n; i++) want[list[i]] = 1 } { up = $3 !~ /^Z/ || $3 ~ /l/ } group != "" && $2 == group { seen_group = 1; if (up) alive = 1 } $1 in want { seen[$1] = 1; if (up) alive = 1 } END { if (group != "" && !seen_group) alive = 1; for (p in want) if (!(p in seen)) alive = 1; exit alive ? 3 : 0 }' <<< "$table"
+    awk -v group="$group" -v pids="$signalled" 'BEGIN { n = split(pids, list, " "); for (i = 1; i <= n; i++) want[list[i]] = 1 } { up = $3 !~ /^[ZXx]/ || $3 ~ /l/ } group != "" && $2 == group { seen_group = 1; if (up) alive = 1 } $1 in want { seen[$1] = 1; if (up) alive = 1 } END { if (group != "" && !seen_group) alive = 1; for (p in want) if (!(p in seen)) alive = 1; exit alive ? 3 : 0 }' <<< "$table"
   }
   adopt() {
     local fresh pid

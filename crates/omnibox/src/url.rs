@@ -849,7 +849,7 @@ const SITE_TRACKERS: [(&[&str], &[&str], &[&str]); 11] = [
         &[],
     ),
     (&["open.spotify.com"], &["si", "nd", "context"], &[]),
-    (&["instagram.com"], &["igsh", "img_index"], &[]),
+    (&["instagram.com"], &["igsh"], &[]),
     (
         &["x.com", "twitter.com"],
         &["s", "t", "ref_src", "ref_url"],
@@ -1559,6 +1559,26 @@ mod tests {
             Some(PasteAction::Search("two words".into()))
         );
         assert_eq!(classify_paste("   "), None);
+    }
+
+    #[test]
+    fn instagram_links_keep_the_selected_slide() {
+        let slide = "https://www.instagram.com/p/example/?img_index=3";
+        for shared in [
+            "https://www.instagram.com/p/example/?img_index=3&igsh=share&utm_source=chat",
+            slide,
+        ] {
+            assert_eq!(
+                crate::copied_link::copied_links([("", shared)], false),
+                slide,
+                "{shared}"
+            );
+            assert_eq!(
+                classify_paste(shared),
+                Some(PasteAction::Go(slide.into())),
+                "{shared}"
+            );
+        }
     }
 
     #[test]

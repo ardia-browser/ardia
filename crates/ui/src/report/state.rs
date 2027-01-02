@@ -3,7 +3,6 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 use state::WindowId;
 
-use super::identity::fnv1a32;
 use super::{ReportDraft, ReportFile, ReportKind};
 
 pub const RETRY_DELAYS_MS: [u64; 2] = [2_000, 8_000];
@@ -267,11 +266,24 @@ pub fn asked_by(payload: &Value) -> Value {
         ] {
             fields.remove(own);
         }
-        if let Some(page) = fields.get_mut("page_address") {
-            *page = Value::from(page.as_str().map_or(0, fnv1a32));
-        }
     }
     asked
+}
+
+pub fn kept_on_disk(asked: &Value) -> Value {
+    let mut kept = asked.clone();
+    if let Some(page) = kept.get_mut("page_address") {
+        *page = Value::Bool(true);
+    }
+    kept
+}
+
+pub fn forgot_its_page(failed: &UploadState) -> bool {
+    matches!(
+        failed,
+        UploadState::Failed { created: Some(created), .. }
+            if created.asked.get("page_address") == Some(&Value::Bool(true))
+    )
 }
 
 pub fn said_by(draft: &ReportDraft) -> Value {
@@ -295,6 +307,7 @@ pub fn restart_reason(
     payload: &Value,
 ) -> Option<RestartReason> {
     let UploadState::Failed {
+        stage,
         created: Some(created),
         class,
         ..
@@ -314,7 +327,11 @@ pub fn restart_reason(
     if !unchanged {
         return Some(RestartReason::FilesChanged);
     }
-    (created.asked != asked_by(payload) && created.asked != said_by(draft))
+    let mut now = asked_by(payload);
+    if *stage == FailedStage::Complete && draft.attach.page && forgot_its_page(failed) {
+        now["page_address"] = Value::Bool(true);
+    }
+    (created.asked != now && created.asked != said_by(draft))
         .then_some(RestartReason::ReportChanged)
 }
 
@@ -707,7 +724,11 @@ mod tests {
         }
         assert_eq!(restart_reason(&without_files, &[], &draft, &payload), None);
         let on = |page: &str| asked_by(&serde_json::json!({ "page_address": page }));
-        assert!(!on("https://a.test/private").to_string().contains("a.test"));
+        assert!(
+            !kept_on_disk(&on("https://a.test/private"))
+                .to_string()
+                .contains("a.test")
+        );
         assert_eq!(on("https://a.test/"), on("https://a.test/"));
         assert_ne!(on("https://a.test/"), on("https://b.test/"));
         let updated = serde_json::json!({"title": "t", "app_version": "2", "os_version": "macOS 27", "arch": "arm64"});

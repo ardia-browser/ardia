@@ -5,7 +5,7 @@ use serde_json::{Map, Value, json};
 use ui::report::identity::anonymous_identity;
 use ui::report::state::{
     Created, FailedStage, FailureClass, Recorded, RecordingState, ReportView, TraceState,
-    UploadState, failure_message, said_by,
+    UploadState, failure_message, kept_on_disk, said_by,
 };
 use ui::report::{Attach, DEFAULT_ATTACH, ReportDraft, ReportKind};
 
@@ -99,7 +99,7 @@ fn created_json(created: &Created) -> Value {
         out.insert("declared".into(), json!(created.declared));
     }
     if !created.asked.is_null() {
-        out.insert("asked".into(), created.asked.clone());
+        out.insert("asked".into(), kept_on_disk(&created.asked));
     }
     Value::Object(out)
 }
@@ -287,7 +287,7 @@ fn created_from(value: Option<&Value>) -> Option<Created> {
         upload_urls,
         uploaded,
         declared,
-        asked: value.get("asked").cloned().unwrap_or_default(),
+        asked: value.get("asked").map(kept_on_disk).unwrap_or_default(),
     })
 }
 

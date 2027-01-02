@@ -4,10 +4,12 @@ use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 use state::BrowserState;
 use state::windows::WindowKind;
-use ui::report::state::{RestartReason, restart_reason};
+use ui::report::state::{RestartReason, forgot_its_page, restart_reason};
 use ui::report::{PayloadContext, ReportFile};
 
 use super::{ReportHub, ReportView, UploadState, build_payload};
+
+const PAGE_NOT_KEPT: &str = "<the page address this report was first sent with>";
 
 pub(super) type EngineVersionReader = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 
@@ -69,10 +71,15 @@ impl ReportHub {
         install_id: &str,
         files: Vec<ReportFile>,
     ) -> (PayloadContext, Option<RestartReason>) {
-        let context = self.context(view, upload, install_id, files.clone());
+        let mut context = self.context(view, upload, install_id, files.clone());
         let payload = build_payload(&view.draft, &context);
         match restart_reason(upload, &files, &view.draft, &payload) {
-            None => (context, None),
+            None => {
+                if forgot_its_page(upload) {
+                    context.page_address = Some(PAGE_NOT_KEPT.into());
+                }
+                (context, None)
+            }
             restart => (
                 self.context(view, &UploadState::Idle, install_id, files),
                 restart,
@@ -608,6 +615,109 @@ mod tests {
         });
         assert_eq!(failing.previewed(), previewed, "after reopening the sheet");
         assert_eq!(failing.send().len(), 1, "a new tab isn't a new report");
+    }
+
+    fn saved_draft(failing: &Failing) -> String {
+        failing.hub.settle();
+        let saved = failing
+            .dir
+            .path()
+            .join(crate::report_draft::SAVED_DRAFT_DOC);
+        std::fs::read_to_string(saved).expect("saved draft")
+    }
+
+    fn attach_page(failing: &Failing, on: bool) {
+        failing.hub.command(ReportCommand::SetAttach {
+            key: ui::report::state::AttachmentKey::Page,
+            on,
+        });
+    }
+
+    fn browse(failing: &Failing, url: &str) {
+        failing
+            .store
+            .dispatch(Action::NewTab {
+                window: failing.window.clone(),
+                tab: NewTab {
+                    url: Some(url.into()),
+                    ..NewTab::default()
+                },
+            })
+            .expect("tab");
+        failing.hub.command(ReportCommand::Close);
+        failing.hub.command(ReportCommand::Open {
+            window: failing.window.clone(),
+            source: ReportSource::Menu,
+        });
+    }
+
+    #[test]
+    fn the_saved_draft_says_a_page_went_with_the_report_but_not_which() {
+        let mut failing = Failing::new("report-page-saved");
+        attach_page(&failing, true);
+        assert_eq!(failing.send()[0]["page_address"], "https://example.com/");
+        let saved = saved_draft(&failing);
+        assert!(!saved.contains("example.com"), "{saved}");
+        let doc: Value = serde_json::from_str(&saved).expect("json");
+        assert_eq!(
+            doc["pending"]["created"]["asked"]["page_address"], true,
+            "a digest of the address can be matched against a list of addresses"
+        );
+        failing.relaunch();
+        browse(&failing, "https://other.test/");
+        assert_eq!(failing.send().len(), 1, "it was posted a second time");
+        failing.hub.command(ReportCommand::SetPreview(true));
+        let text = failing.hub.view().payload_preview.clone().expect("preview");
+        assert!(
+            !text.contains("other.test"),
+            "Preview shows an address that was never sent: {text}"
+        );
+        attach_page(&failing, false);
+        assert_eq!(failing.send().len(), 2, "the switch was never sent");
+    }
+
+    #[test]
+    fn a_saved_digest_of_the_page_is_dropped_without_posting_the_report_again() {
+        let mut failing = Failing::new("report-page-digest");
+        attach_page(&failing, true);
+        assert_eq!(failing.send().len(), 1);
+        let mut doc: Value = serde_json::from_str(&saved_draft(&failing)).expect("json");
+        doc["pending"]["created"]["asked"]["page_address"] = json!(2_381_046_107_u32);
+        std::fs::write(
+            failing
+                .dir
+                .path()
+                .join(crate::report_draft::SAVED_DRAFT_DOC),
+            doc.to_string(),
+        )
+        .expect("saved draft");
+        failing.relaunch();
+        assert_eq!(failing.send().len(), 1, "it was posted a second time");
+        let doc: Value = serde_json::from_str(&saved_draft(&failing)).expect("json");
+        assert_eq!(doc["pending"]["created"]["asked"]["page_address"], true);
+    }
+
+    #[test]
+    fn a_page_change_sends_the_report_again_until_only_a_saved_last_step_is_left() {
+        let mut failing = Failing::new("report-page-changed");
+        attach_page(&failing, true);
+        assert_eq!(failing.send().len(), 1);
+        browse(&failing, "https://other.test/");
+        let bodies = failing.send();
+        assert_eq!(bodies.len(), 2, "the new page was never sent");
+        assert_eq!(bodies[1]["page_address"], "https://other.test/");
+        failing.relaunch();
+        failing.hub.set(|v| v.page_address = None);
+        assert_eq!(failing.send().len(), 2, "it was posted a second time");
+        let mut mid_upload = Failing::at("report-page-mid-upload", "/files/recording.mp4");
+        attach_page(&mid_upload, true);
+        assert_eq!(mid_upload.send().len(), 1);
+        assert_eq!(mid_upload.send().len(), 1, "nothing changed");
+        mid_upload.relaunch();
+        browse(&mid_upload, "https://other.test/");
+        let bodies = mid_upload.send();
+        assert_eq!(bodies.len(), 2, "which page it posted isn't known");
+        assert_eq!(bodies[1]["page_address"], "https://other.test/");
     }
 
     #[test]

@@ -156,6 +156,9 @@ Record Performance Issue; Copy Diagnostics stays.
   version that kept no record of what it posted is sent as a new report, unless only its last step failed: that one may
   already be filed, so it is resumed while its files, text, contact, watch and switches stay as they were read back,
   and Preview shows it without System info or Settings (#19212).
+- The saved draft keeps that a page address went with a failed report, never the address or a digest of it, because
+  a digest can be matched against a list of addresses. After a restart such a report is sent anew, unless only its
+  last step failed: it is then resumed, and Preview says so where the address would be (#19212).
 - Windows and Linux hosts without the native sender open the repo's bug form with the details filled instead of the
   sheet (`scripts/build/linux/linux-port.md` › Report a Problem).
 

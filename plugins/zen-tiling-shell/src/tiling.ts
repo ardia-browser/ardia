@@ -119,7 +119,15 @@ export function adopt(tiling: Tiling, tabs: string[], active: string | null): Ti
   const live = new Set(unique(tabs));
   const panes = tiling.panes.filter((id) => live.has(id));
   if (panes.length === 0) return seed(active, [...live]);
-  const kept = panes.length === tiling.panes.length ? tiling : { panes, focus: clampFocus(panes, tiling.focus) };
+  let kept = tiling;
+  if (panes.length !== tiling.panes.length) {
+    const focused = clampFocus(tiling.panes, tiling.focus);
+    let droppedBefore = 0;
+    for (let at = 0; at < focused; at++) {
+      if (!live.has(tiling.panes[at])) droppedBefore++;
+    }
+    kept = { panes, focus: clampFocus(panes, focused - droppedBefore) };
+  }
   return active && live.has(active) ? show(kept, active) : kept;
 }
 

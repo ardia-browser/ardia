@@ -319,11 +319,13 @@ fn status(
     if !pip_frame.visible() && !speaker_shown && !unread_frame.visible() {
         return None;
     }
-    let joined = pip_frame.visible() && speaker_shown;
-    let shared = pip_frame.presence.min(speaker_frame.presence);
+    let seat = row_look::speaker_seat(pip_frame.presence);
+    let joined = seat.joined && speaker_shown;
+    let shift = speaker_frame.presence;
+    let speaker_presence = speaker_frame.presence * seat.presence;
     let place_speaker = |badge: gpui::Stateful<gpui::Div>| {
         if joined {
-            row_look::joined_tile_half(badge.absolute(), corners.pip, shared, 1)
+            row_look::joined_tile_half(badge.absolute(), corners.pip, shift, 1)
         } else {
             row_look::at_tile_corner(badge.absolute(), corners.speaker)
         }
@@ -338,11 +340,11 @@ fn status(
                     row_look::joined_tile_wash(
                         crate::sidebar::tab_media::joined_wash(
                             row_look::TILE_STATUS_RADIUS,
-                            shared,
+                            speaker_presence,
                             c.p,
                         ),
                         corners.pip,
-                        shared,
+                        shift,
                     )
                     .debug_selector(move || selector.to_string()),
                 )
@@ -368,7 +370,7 @@ fn status(
                         })
                 });
                 this.child(
-                    row_look::joined_tile_half(badge.absolute(), corners.pip, shared, 0)
+                    row_look::joined_tile_half(badge.absolute(), corners.pip, shift, 0)
                         .w(px(box_w))
                         .justify_center()
                         .opacity(pip_frame.presence)
@@ -407,7 +409,7 @@ fn status(
                         .justify_center()
                         .child(glyph)
                 }
-                .opacity(speaker_frame.presence)
+                .opacity(speaker_presence)
                 .scale(speaker_frame.scale());
                 this.child(badge)
             })

@@ -37,13 +37,26 @@ pub const fn tile_status_corners(under_folder_badge: bool) -> TileStatusCorners 
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpeakerSeat {
+    pub joined: bool,
+    pub presence: f32,
+}
+
+pub fn speaker_seat(pip_presence: f32) -> SpeakerSeat {
+    SpeakerSeat {
+        joined: pip_presence >= 0.5,
+        presence: (2.0 * pip_presence - 1.0).abs(),
+    }
+}
+
 pub fn at_tile_corner<E: Styled>(element: E, corner: TileCorner) -> E {
     offset_from_corner(element, corner, 0.0, 0.0)
 }
 
-pub fn joined_tile_wash<E: Styled>(element: E, corner: TileCorner, joined: f32) -> E {
+pub fn joined_tile_wash<E: Styled>(element: E, corner: TileCorner, shift: f32) -> E {
     let (w, h) = TILE_STATUS_BOX;
-    let x = TILE_JOINED_TRIM - TILE_JOINED_SHIFT * joined;
+    let x = TILE_JOINED_TRIM - TILE_JOINED_SHIFT * shift;
     offset_from_corner(element, corner, x, 0.0)
         .w(px(w - 2.0 * TILE_JOINED_TRIM))
         .h(px(h * 2.0))
@@ -52,13 +65,13 @@ pub fn joined_tile_wash<E: Styled>(element: E, corner: TileCorner, joined: f32) 
 pub fn joined_tile_half<E: Styled>(
     element: E,
     corner: TileCorner,
-    joined: f32,
+    shift: f32,
     from_corner: usize,
 ) -> E {
     offset_from_corner(
         element,
         corner,
-        -TILE_JOINED_SHIFT * joined,
+        -TILE_JOINED_SHIFT * shift,
         TILE_STATUS_BOX.1 * from_corner as f32,
     )
 }

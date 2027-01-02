@@ -9,8 +9,9 @@ use crate::mock::HostCall;
 use crate::scale::px as points;
 use crate::sidebar::row_look::{
     CLOSE_BOX, TILE_JOINED_SHIFT, TILE_JOINED_TRIM, TILE_STATUS_BOX, TILE_STATUS_INSET,
+    speaker_seat,
 };
-use crate::sidebar::tab_badge_motion::BADGE_MS;
+use crate::sidebar::tab_badge_motion::{self, BADGE_MS};
 use crate::sidebar::tab_row::{STATUS_GAP, STATUS_GLYPH_FRAME};
 
 fn close_to(a: Pixels, b: Pixels) -> bool {
@@ -275,6 +276,39 @@ fn a_top_app_tile_joins_sound_to_pip(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_top_app_folder_tile_joins_sound_to_pip(cx: &mut TestAppContext) {
     tile_joins_sound_to_pip(cx, true);
+}
+
+#[gpui::test]
+fn a_tiles_speaker_changes_seats_only_while_it_is_faded_out(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    browser.patch(cx, SettingsPatch::new().set("showTopAppBadges", true));
+    let tab = browser.active();
+    browser.set_pin(cx, &tab, Some(TabPin::TILE));
+    browser.new_tab(cx, "https://example.net/");
+    browser.settle_rows(cx);
+    sound(&browser, cx, &tab);
+    let speaker = selector("tile-mute", &tab);
+    for open in [true, false] {
+        browser.host.set_media_pip_open(&tab, open);
+        browser.redraw(cx);
+        let mut last = browser.drawn(cx, speaker);
+        let mut moves = 0;
+        for _ in 0..=BADGE_MS {
+            step(&browser, cx, 1);
+            let now = browser.drawn(cx, speaker);
+            if now != last {
+                let frame = tab_badge_motion::pip(browser.window.as_str(), &tab, open);
+                let shown = speaker_seat(frame.presence).presence;
+                assert!(shown < 0.1, "open {open}: moved at opacity {shown}");
+                moves += 1;
+            }
+            last = now;
+        }
+        assert_eq!(moves, 1, "open {open}: one move");
+    }
+    assert_eq!(speaker_seat(0.0).presence, 1.0);
+    assert_eq!(speaker_seat(1.0).presence, 1.0);
 }
 
 #[test]

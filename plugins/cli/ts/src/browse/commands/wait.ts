@@ -24,6 +24,8 @@ import { unitMillis } from "../../util/duration.ts";
 const URL_EVENTS = new Set(["Page.frameNavigated", "Page.navigatedWithinDocument"]);
 const WAIT_BACKOFF = [0.025, 0.05, 0.1];
 const VALID_STATES = new Set(["visible", "hidden", "attached", "detached"]);
+const WAIT_FORMS = ["text", "regex", "url", "load", "fn", "download"] as const;
+const NO_WORD_FORMS = ["url", "load", "fn"] as const;
 
 const STATE_BY_SELECTOR = `(s, needVisible) => {
   const el = ardiaBrowse.query(s);
@@ -85,12 +87,17 @@ export async function cmdWait(ctx: Ctx, argv: string[]): Promise<Result> {
     { "-t": "--text", "-u": "--url", "-l": "--load", "-f": "--fn" },
   );
   if (options["text"] !== undefined && options["regex"] !== undefined) throw new Usage("give --text or --regex, not both");
+  const forms = WAIT_FORMS.filter((key) => options[key] !== undefined);
+  if (forms.length > 1) throw new Usage(`give one wait condition, not ${forms.map((key) => `--${key}`).join(" and ")}`);
   if (options["flags"] !== undefined && options["regex"] === undefined) throw new Usage("--flags only goes with --regex");
   if (options["exact"] && options["text"] === undefined) throw new Usage("--exact only goes with --text");
+  if (options["isolated"] && options["main_world"]) throw new Usage("give --isolated or --main-world, not both");
+  if ((options["isolated"] || options["main_world"]) && options["fn"] === undefined) throw new Usage("--isolated and --main-world only go with --fn");
   if (options["state"] !== undefined && (options["text"] !== undefined || options["regex"] !== undefined)) throw new Usage("--state doesn't go with --text or --regex");
+  if (options["state"] !== undefined && forms.length > 0) throw new Usage("--state only goes with a selector");
   if ((options["text"] !== undefined || options["regex"] !== undefined) && args.length > 1) throw new Usage("wait --text/--regex takes at most one selector");
-  const otherForm = ["text", "regex", "download"].some((key) => options[key] !== undefined);
-  if (!otherForm && args.length > 0 && ["url", "load", "fn"].some((key) => typeof options[key] === "string")) {
+  if (options["load"] === true && args.length > 0) throw new Usage("--load takes load, domcontentloaded or networkidle");
+  if (NO_WORD_FORMS.some((key) => options[key] !== undefined) && args.length > 0) {
     throw new Usage(`wait --url, --load and --fn take one value, in quotes if it has spaces, not also ${args.join(" ")}`);
   }
   if (options["download"] && args.length > 1) throw new Usage(`wait --download takes one path, in quotes if it has spaces, not ${args.join(" ")}`);
@@ -103,6 +110,7 @@ export async function cmdWait(ctx: Ctx, argv: string[]): Promise<Result> {
   if (rawTimeout !== undefined && (String(rawTimeout).trim() === "" || !Number.isFinite(timeout) || timeout < 0)) {
     throw new Usage(`--timeout takes milliseconds, 500ms, 30s or 2m, not ${rawTimeout}`);
   }
+  if (forms.length === 0) need(args, 1, "wait <selector|ms> | --text | --url | --load | --fn");
   const plain = Object.keys(options).length === 0 && args.length > 0 ? plainNumber(args[0] as string) ?? unitMillis(args[0]) : undefined;
   if ((rawTimeout !== undefined && timeout > MAX_GIVEN) || (plain !== undefined && plain / 1000 > MAX_GIVEN)) {
     throw new Usage(`waits are capped at one day (${Math.trunc(MAX_GIVEN * 1000)} ms); wait again for longer`);
@@ -200,7 +208,6 @@ export async function cmdWait(ctx: Ctx, argv: string[]): Promise<Result> {
     return new Result({ url: page.url, waited: "url" }, page.url);
   }
   if (options["load"] !== undefined) {
-    if (options["load"] === true && args.length > 0) throw new Usage("--load takes load, domcontentloaded or networkidle");
     const until = options["load"] === true ? "load" : String(options["load"]);
     if (!["load", "domcontentloaded", "networkidle"].includes(until)) throw new Usage("--load takes load, domcontentloaded or networkidle");
     await page.refreshFrames();
@@ -220,7 +227,6 @@ export async function cmdWait(ctx: Ctx, argv: string[]): Promise<Result> {
     )) as { value: unknown };
     return new Result({ result: found.value }, dumps(pyValue(found.value), "indented"));
   }
-  need(args, 1, "wait <selector|ms> | --text | --url | --load | --fn");
   const selector = args[0] as string;
   if (!parseRef(selector) && NTH_SUFFIX.test(selector)) flag("selector_nth", true);
   await waitProgressive((tries, deadline) => selectorState(ctx, page, selector, wanted, tries, deadline), timeout, `${selector} to be ${wanted}`);

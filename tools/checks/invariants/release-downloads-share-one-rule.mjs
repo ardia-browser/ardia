@@ -9,7 +9,7 @@ const SKIPPED = /\.test\.\w+$|^tools\/checks\/invariants\//;
 
 const readsDownloads = (code) => /\bdownload_count\b|\breleaseDownloads\b|\.downloads\b/.test(code);
 const namesAssets = (code) => /["'`\\]\.(?:dmg|zip)\b|\bappcast[^\n]*\.xml\b/.test(code);
-const addsCounts = (code) => /\+=?\s*\(?\s*[\w.?]+\.(?:download_count|downloads)\b|\.(?:download_count|downloads)\s*\+(?!\+)/.test(code);
+const addsCounts = (code) => /(?:[\w)\]]\s*\+|\+=)\s*\(?\s*[\w.?]+\.(?:download_count|downloads)\b|\.(?:download_count|downloads)\s*\+(?!\+|\s*["'`])/.test(code);
 const skipsRule = (code) => /\bdownload_count\b/.test(code) && !/\bdownloadsOf\(/.test(code);
 const ownRule = (code) => readsDownloads(code) && (namesAssets(code) || addsCounts(code) || skipsRule(code));
 
@@ -28,6 +28,7 @@ test("the release download check rejects a second counting rule (#21087)", () =>
     assert.equal(rejected(`${source} show(release.dmg, release.zip, release.appcast);`), false, source);
     for (const own of ['a.name.endsWith(".zip")', "/\\.dmg$/.test(a.name)", 'a.name === "appcast.xml"', "sum + a.downloads", "total += a.downloads", "sum + (a.downloads ?? 0)", "a.downloads + sum", "sum + a.download_count"]) assert.equal(rejected(`${source} ${own};`), true, `${source} ${own}`);
   }
+  for (const fine of ['a.downloads + " downloads"', '"+" + a.downloads', "assets.toSorted((a, b) => +a.downloads - +b.downloads)"]) assert.equal(rejected(`${shown} ${fine};`), false, fine);
   assert.equal(rejected("raw.map((a) => a.download_count);"), true);
   assert.equal(rejected('unpack("Ardia.zip"); name.endsWith(".zip");'), false);
 });

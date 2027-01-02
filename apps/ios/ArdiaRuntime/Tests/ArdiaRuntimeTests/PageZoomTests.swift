@@ -62,7 +62,15 @@ struct PageZoomTests {
     source.perform(.setZoom(percent: 100))
     #expect(tab.state.zoom == .standard)
     #expect(tab.webView?.pageScale == 1)
+    let other = try server.address("/late", host: "localhost")
+    server.redirects["/redirect"] = other
+    tab.load(try server.address("/redirect"))
+    try await StoppedRedirectTests.waitUntil("another site to be on its way") { tab.webView?.url == other }
     web.defaultZoom = PageZoom(percent: 200)
+    #expect(tab.state.zoom == .standard)
+    #expect(tab.webView?.pageScale == 1)
+    tab.stopLoading()
+    try await StoppedRedirectTests.waitUntil("Stop to end the load", seconds: 5) { !tab.state.isLoading && tab.state.url == home }
     #expect(tab.state.zoom == .standard)
 
     source.perform(.setZoom(percent: 200))

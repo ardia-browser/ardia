@@ -54,7 +54,7 @@ extension WebTab {
   }
 
   func applyRememberedZoom() {
-    show(zoomMemory.zoom(for: pageURL?.host(percentEncoded: false), isPrivate: isPrivate))
+    show(zoomMemory.zoom(for: lastCommittedURL?.host(percentEncoded: false), isPrivate: isPrivate))
   }
 
   public func setZoom(percent: Int) {

@@ -1,0 +1,39 @@
+id: onboarding-gesture-runs-primary-action
+valid:
+  - |
+    fn go_to_section(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.click_next_question(window, cx);
+    }
+  - |
+    fn on_wheel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.counted_move(field, Self::scroll_forward, window, cx);
+    }
+  - |
+    fn on_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.counted_move(field, Self::key_forward, window, cx);
+    }
+  - |
+    fn click_next_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.forward(window, cx);
+    }
+invalid:
+  - |
+    fn go_to_section(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.forward(window, cx);
+    }
+  - |
+    fn go_to_section(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.key_forward(window, cx);
+    }
+  - |
+    fn counted_move(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.key_forward(window, cx);
+    }
+  - |
+    fn on_wheel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.counted_move(field, Self::key_forward, window, cx);
+    }
+  - |
+    fn on_wheel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.plugins_forward(window, cx);
+    }

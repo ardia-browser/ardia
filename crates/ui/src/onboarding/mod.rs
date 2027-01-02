@@ -3,6 +3,7 @@ mod chosen_engine;
 pub mod copy;
 mod entry;
 pub mod flow;
+mod gestures;
 pub mod intro_window;
 pub mod mock;
 pub mod overlay_motion;
@@ -710,11 +711,7 @@ impl OnboardingWindowView {
         let flow_cx = self.context();
         let before = self.flow.section_index(&flow_cx);
         if index == before + 1 {
-            if self.flow.step == Step::Source {
-                self.key_forward(window, cx);
-            } else {
-                self.forward(window, cx);
-            }
+            self.click_next_question(window, cx);
             if self.flow.section_index(&self.context()) != before {
                 telemetry::counts::count("onboarding_click_moves");
             }
@@ -991,7 +988,12 @@ impl OnboardingWindowView {
         };
         if let Some((turn, field)) = turn {
             let before = self.flow.section_index(&self.context());
-            self.counted_move(field, turn == Turn::Forward, window, cx);
+            let go = if turn == Turn::Forward {
+                Self::scroll_forward
+            } else {
+                Self::back
+            };
+            self.counted_move(field, go, window, cx);
             if self.flow.section_index(&self.context()) == before {
                 telemetry::counts::count("onboarding_swipe_refused");
                 self.pager.refused(stops, now);
@@ -1003,16 +1005,12 @@ impl OnboardingWindowView {
     fn counted_move(
         &mut self,
         field: &'static str,
-        forward: bool,
+        go: fn(&mut Self, &mut Window, &mut Context<Self>),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let before = self.flow.section_index(&self.context());
-        if forward {
-            self.key_forward(window, cx);
-        } else {
-            self.back(window, cx);
-        }
+        go(self, window, cx);
         if self.flow.section_index(&self.context()) != before {
             telemetry::counts::count(field);
         }
@@ -1042,10 +1040,10 @@ impl OnboardingWindowView {
             }
             "escape" => self.dismiss_preview(window, cx),
             "down" | "pagedown" if self.flow.step != Step::Intro => {
-                self.counted_move("onboarding_key_moves", true, window, cx)
+                self.counted_move("onboarding_key_moves", Self::key_forward, window, cx)
             }
             "up" | "pageup" if self.flow.step != Step::Intro => {
-                self.counted_move("onboarding_key_moves", false, window, cx)
+                self.counted_move("onboarding_key_moves", Self::back, window, cx)
             }
             _ => return,
         }

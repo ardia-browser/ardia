@@ -30,6 +30,9 @@ The setup control sits under the browser question. Switching modes keeps the sel
 Scrolling forward, pressing Down or Page Down, or clicking the next question on the browser picker
 keeps a selected browser or skips an empty picker. Setup code entry and review require an explicit action.
 Review Each Step after applying a setup code opens Custom setup.
+On the plugin screen, scrolling forward, swiping or clicking the next question moves on without installing
+anything and keeps the ticks. Down and Page Down still run the screen's button there: what a key does
+changes only with the owner's approval (#10277).
 
 The `ardia` command is offered as an official plugin on screen 9 and in Settings › Plugins.
 

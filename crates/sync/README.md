@@ -291,6 +291,8 @@ The history lists `docs`, `docs/` and `docs#part` as one entry, but each address
   calls even if one failed.
 - A moved address leaves Recently Closed and typed redirects alone. A deleted one is forgotten in both (#18703). It was a move if the live address came from the
   same device and still has a visit of the old one.
+- When the list and a synced update hold one page at two addresses, `merge.rs` joins their visits, counts and titles. This can
+  happen when the page is visited at its other address while a sync is being applied. Neither side's visits replace the other's.
 - Of two live addresses, the one with the older last visit is listed. Versions before this rule do the same, so an old and a new
   version agree.
 

@@ -518,6 +518,64 @@ fn the_oldest_of_three_addresses_is_listed_in_whatever_order_they_arrive() {
     }
 }
 
+#[test]
+fn a_visit_at_the_other_address_while_a_sync_installs_keeps_both_devices_visits() {
+    for (here, synced) in [(0, 1), (1, 0)] {
+        let transport = MemoryTransport::default();
+        let mut devices = DEVICES.map(|name| {
+            let first = HistoryEntry {
+                url: PAGES[synced].into(),
+                ..docs_at(START)
+            };
+            Device::new(name, Version::Now, vec![first])
+        });
+        for (device, at) in [(0, 1), (1, 2), (0, 3), (1, 4)] {
+            devices[device].sync(&transport, START + at * STEP);
+        }
+        let (theirs, ours) = (START + 5 * STEP, START + 7 * STEP);
+        devices[1].edit(|h| h.record_visit(PAGES[synced], "Docs", None, theirs));
+        devices[1].sync(&transport, START + 6 * STEP);
+        let mut raced = false;
+        let hook = move |store: &state::BrowserStore| {
+            if std::mem::replace(&mut raced, true) {
+                return;
+            }
+            let visit = state::Action::RecordVisit {
+                profile: ProfileId::default_profile(),
+                url: PAGES[here].into(),
+                title: "Docs".into(),
+                favicon: None,
+            };
+            store.dispatch(visit).unwrap();
+            store.edit(|state| {
+                let mut next = state.clone();
+                let engine = next.engine_profile(&ProfileId::default_profile());
+                let history = Arc::make_mut(&mut next.history).get_mut(&engine)?;
+                let entry = history.get(PAGES[here])?.clone();
+                let mut visit_times = entry.visit_times.clone();
+                *visit_times.last_mut()? = ours;
+                Arc::make_mut(history).upsert(HistoryEntry {
+                    last_visit: ours,
+                    visit_times,
+                    ..entry
+                });
+                Some((next, ()))
+            });
+        };
+        *devices[0].cx.host.before_install.lock() = Some(Box::new(hook));
+        devices[0].sync(&transport, START + 8 * STEP);
+        *devices[0].cx.host.before_install.lock() = None;
+        let every_visit = Some(vec![START, theirs, ours]);
+        assert_eq!(devices[0].visits(), every_visit, "{here}");
+        for (device, at) in [(0, 9), (1, 10), (0, 11), (1, 12)] {
+            devices[device].sync(&transport, START + at * STEP);
+        }
+        for device in &devices {
+            assert_eq!(device.visits(), every_visit, "{here} {}", device.name);
+        }
+    }
+}
+
 pub(super) type Engine = Arc<fake::FakeEngine>;
 
 const REDIRECTS: [(&str, &str); 4] = [

@@ -1,4 +1,5 @@
 mod index_ready;
+mod providers;
 mod submit_watch;
 
 use gpui::{ClipboardItem, Context, Window};
@@ -135,6 +136,9 @@ impl BrowserWindowView {
     ) {
         let state = std::sync::Arc::clone(&self.state);
         let engine = window_search_engine(&state, &self.window_id);
+        if self.row_actions_take_input(event, window, cx) {
+            return;
+        }
         if matches!(event, InputEvent::Changed { .. } | InputEvent::Tab)
             && self.panel.is_hero()
             && let Some(tab) = self.panel.hero_tab.clone()
@@ -216,6 +220,7 @@ impl BrowserWindowView {
         }
         let state = std::sync::Arc::clone(&self.state);
         let engine = window_search_engine(&state, &self.window_id);
+        let msg = self.panel.route_to_row_actions(msg);
         let submitted = self.submit_began(submit_watch::submits(&msg), window, cx);
         if self.queue_panel_key(&msg, submitted, window) {
             return;
@@ -298,6 +303,7 @@ impl BrowserWindowView {
                 self.host.start_dictation();
                 Outcome::Stay
             }
+            PanelMsg::RowActions(msg) => self.panel.row_actions_msg(msg, &engine, cx),
             PanelMsg::SiteControls => {
                 self.dismiss_bar(window, cx);
                 self.emit
@@ -327,28 +333,6 @@ impl BrowserWindowView {
         );
     }
 
-    fn request_providers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let profile = window_profile(&self.state, &self.window_id);
-        let host = std::sync::Arc::clone(&self.host);
-        crate::omnibox::provider_queries::query_providers(
-            &host,
-            profile,
-            &mut self.panel,
-            window,
-            cx,
-            |this: &mut Self, answer, window, cx| {
-                let state = std::sync::Arc::clone(&this.state);
-                let chosen =
-                    this.panel
-                        .take_provider_rows(answer, &state, &this.window_id, Self::now(), cx);
-                if let Some(outcome) = chosen {
-                    this.run_submitted(true, outcome, window, cx);
-                }
-                cx.notify();
-            },
-        );
-    }
-
     pub(crate) fn dismiss_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.panel.is_hero() {
             self.panel.reset_hero(cx);
@@ -369,6 +353,8 @@ impl BrowserWindowView {
             Outcome::Copy(text) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
             }
+            Outcome::CopyAndDismiss(text) => self.copy_and_dismiss(text, window, cx),
+            Outcome::Background(url) => self.open_result_in_background(url, window, cx),
             Outcome::Remove(url) => {
                 let profile = self
                     .state

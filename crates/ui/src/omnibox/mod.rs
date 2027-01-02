@@ -15,6 +15,7 @@ pub mod page_commands;
 mod page_commands_tests;
 pub mod provider_queries;
 pub mod pulse;
+pub mod row_actions;
 mod selection;
 mod start_rows;
 #[cfg(test)]
@@ -173,6 +174,7 @@ pub enum PanelMsg {
     Dictate,
     SiteControls,
     RowsHovered(bool),
+    RowActions(row_actions::RowActionsMsg),
 }
 
 #[derive(Clone, Debug)]
@@ -198,6 +200,8 @@ pub enum Outcome {
     },
     Command(String),
     Copy(String),
+    CopyAndDismiss(String),
+    Background(String),
     Remove(String),
     Bookmarklet(String),
     Extension {
@@ -279,6 +283,8 @@ pub struct CommandPanel {
     freed_rows_key: Option<String>,
     counted_held_key: Option<String>,
     page_url_copied: bool,
+    pub row_actions: Option<row_actions::RowActions>,
+    copying: Option<String>,
 }
 
 fn window_actions(state: &BrowserState, window: Option<&str>) -> Vec<CommandAction> {
@@ -550,6 +556,8 @@ impl CommandPanel {
             freed_rows_key: None,
             counted_held_key: None,
             page_url_copied: false,
+            row_actions: None,
+            copying: None,
         }
     }
 
@@ -630,6 +638,8 @@ impl CommandPanel {
     }
 
     fn reset_bar(&mut self) {
+        self.row_actions = None;
+        self.copying = None;
         self.pending_index = None;
         self.typed.clear();
         self.edited = false;
@@ -987,6 +997,7 @@ impl CommandPanel {
         self.completion = rows.completion;
         self.offered = rows.offered;
         self.result = rows.result;
+        self.keep_actions_on_their_row();
         if !self.shown_completion().is_empty() {
             telemetry::counts::count("command_bar_inline_completions");
             if self.result.exact_action_yielded {
@@ -1909,23 +1920,16 @@ pub fn extension_candidates(list: &crate::host_data::ExtensionList) -> Vec<Exten
         .collect()
 }
 
-fn row_identity(row: &Suggestion) -> String {
-    match row {
-        Suggestion::Page {
-            tab_id: Some(tab), ..
-        } => format!("tab:{}", tab.as_str()),
-        _ => row.key(),
-    }
-}
-
 pub fn held_key(items: &[Suggestion], selected: usize, typed: &str) -> Option<String> {
     let current = items.get(selected)?;
-    (selected > 0 || typed.trim().is_empty()).then(|| row_identity(current))
+    (selected > 0 || typed.trim().is_empty()).then(|| row_actions::row_identity(current))
 }
 
 pub fn held_index(items: &[Suggestion], held: Option<&str>) -> Option<usize> {
     let key = held?;
-    items.iter().position(|s| row_identity(s) == key)
+    items
+        .iter()
+        .position(|s| row_actions::row_identity(s) == key)
 }
 
 pub fn is_bookmarklet(url: &str) -> bool {

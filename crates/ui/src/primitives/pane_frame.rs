@@ -4,9 +4,7 @@ use crate::window::layout::{ChromeLayout, Rect};
 pub struct PaneFrame {
     pub viewport: [f32; 2],
     pub toolbar: f32,
-    window_edge_radius: f32,
     pub framed: bool,
-    radius: f32,
     layout: ChromeLayout,
 }
 
@@ -15,37 +13,40 @@ impl PaneFrame {
         Self {
             viewport: [layout.width, layout.height],
             toolbar: layout.toolbar.max(0.0),
-            window_edge_radius: layout.window_edge_radius,
             framed: layout.frame.inset > 0.0,
-            radius: layout.page_corner_radius(),
             layout: *layout,
         }
     }
 
     pub fn corners(self, area: Rect, rect: Rect, outset: f32) -> gpui::Corners<f32> {
         let in_window = Rect::new(area.x + rect.x, area.y + rect.y, rect.w, rect.h);
-        let corners = pane_corners(
-            in_window,
-            self.viewport,
-            self.window_edge_radius,
-            self.framed,
-            self.radius,
-            outset,
-        );
-        if self.framed {
-            return corners;
-        }
         let card = self.layout.card;
-        let beside_sidebar = self.layout.corners_in_card(Rect {
+        let in_card = self.layout.corners_in_card(Rect {
             x: in_window.x - card.x,
             y: in_window.y - card.y,
             ..rect
         });
+        if self.framed {
+            return in_card.map(|radius| if *radius > 0.0 { *radius + outset } else { 0.0 });
+        }
+        let edges = self.layout.window_edge_corners;
+        let touches = |a: f32, b: f32| (a - b).abs() < 0.5;
+        let left = touches(in_window.x, 0.0);
+        let top = touches(in_window.y, 0.0);
+        let right = touches(in_window.x + in_window.w, self.viewport[0]);
+        let bottom = touches(in_window.y + in_window.h, self.viewport[1]);
+        let at = |a: bool, b: bool, radius: f32| if a && b { radius.max(0.0) } else { 0.0 };
+        let corners = gpui::Corners {
+            top_left: at(left, top, edges.top_left),
+            top_right: at(right, top, edges.top_right),
+            bottom_left: at(left, bottom, edges.bottom_left),
+            bottom_right: at(right, bottom, edges.bottom_right),
+        };
         gpui::Corners {
-            top_left: corners.top_left.max(beside_sidebar.top_left),
-            top_right: corners.top_right.max(beside_sidebar.top_right),
-            bottom_left: corners.bottom_left.max(beside_sidebar.bottom_left),
-            bottom_right: corners.bottom_right.max(beside_sidebar.bottom_right),
+            top_left: corners.top_left.max(in_card.top_left),
+            top_right: corners.top_right.max(in_card.top_right),
+            bottom_left: corners.bottom_left.max(in_card.bottom_left),
+            bottom_right: corners.bottom_right.max(in_card.bottom_right),
         }
     }
 }

@@ -24,14 +24,19 @@ fn corner_of(sample: CornerSample, windowed: &mut HashMap<HostWindowHandle, f32>
             .copied()
             .or_else(|| plausible(sample.windowed_radius))
             .unwrap_or(DEFAULT_WINDOW_CORNER_RADIUS);
-        return WindowCorner {
-            current: 0.0,
-            windowed: kept,
-        };
+        return WindowCorner::square_from(kept);
     }
     let radius = plausible(sample.radius).unwrap_or(DEFAULT_WINDOW_CORNER_RADIUS);
     windowed.insert(sample.window, radius);
-    WindowCorner::same(radius)
+    let edges = sample
+        .corners
+        .map(|corners| corners.map(|corner| plausible(Some(*corner)).unwrap_or(radius)))
+        .unwrap_or_else(|| gpui::Corners::all(radius));
+    WindowCorner {
+        current: radius,
+        windowed: radius,
+        edges,
+    }
 }
 
 pub fn corner(window: &gpui::Window) -> Option<WindowCorner> {
@@ -48,6 +53,7 @@ mod tests {
             window: HostWindowHandle::from_raw(window),
             square_now,
             radius,
+            corners: None,
             windowed_radius: None,
         }
     }
@@ -65,17 +71,11 @@ mod tests {
         );
         assert_eq!(
             corner_of(sample(1, true, Some(0.0)), &mut windowed),
-            WindowCorner {
-                current: 0.0,
-                windowed: 16.0
-            }
+            WindowCorner::square_from(16.0)
         );
         assert_eq!(
             corner_of(sample(2, true, None), &mut windowed),
-            WindowCorner {
-                current: 0.0,
-                windowed: 26.0
-            }
+            WindowCorner::square_from(26.0)
         );
         assert_eq!(
             corner_of(sample(1, false, Some(12.0)), &mut windowed),
@@ -83,10 +83,41 @@ mod tests {
         );
         assert_eq!(
             corner_of(sample(1, true, None), &mut windowed),
+            WindowCorner::square_from(12.0)
+        );
+    }
+
+    #[test]
+    fn asymmetric_display_bezel_corners_stay_per_corner_and_cache_the_base_windowed_radius() {
+        let mut windowed = HashMap::new();
+        let touching = CornerSample {
+            window: HostWindowHandle::from_raw(3),
+            square_now: false,
+            radius: Some(16.0),
+            corners: Some(gpui::Corners {
+                top_left: 16.0,
+                top_right: 16.0,
+                bottom_right: 37.0,
+                bottom_left: 400.0,
+            }),
+            windowed_radius: None,
+        };
+        assert_eq!(
+            corner_of(touching, &mut windowed),
             WindowCorner {
-                current: 0.0,
-                windowed: 12.0
+                current: 16.0,
+                windowed: 16.0,
+                edges: gpui::Corners {
+                    top_left: 16.0,
+                    top_right: 16.0,
+                    bottom_right: 37.0,
+                    bottom_left: 16.0,
+                },
             }
+        );
+        assert_eq!(
+            corner_of(sample(3, true, None), &mut windowed),
+            WindowCorner::square_from(16.0)
         );
     }
 
@@ -102,10 +133,7 @@ mod tests {
         }
         assert_eq!(
             corner_of(sample(8, true, None), &mut windowed),
-            WindowCorner {
-                current: 0.0,
-                windowed: 16.0
-            }
+            WindowCorner::square_from(16.0)
         );
         assert_eq!(
             corner_of(sample(9, false, Some(0.0)), &mut windowed),
@@ -120,14 +148,12 @@ mod tests {
             window: HostWindowHandle::from_raw(5),
             square_now: true,
             radius: Some(8.0),
+            corners: None,
             windowed_radius: Some(8.0),
         };
         assert_eq!(
             corner_of(maximized, &mut windowed),
-            WindowCorner {
-                current: 0.0,
-                windowed: 8.0
-            }
+            WindowCorner::square_from(8.0)
         );
         assert_eq!(
             corner_of(
@@ -141,10 +167,7 @@ mod tests {
         );
         assert_eq!(
             corner_of(maximized, &mut windowed),
-            WindowCorner {
-                current: 0.0,
-                windowed: 8.0
-            }
+            WindowCorner::square_from(8.0)
         );
     }
 
@@ -192,10 +215,7 @@ mod tests {
         );
         assert_eq!(
             corner_of(first_maximized, &mut windowed),
-            WindowCorner {
-                current: 0.0,
-                windowed: DEFAULT_WINDOW_CORNER_RADIUS,
-            }
+            WindowCorner::square_from(DEFAULT_WINDOW_CORNER_RADIUS)
         );
 
         let second_tiled = crate::host_window::linux_corner_sample(
@@ -211,10 +231,7 @@ mod tests {
         );
         assert_eq!(
             corner_of(second_tiled, &mut windowed),
-            WindowCorner {
-                current: 0.0,
-                windowed: 12.0,
-            }
+            WindowCorner::square_from(12.0)
         );
     }
 

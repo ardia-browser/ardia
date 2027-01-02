@@ -4327,6 +4327,7 @@ impl BrowserWindowView {
                 ),
                 window_radius: corner.windowed,
                 window_edge_radius: corner.current,
+                window_edge_corners: Some(corner.edges),
             },
             morph,
         );

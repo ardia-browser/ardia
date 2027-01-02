@@ -6,7 +6,29 @@ const TOUCHING: f32 = 0.5;
 
 impl ChromeLayout {
     pub fn card_corners(&self) -> Corners<f32> {
-        let square = Corners::all(self.page_corner_radius());
+        let base = self.page_corner_radius();
+        let square = if self.frame.inset > 0.0 {
+            let card = self.card;
+            let left = card.x.max(0.0);
+            let top = card.y.max(0.0);
+            let right = (self.width - card.right()).max(0.0);
+            let bottom = (self.height - card.bottom()).max(0.0);
+            let edges = self.window_edge_corners;
+            let outer = |edge: f32, gap_x: f32, gap_y: f32| {
+                if edge <= self.window_edge_radius {
+                    return base;
+                }
+                base.max(self.concentric_page_corner(edge, gap_x.max(gap_y)))
+            };
+            Corners {
+                top_left: outer(edges.top_left, left, top),
+                top_right: outer(edges.top_right, right, top),
+                bottom_right: outer(edges.bottom_right, right, bottom),
+                bottom_left: outer(edges.bottom_left, left, bottom),
+            }
+        } else {
+            Corners::all(base)
+        };
         if !self.frame.rounds_frameless_cards() {
             return square;
         }
@@ -39,14 +61,16 @@ impl ChromeLayout {
 
     pub fn corners_in_card(&self, piece: Rect) -> Corners<f32> {
         let card = self.card_corners();
-        if !self.frame.rounds_frameless_cards() {
-            return card;
-        }
         let left = piece.x <= TOUCHING;
         let top = piece.y <= TOUCHING;
         let right = piece.right() >= self.card.w - TOUCHING;
         let bottom = piece.bottom() >= self.card.h - TOUCHING;
-        let on = |touches: bool, radius: f32| if touches { radius } else { 0.0 };
+        let inner = if self.frame.rounds_frameless_cards() {
+            0.0
+        } else {
+            self.page_corner_radius()
+        };
+        let on = |touches: bool, radius: f32| if touches { radius } else { inner };
         Corners {
             top_left: on(top && left, card.top_left),
             top_right: on(top && right, card.top_right),
@@ -242,6 +266,85 @@ mod tests {
         assert_eq!(
             framed.corners_under_toolbar(lower),
             square_top(Corners::all(r))
+        );
+    }
+
+    #[test]
+    fn oled_bottom_display_bezels_round_only_the_page_corners_that_touch_them() {
+        let bezel = Corners {
+            top_left: 16.0,
+            top_right: 16.0,
+            bottom_right: 37.0,
+            bottom_left: 37.0,
+        };
+        let make = |layout: EffectiveLayout, trailing: bool, dock: f32| {
+            chrome_layout(LayoutInput {
+                width: 1512.0,
+                height: 949.0,
+                inset: 9.0,
+                sidebar_width: 190.0,
+                trailing,
+                dock,
+                window_radius: 16.0,
+                window_edge_radius: 16.0,
+                window_edge_corners: Some(bezel),
+                ..LayoutInput::for_tests(layout)
+            })
+        };
+
+        let left_dock = make(EffectiveLayout::FieldSidebar, false, 1.0);
+        let base = left_dock.page_corner_radius();
+        let nested = left_dock.concentric_page_corner(37.0, 9.0);
+        assert!(nested > 27.9 && nested < 28.5, "{nested}");
+        assert_eq!(
+            left_dock.card_corners(),
+            Corners {
+                top_left: base,
+                top_right: base,
+                bottom_right: nested,
+                bottom_left: base,
+            }
+        );
+
+        let right_dock = make(EffectiveLayout::FieldSidebar, true, 1.0);
+        assert_eq!(
+            right_dock.card_corners(),
+            Corners {
+                top_left: base,
+                top_right: base,
+                bottom_right: base,
+                bottom_left: nested,
+            }
+        );
+
+        let top_strip = make(EffectiveLayout::TopStrip, false, 1.0);
+        assert_eq!(
+            top_strip.card_corners(),
+            Corners {
+                top_left: base,
+                top_right: base,
+                bottom_right: nested,
+                bottom_left: nested,
+            }
+        );
+
+        let mut with_side_panel = left_dock;
+        with_side_panel.reserve_docks_and_side_panels([0.0; 4], 300.0);
+        assert_eq!(with_side_panel.card_corners(), Corners::all(base));
+
+        let page = left_dock.page();
+        let half = page.w / 2.0;
+        let left_pane = Rect::new(0.0, 0.0, half - 4.5, page.h);
+        let right_pane = Rect::new(half + 4.5, 0.0, page.w - (half + 4.5), page.h);
+        assert_eq!(left_dock.corners_of_pane(left_pane), Corners::all(base));
+        assert_eq!(
+            left_dock.corners_of_pane(right_pane),
+            Corners {
+                top_left: base,
+                top_right: base,
+                bottom_right: nested,
+                bottom_left: base,
+            }
         );
     }
 }

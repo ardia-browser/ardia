@@ -7,9 +7,20 @@ pub fn window_corner_in(measured: Option<WindowCorner>) -> WindowCorner {
         .filter(|corner| plausible(corner.current) && plausible(corner.windowed))
         .unwrap_or(WindowCorner::same(WINDOW_CORNER_RADIUS));
     let scale = crate::scale::current();
+    let edges = corner
+        .edges
+        .map(|radius| {
+            if plausible(*radius) {
+                *radius
+            } else {
+                corner.current
+            }
+        })
+        .map(|radius| *radius / scale);
     WindowCorner {
         current: corner.current / scale,
         windowed: corner.windowed / scale,
+        edges,
     }
 }
 
@@ -29,6 +40,16 @@ impl ChromeLayout {
             && self.window_edge_radius > 0.0
             && radius > 0.0
         {
+            radius + self.frame.inset * CONTINUOUS_INSET_CORRECTION
+        } else {
+            radius
+        }
+    }
+
+    pub(crate) fn concentric_page_corner(&self, outer: f32, gap: f32) -> f32 {
+        const CONTINUOUS_INSET_CORRECTION: f32 = 0.04;
+        let radius = theme::layout::concentric_radius(outer, gap);
+        if gpui::BorderStyle::CONTINUOUS_EXTENT > 1.0 && outer > 0.0 && radius > 0.0 {
             radius + self.frame.inset * CONTINUOUS_INSET_CORRECTION
         } else {
             radius

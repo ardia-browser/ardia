@@ -60,7 +60,7 @@ These rules are for changes after 0.2.53-nightly.5. What that nightly already do
 ## Pull Requests
 
 - Close an issue (`Closes #N`); cap at <=300 LOC (excluding tests, docs, generated) or explain why it can't split.
-- Use a git worktree (`git worktree add <dir>`, then `scripts/dev/agent/worktree-setup <dir>`) with `CARGO_TARGET_DIR` under `target/<name>`. Stage only own hunks.
+- Use a git worktree (`git worktree add <dir> -b <branch> origin/main`, then `scripts/dev/agent/worktree-setup <dir>`) with `CARGO_TARGET_DIR` under `target/<name>`. Stage only own hunks.
 - Required AI review: CodeRabbit (clean Codex on HEAD also accepted) unless a maintainer picks another (`.agents/guides/landing.md#opt-in-holds-and-waivers`). Simplify/split if round 2 finds real bugs or diff >3× first reviewed size; hand to owner after round 5.
 - Add `land` only when completely ready; merge by hand once green: `gh pr merge <pr> --squash --match-head-commit <head>`.
 

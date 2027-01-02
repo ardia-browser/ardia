@@ -49,7 +49,7 @@ Checks to run by hand, when a change touches what they cover:
 | Check | It shows |
 | --- | --- |
 | `node scripts/dev/agent/kill-while-deleting.mjs --app <app>` | A profile deletion cut short by a crash finishes cleanly. Also run it before every stable release |
-| `node scripts/check/password-save-check.mjs <app>`, `node scripts/check/password-edit-check.mjs <app>` | Saving a login is offered, and an edited password is the one a form gets. Run the first when `chromium-password-bubble-hook.patch` or its Chromium base changes |
+| `node scripts/check/password-save-check.mjs <app>`, `node scripts/check/password-edit-check.mjs <app>` | Saving a login is offered, and an edited password is the one a form gets. Run the first when `chromium-password-bubble-hook.patch` or its Chromium base changes. On macOS the second runs only in a GitHub-hosted job, on an app signed ad hoc: `scripts/dev/agent/run --ci --runner macos-26 -- …` |
 | `node scripts/check/page-stretch-check.mjs <app>`, `node scripts/check/page-window-drag-check.mjs <app>` | A page springs back after a quick second touch; a press on a page header would start a window drag. It never drags: prove that with real mouse input in a visible, active copy |
 | `scripts/dev/agent/config-matrix` | UI changes across layouts and modes |
 | `scripts/dev/agent/trackpad`, `python3 scripts/dev/agent/real_input.py` | Scrolls, clicks and keys sent like a person's, without taking the pointer or on a CI runner |

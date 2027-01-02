@@ -10,7 +10,7 @@ const DEBUG_ONLY_TEST = "apps/android/app/src/testDebug/kotlin/com/ardia/android
 const NOT_RUN = {
   "mobile/shared/android/src/androidTest/": { files: 26, why: "needs a device, #13260" },
 };
-const MOST_UNCOMPILED = 68;
+const MOST_UNCOMPILED = 66;
 
 const repo = repository();
 const uncompiled = JSON.parse(repo.read(MANIFEST)).uncompiled;

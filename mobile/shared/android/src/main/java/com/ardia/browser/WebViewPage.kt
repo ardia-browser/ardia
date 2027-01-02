@@ -273,8 +273,8 @@ internal class WebViewPage(
         engine.webViewReady(web)
         mutableView.value = web
         viewMoved()
-        val zoom = engine.sitePreferences.pageZoom(mutableState.value.host, isPrivate) ?: 1.0
-        web.settings.textZoom = (zoom * 100).roundToInt()
+        val zoom = engine.sitePreferences.zoomFor(mutableState.value.host, isPrivate)
+        web.settings.textZoom = PageZoom.percent(zoom)
         update { it.copy(isLive = true, pageZoom = zoom, isDesktopSite = desktopSite) }
         processRecovery.reloadStarted()
         val popup = popup
@@ -432,8 +432,8 @@ internal class WebViewPage(
         val committedUrl = lastCommittedUrl
         if (committedUrl != null && committedUrl != mutableState.value.url) {
             filterPageUrl = committedUrl
-            val zoom = engine.sitePreferences.pageZoom(BrowserUrl.host(committedUrl), isPrivate) ?: 1.0
-            webView?.settings?.textZoom = (zoom * 100).roundToInt()
+            val zoom = engine.sitePreferences.zoomFor(BrowserUrl.host(committedUrl), isPrivate)
+            webView?.settings?.textZoom = PageZoom.percent(zoom)
             viewMoved()
             update {
                 it.copy(
@@ -523,7 +523,8 @@ internal class WebViewPage(
     override fun setPageZoom(zoom: Double) {
         val clamped = PageZoom.clamp(zoom)
         applyZoom(clamped)
-        mutableState.value.host?.let { engine.sitePreferences.setPageZoom(it, isPrivate, if (clamped == 1.0) null else clamped) }
+        val sites = engine.sitePreferences
+        mutableState.value.host?.let { sites.setPageZoom(it, isPrivate, clamped.takeIf { zoom -> zoom != sites.defaultPageZoom() }) }
     }
 
     override fun zoomIn() {
@@ -762,7 +763,7 @@ internal class WebViewPage(
         val host = mutableState.value.host
         installNightShade(web, nightShadeUrl ?: web.url)
         applyNightShade(web, engine.sitePreferences.nightShade(host, isPrivate))
-        applyZoom(engine.sitePreferences.pageZoom(host, isPrivate) ?: 1.0)
+        applyZoom(engine.sitePreferences.zoomFor(host, isPrivate))
     }
 
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility", "RequiresFeature")
@@ -1147,8 +1148,8 @@ internal class WebViewPage(
             scrollTracker.reset()
         }
         scrollSource = ROOT_SCROLLER
-        val zoom = engine.sitePreferences.pageZoom(host, isPrivate) ?: 1.0
-        web.settings.textZoom = (zoom * 100).roundToInt()
+        val zoom = engine.sitePreferences.zoomFor(host, isPrivate)
+        web.settings.textZoom = PageZoom.percent(zoom)
         val keepsFailure = failedUrl != null && BrowserUrl.withoutFragment(failedUrl!!) == BrowserUrl.withoutFragment(url)
         if (!keepsFailure) failedUrl = null
         update {
@@ -1781,7 +1782,7 @@ internal class WebViewPage(
     }
 
     private fun applyZoom(zoom: Double) {
-        webView?.settings?.textZoom = (zoom * 100).roundToInt()
+        webView?.settings?.textZoom = PageZoom.percent(zoom)
         viewMoved()
         if (mutableState.value.pageZoom != zoom) update { it.copy(pageZoom = zoom) }
     }

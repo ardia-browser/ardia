@@ -39,18 +39,20 @@ nonisolated public struct SitePermissionOrigin: Hashable, Sendable {
 
 @MainActor public struct SiteZoomMemory {
   public let sites: SiteStore?
+  public let defaultZoom: PageZoom
 
-  public init(sites: SiteStore?) {
+  public init(sites: SiteStore?, defaultZoom: PageZoom) {
     self.sites = sites
+    self.defaultZoom = defaultZoom
   }
 
   public func zoom(for host: String?, isPrivate: Bool) -> PageZoom {
-    guard let host, let sites else { return .standard }
-    return PageZoom(scale: sites.entry(for: host, isPrivate: isPrivate).pageZoom)
+    guard let host, let scale = sites?.entry(for: host, isPrivate: isPrivate).pageZoom else { return defaultZoom }
+    return PageZoom(scale: scale)
   }
 
   public func store(_ zoom: PageZoom, for host: String?, isPrivate: Bool) {
     guard let host, let sites else { return }
-    sites.update(host, isPrivate: isPrivate) { $0.pageZoom = zoom.storedScale }
+    sites.update(host, isPrivate: isPrivate) { $0.pageZoom = zoom == defaultZoom ? nil : zoom.scale }
   }
 }

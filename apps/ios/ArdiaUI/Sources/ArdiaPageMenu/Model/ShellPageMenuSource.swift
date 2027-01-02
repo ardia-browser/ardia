@@ -32,9 +32,7 @@ final class ShellPageMenuSource: PageMenuSource {
     case .editAddress:
       model.editAddress(model.selectedTab?.url ?? "", incognito: model.selectedTab?.isPrivate ?? false)
     case .setDesktopSite(let on): model.pageCommands?.setDesktopSite(on)
-    case .setZoom(let percent):
-      let current = model.pageCommands?.pageInfo?.zoomPercent ?? 100
-      model.pageCommands?.zoom(percent == 100 ? .reset : percent > current ? .zoomIn : .zoomOut)
+    case .setZoom(let percent): model.pageCommands?.setZoom(percent: percent)
     default:
       break
     }

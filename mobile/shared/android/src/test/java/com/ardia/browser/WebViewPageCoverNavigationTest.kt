@@ -23,12 +23,16 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class WebViewPageCoverNavigationTest {
     private lateinit var context: Context
+    private val sites = RememberedZoom()
     private lateinit var engine: DevelopmentWebViewEngine
     private lateinit var page: WebViewPage
     private lateinit var webView: FakeCoverWebView
 
     private class RememberedZoom : SitePreferences by SitePreferences.Defaults {
-        private val zooms = mutableMapOf<String, Double>()
+        val zooms = mutableMapOf<String, Double>()
+        var default = PageZoom.STANDARD
+
+        override fun defaultPageZoom(): Double = default
 
         override fun pageZoom(host: String?, isPrivate: Boolean): Double? = zooms[host]
 
@@ -79,7 +83,7 @@ class WebViewPageCoverNavigationTest {
     @Before
     fun setUp() {
         context = RuntimeEnvironment.getApplication()
-        engine = DevelopmentWebViewEngine(context, sitePreferences = RememberedZoom())
+        engine = DevelopmentWebViewEngine(context, sitePreferences = sites)
         page = WebViewPage(
             id = "tab-cover",
             isPrivate = false,
@@ -156,6 +160,38 @@ class WebViewPageCoverNavigationTest {
         assertEquals(1.5, restored.pageZoom, 0.0)
         page.setPageZoom(1.25)
         assertEquals(1.25, engine.sitePreferences.pageZoom("example.com", false) ?: 1.0, 0.0)
+    }
+
+    @Test
+    fun everySiteOpensAtTheDefaultZoomUnlessItHasItsOwn() {
+        sites.default = 1.25
+        sites.zooms["own.example"] = 2.0
+        page.pageStarted(webView, "https://example.com/b")
+        assertEquals(1.25, page.state.value.pageZoom, 0.0)
+        assertEquals(125, webView.settings.textZoom)
+        page.pageStarted(webView, "https://own.example/")
+        assertEquals(200, webView.settings.textZoom)
+
+        sites.default = 1.5
+        page.applySitePreferences()
+        assertEquals(200, webView.settings.textZoom)
+        page.pageStarted(webView, "https://example.com/b")
+        sites.default = 1.15
+        page.applySitePreferences()
+        assertEquals(115, webView.settings.textZoom)
+    }
+
+    @Test
+    fun aSiteSetToOneHundredPercentKeepsItAndTheDefaultClearsIt() {
+        sites.default = 1.25
+        page.pageStarted(webView, "https://example.com/b")
+        page.setPageZoom(1.0)
+        assertEquals(mapOf("example.com" to 1.0), sites.zooms.toMap())
+        page.pageStarted(webView, "https://example.com/c")
+        assertEquals(100, webView.settings.textZoom)
+        page.setPageZoom(1.25)
+        assertTrue(sites.zooms.isEmpty())
+        assertEquals(125, webView.settings.textZoom)
     }
 
     @Test

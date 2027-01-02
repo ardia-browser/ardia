@@ -89,6 +89,9 @@ macro_rules! settings {
 }
 
 const NIGHT_SHADE: &[&str] = &["disabled", "automatic", "always"];
+const PAGE_ZOOMS: &[&str] = &[
+    "50", "75", "85", "100", "115", "125", "150", "175", "200", "250", "300",
+];
 const SWIPE: &[&str] = &["anywhere", "screenEdges", "disabled"];
 const APP_LINKS: &[&str] = &["ardia", "app"];
 const COLORS: &[&str] = &[
@@ -181,6 +184,7 @@ settings! {
     AutoArchiveInterval = "tabs.autoArchiveInterval", Kind::Pattern(auto_archive_interval), SettingValue::Text(AutoArchiveInterval::Never.key().into());
     NightShade = "browsing.nightShade", Kind::Choice(NIGHT_SHADE), SettingValue::Text("disabled".into());
     AdaptiveDarkSites = "browsing.adaptiveDarkSites", Kind::Entries(EntryList::Sites), SettingValue::Text("{}".into());
+    DefaultPageZoom = "browsing.defaultPageZoom", Kind::Choice(PAGE_ZOOMS), SettingValue::Text("100".into());
     SwipeNavigation = "browsing.swipeNavigation", Kind::Choice(SWIPE), SettingValue::Text("screenEdges".into());
     AppLinks = "browsing.appLinks", Kind::Choice(APP_LINKS), SettingValue::Text("app".into());
     SearchSuggestions = "browsing.searchSuggestions", Kind::Flag, SettingValue::Bool(true);

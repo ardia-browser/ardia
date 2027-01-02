@@ -483,7 +483,7 @@ internal fun <T> SettingsPickerRow(
             onDismissRequest = { open = false },
             title = { Text(title, style = MaterialType.headlineSmall) },
             text = {
-                Column(Modifier.fillMaxWidth().selectableGroup()) {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).selectableGroup()) {
                     options.forEach { (id, name) ->
                         val isSelected = id == selected
                         Row(

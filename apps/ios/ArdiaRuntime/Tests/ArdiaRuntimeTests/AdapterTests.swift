@@ -576,6 +576,12 @@ struct AdapterTests {
       try client.settings.set(key: swipe, value: .text(value))
       #expect(SettingsBridge.appValue(client.settings.get(key: swipe), for: .swipeNavigation) == .text(value))
     }
+    let zoom = try #require(keys[.defaultPageZoom])
+    #expect(SettingsBridge.appValue(client.settings.get(key: zoom), for: .defaultPageZoom) == SettingsKey.defaultPageZoom.defaultValue)
+    for percent in SiteFacts.standardZoomSteps {
+      try client.settings.set(key: zoom, value: .text(String(percent)))
+      #expect(SettingsBridge.appValue(client.settings.get(key: zoom), for: .defaultPageZoom) == .text(String(percent)))
+    }
     await runtime.close()
   }
 
@@ -945,7 +951,7 @@ private final class ShownPage: PageCommands {
   func goForward() {}
   func share() {}
   func toggleReader() {}
-  func zoom(_ change: PageZoomChange) {}
+  func setZoom(percent: Int) {}
   func setDesktopSite(_ enabled: Bool) {}
   func print() {}
   func summarize() {}

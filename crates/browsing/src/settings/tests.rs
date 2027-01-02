@@ -29,6 +29,27 @@ fn every_key_is_unique_round_trips_and_default_validates() {
 }
 
 #[test]
+fn default_page_zoom_takes_only_the_phones_zoom_steps() {
+    let mut settings = Settings::default();
+    let key = SettingKey::DefaultPageZoom;
+    assert_eq!(settings.get(key), SettingValue::Text("100".into()));
+    for percent in [50, 75, 85, 100, 115, 125, 150, 175, 200, 250, 300] {
+        let value = SettingValue::Text(percent.to_string());
+        assert_eq!(settings.set(key, &value), Ok(Some(percent.to_string())));
+        assert_eq!(settings.get(key), value);
+    }
+    for refused in ["", "0", "110", "1.25", "301", "-100", "100%"] {
+        assert_eq!(
+            settings.set(key, &SettingValue::Text(refused.into())),
+            Err(SettingError::InvalidValue),
+            "{refused}"
+        );
+    }
+    assert_eq!(settings.get(key), SettingValue::Text("300".into()));
+    assert!(!settings.insert_loaded(key.key(), "9000"));
+}
+
+#[test]
 fn auto_archive_uses_shared_archive_intervals() {
     assert_eq!(
         Settings::default().get(SettingKey::AutoArchiveInterval),

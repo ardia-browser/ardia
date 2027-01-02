@@ -18,6 +18,13 @@ nonisolated enum SiteSettingsTarget: Hashable, Identifiable {
   }
 }
 
+extension SettingsStorage {
+  public var defaultZoomPercent: Int {
+    let percent = text(.defaultPageZoom).flatMap { Int($0) } ?? 100
+    return SiteFacts.standardZoomSteps.contains(percent) ? percent : 100
+  }
+}
+
 extension SettingsServices {
   func siteTargets(current: PageMenuSite?, matching query: String) -> [SiteSettingsTarget] {
     let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -37,12 +44,12 @@ extension SettingsServices {
   func savedSite(_ host: String, dark: Bool) -> SiteFacts {
     let entry = siteEntries[host] ?? SiteEntry()
     let shade = entry.nightShade ?? SiteNightShade(rawValue: choice(.nightShade, as: NightShadeMode.self).rawValue) ?? .disabled
-    let zoom = (entry.pageZoom.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? 1) * 100
+    let zoom = entry.pageZoom.flatMap { $0.isFinite && $0 > 0 ? $0 * 100 : nil } ?? Double(defaultZoomPercent)
     let percent = SiteFacts.standardZoomSteps.min { abs(Double($0) - zoom) < abs(Double($1) - zoom) } ?? 100
     let permissions = sitePermissions.first { $0.host == host }?.kinds.compactMap(SitePermissionKind.init(rawValue:)) ?? []
     return SiteFacts(
       host: host, nightShade: shade == .always || (shade == .automatic && dark),
-      zoomPercent: percent, desktopSite: entry.desktopSite == true, permissions: permissions)
+      zoomPercent: percent, defaultZoomPercent: defaultZoomPercent, desktopSite: entry.desktopSite == true, permissions: permissions)
   }
 
   func performSavedSiteAction(_ action: PageMenuAction, host: String) {
@@ -54,7 +61,7 @@ extension SettingsServices {
       updateSite(host) { $0.nightShade = on ? .always : .disabled }
     case .setZoom(let percent):
       guard SiteFacts.standardZoomSteps.contains(percent) else { return }
-      updateSite(host) { $0.pageZoom = percent == 100 ? nil : Double(percent) / 100 }
+      updateSite(host) { $0.pageZoom = percent == defaultZoomPercent ? nil : Double(percent) / 100 }
     case .setDesktopSite(let on):
       updateSite(host) { $0.desktopSite = on ? true : nil }
     case .revoke(let kind):

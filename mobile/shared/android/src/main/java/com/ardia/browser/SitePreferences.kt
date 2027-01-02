@@ -7,6 +7,10 @@ interface SitePreferences {
 
     fun setPageZoom(host: String, isPrivate: Boolean, zoom: Double?)
 
+    fun defaultPageZoom(): Double = PageZoom.STANDARD
+
+    fun endPrivateBrowsing() = Unit
+
     fun opensLinksInApps(host: String?, isPrivate: Boolean): Boolean
 
     fun desktopSite(host: String?, isPrivate: Boolean): Boolean? = null
@@ -25,3 +29,5 @@ interface SitePreferences {
         override fun opensLinksInApps(host: String?, isPrivate: Boolean) = false
     }
 }
+
+internal fun SitePreferences.zoomFor(host: String?, isPrivate: Boolean): Double = pageZoom(host, isPrivate) ?: defaultPageZoom()

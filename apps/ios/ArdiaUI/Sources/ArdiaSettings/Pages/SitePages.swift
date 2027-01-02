@@ -313,7 +313,7 @@ private struct SiteSheetControls: View {
           .disabled(!canZoomOut)
           .accessibilityLabel(Text("Zoom Out"))
 
-          Button { perform(.setZoom(percent: 100)) } label: {
+          Button { perform(.setZoom(percent: site.defaultZoomPercent)) } label: {
             Text(site.zoomPercent.formatted(.percent.scale(1)))
               .textRole(.supporting)
               .fontWeight(.medium)
@@ -528,7 +528,7 @@ private struct SiteControls: View {
           .disabled(!canZoomOut)
           .accessibilityLabel(Text("Zoom Out"))
 
-          Button { perform(.setZoom(percent: 100)) } label: {
+          Button { perform(.setZoom(percent: site.defaultZoomPercent)) } label: {
             Text(site.zoomPercent.formatted(.percent.scale(1)))
               .textRole(.supporting)
               .fontWeight(.medium)

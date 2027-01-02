@@ -27,7 +27,7 @@ final class RecordingPage: PageCommands {
   func goForward() { calls.append("forward") }
   func share() {}
   func toggleReader() {}
-  func zoom(_ change: PageZoomChange) {}
+  func setZoom(percent: Int) {}
   func setDesktopSite(_ enabled: Bool) {}
   func print() {}
   func summarize() {}

@@ -5,6 +5,7 @@ import com.ardia.browser.BrowserUrl
 import com.ardia.browser.NightShadeVerdict
 import com.ardia.browser.NightShadeVerdictUse
 import com.ardia.browser.NightShadeMode
+import com.ardia.browser.PageZoom
 import com.ardia.browser.SitePreferences
 import org.json.JSONObject
 
@@ -66,18 +67,17 @@ class PhoneSitePreferences(
         val key = host?.let(::siteKey) ?: return null
         if (isPrivate) synchronized(lock) { if (privateZoom.containsKey(key)) return privateZoom[key] }
         val sites = sites(KEY_ZOOM_SITES)
-        return if (sites.has(key)) sites.optDouble(key) else null
+        return sites.optDouble(key).takeIf { it.isFinite() }?.let(PageZoom::clamp)
     }
 
     override fun setPageZoom(host: String, isPrivate: Boolean, zoom: Double?) {
         val key = siteKey(host)
         if (key.isEmpty()) return
-        val value = zoom?.takeIf { it != 1.0 }
         if (isPrivate) {
-            synchronized(lock) { privateZoom[key] = value }
+            synchronized(lock) { privateZoom[key] = zoom }
             return
         }
-        editSites(KEY_ZOOM_SITES) { if (value == null) it.remove(key) else it.put(key, value) }
+        editSites(KEY_ZOOM_SITES) { if (zoom == null) it.remove(key) else it.put(key, zoom) }
     }
 
     var defaultOpensLinksInApps: Boolean
@@ -109,7 +109,7 @@ class PhoneSitePreferences(
         return if (sites.has(key)) sites.optBoolean(key) else null
     }
 
-    fun endPrivateBrowsing() {
+    override fun endPrivateBrowsing() {
         synchronized(lock) {
             privateNightShade.clear()
             privateZoom.clear()

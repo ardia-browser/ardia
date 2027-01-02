@@ -365,6 +365,9 @@ UI
   for iOS do), not public `pageZoom`. On iOS `pageZoom` shrinks the page inside the width it already laid out, so
   zooming out leaves a blank strip on the right (#10426). The view scale lays the page out again at the new width.
   It is WebKit SPI, guarded by `responds(to:)` with a fallback to `pageZoom`.
+- Every site opens at Settings › Appearance › Default Page Zoom (`browsing.defaultPageZoom`, both phones) unless it has
+  its own zoom. A site set to exactly the default has none and follows the next change, as in Chromium. 100% is stored
+  like any other zoom when the default differs, so the page menu sends the exact percent, never a "reset" (#10429).
 - Leaving Ardia floats only a video playing full screen (video or element full screen). WebKit does that itself: its
   AVKit player exists only in full screen or full-screen standby, and it always lets AVKit start Picture in Picture on
   entering the background. An inline video has no such player, and asking it to float from the resign-active or

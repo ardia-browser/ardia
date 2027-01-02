@@ -575,6 +575,7 @@ class DevelopmentWebViewEngine(
         val endedSession = privateJar?.session
         endedSession?.let { session -> sessionEndListeners.forEach { listener -> runCatching { listener(session) } } }
         privateJar = null
+        sitePreferences.endPrivateBrowsing()
         onPrivateBrowsingEnded?.invoke()
         if (name == null || !multiProfileFeature) return
         clearPrivateProfile(name)

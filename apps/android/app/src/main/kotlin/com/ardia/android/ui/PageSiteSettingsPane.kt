@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import com.ardia.android.browse.Browser
+import com.ardia.android.browse.DefaultPageZoom
 import com.ardia.android.browse.ElementZapController
 import com.ardia.android.theme.MaterialType
 import com.ardia.browser.BrowserUrl
@@ -65,7 +66,7 @@ fun PageSiteSettingsPane(
                 }
             }
             item { MenuSwitchRow(ArdiaSymbols.desktopcomputer, "Desktop Site", state.isDesktopSite) { page?.setDesktopSite(it) } }
-            item { ZoomRow(state.pageZoom, onOut = { page?.zoomOut() }, onIn = { page?.zoomIn() }, onReset = { page?.setPageZoom(1.0) }) }
+            item { ZoomRow(state.pageZoom, onOut = { page?.zoomOut() }, onIn = { page?.zoomIn() }, onReset = { page?.setPageZoom(DefaultPageZoom.of(browser.store)) }) }
             if (dark.offered) {
                 item { MenuSwitchRow(ArdiaSymbols.moonFill, PageMenuWords.ADAPTIVE_DARK, dark.on, dark::set) }
                 if (dark.overridden) item { MenuRow(ArdiaSymbols.arrowUturnBackward, PageMenuWords.RESET_DEFAULT, onClick = dark::reset) }

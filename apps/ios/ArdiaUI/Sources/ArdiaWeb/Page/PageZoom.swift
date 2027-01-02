@@ -1,4 +1,3 @@
-import ArdiaDesign
 import Foundation
 
 nonisolated public struct PageZoom: Hashable, Sendable {
@@ -20,17 +19,12 @@ nonisolated public struct PageZoom: Hashable, Sendable {
     self.init(index: nearest)
   }
 
+  public init(percent: Int) {
+    self.init(scale: Double(percent) / 100)
+  }
+
   public var scale: Double { Self.steps[index] }
-  public var storedScale: Double? { self == .standard ? nil : scale }
   public var percent: Int { Int((scale * 100).rounded()) }
   public var canZoomIn: Bool { index < Self.steps.count - 1 }
   public var canZoomOut: Bool { index > 0 }
-
-  public func applying(_ change: PageZoomChange) -> PageZoom {
-    switch change {
-    case .zoomIn: PageZoom(index: index + 1)
-    case .zoomOut: PageZoom(index: index - 1)
-    case .reset: .standard
-    }
-  }
 }

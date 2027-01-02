@@ -80,6 +80,13 @@ public final class WebSession {
       peek?.tab.applySwipeNavigation(swipeNavigation)
     }
   }
+  @ObservationIgnored public var defaultZoom = PageZoom.standard {
+    didSet {
+      guard defaultZoom != oldValue else { return }
+      for tab in tabs.values { tab.applyRememberedZoom() }
+      peek?.tab.applyRememberedZoom()
+    }
+  }
   @ObservationIgnored private var departingVideos: [() -> Void] = []
   @ObservationIgnored private var pictureInPictureReturn = PictureInPictureReturn()
   @ObservationIgnored private var appObservers: [any NSObjectProtocol] = []
@@ -624,7 +631,7 @@ extension WebSession: PageCommands {
     }
   }
 
-  public func zoom(_ change: PageZoomChange) { selected?.zoom(change) }
+  public func setZoom(percent: Int) { selected?.setZoom(percent: percent) }
   public func setDesktopSite(_ enabled: Bool) { selected?.setDesktopSite(enabled) }
   public func print() { selected?.printPage() }
   public func summarize() { selected?.summarize() }

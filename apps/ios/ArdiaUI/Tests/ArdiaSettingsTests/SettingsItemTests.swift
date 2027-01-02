@@ -74,6 +74,7 @@ extension SettingsKey {
     #expect(routes("block ads") == ["setting:blockAds"])
     #expect(routes("switch to open tabs") == ["setting:switchToOpenTab"])
     #expect(routes("skip length") == ["setting:skipLength"])
+    #expect(routes("page zoom") == ["setting:defaultPageZoom"])
     #expect(routes("close tabs after") == ["setting:archiveInactiveTabs"])
     #expect(routes("privacy trackers") == ["setting:blockTrackers"])
     #expect(routes("privacy").first == "privacy")

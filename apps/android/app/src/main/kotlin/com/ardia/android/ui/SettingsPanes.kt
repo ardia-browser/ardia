@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import com.ardia.android.BuildConfig
 import com.ardia.android.update.AppUpdates
 import com.ardia.android.browse.Browser
+import com.ardia.android.browse.DefaultPageZoom
 import com.ardia.android.filtering.AndroidBlocking
 import com.ardia.android.reading.ModelReadiness
 import com.ardia.android.reading.SummaryWriterChoice
@@ -523,7 +524,26 @@ internal fun AppearancePane(browser: Browser, sync: AndroidSync?, open: (Setting
     InterfaceStyleGroup(browser, choice, interfaceStyle)
     if (glass != GlassClarityOffer.Hidden) GlassGroup(browser, clarity, reduced = glass == GlassClarityOffer.Reduced)
     if (!choice.material) BarGroups(browser, choice)
+    PageZoomGroup(browser)
     AppIconGroup()
+}
+
+@Composable
+private fun PageZoomGroup(browser: Browser) {
+    val zoom = settingText(browser, SettingKey.DEFAULT_PAGE_ZOOM, "100")
+    SettingsGroup(footer = "Sites you zoom yourself keep their own zoom.") {
+        item {
+            SettingsPickerRow(
+                "Default Page Zoom",
+                DefaultPageZoom.choices,
+                zoom,
+                leading = { SettingsIconBadge(ArdiaSymbols.textformatSize, SettingsBadgeTints.blue) },
+            ) {
+                browser.store.setText(SettingKey.DEFAULT_PAGE_ZOOM, it)
+                browser.engine.refreshSitePreferences()
+            }
+        }
+    }
 }
 
 @Composable

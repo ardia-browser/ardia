@@ -45,17 +45,28 @@ extension WebTab {
     state.loginOffer = nil
     loginArmed.documentChanged()
     state.isDesktopSite = desktopSite(for: pageURL)
-    let remembered = SiteZoomMemory(sites: session?.sites).zoom(for: pageURL?.host(percentEncoded: false), isPrivate: isPrivate)
-    if state.zoom != remembered { state.zoom = remembered }
-    let scale = CGFloat(state.zoom.scale)
-    if let webView, webView.pageScale != scale { webView.pageScale = scale }
+    applyRememberedZoom()
     installPinchToSummarize()
   }
 
-  public func zoom(_ change: PageZoomChange) {
-    state.zoom = state.zoom.applying(change)
-    webView?.pageScale = CGFloat(state.zoom.scale)
-    SiteZoomMemory(sites: session?.sites).store(state.zoom, for: pageURL?.host(percentEncoded: false), isPrivate: isPrivate)
+  private var zoomMemory: SiteZoomMemory {
+    SiteZoomMemory(sites: session?.sites, defaultZoom: session?.defaultZoom ?? .standard)
+  }
+
+  func applyRememberedZoom() {
+    show(zoomMemory.zoom(for: lastCommittedURL?.host(percentEncoded: false), isPrivate: isPrivate))
+  }
+
+  public func setZoom(percent: Int) {
+    let zoom = PageZoom(percent: percent)
+    show(zoom)
+    zoomMemory.store(zoom, for: pageURL?.host(percentEncoded: false), isPrivate: isPrivate)
+  }
+
+  private func show(_ zoom: PageZoom) {
+    if state.zoom != zoom { state.zoom = zoom }
+    let scale = CGFloat(zoom.scale)
+    if let webView, webView.pageScale != scale { webView.pageScale = scale }
   }
 
   func desktopSite(for url: URL?) -> Bool {

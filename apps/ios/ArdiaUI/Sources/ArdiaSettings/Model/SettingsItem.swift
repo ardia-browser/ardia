@@ -13,6 +13,7 @@ nonisolated public enum SettingsItem: String, CaseIterable, Hashable, Sendable {
   case glassClarity
   case matchBarToPage
   case barTint
+  case defaultPageZoom
   case tabView
   case archiveInactiveTabs
   case archivedTabs
@@ -49,6 +50,7 @@ nonisolated public enum SettingsItem: String, CaseIterable, Hashable, Sendable {
     case .glassClarity: (.appearance, String(localized: "Glass Clarity"), "drop.halffull", "teal", "frosted clear transparency liquid")
     case .matchBarToPage: (.appearance, String(localized: "Match Bar to Page"), "paintbrush.fill", "indigo", "toolbar color website")
     case .barTint: (.appearance, String(localized: "Bar Tint"), "drop.fill", "teal", "toolbar color")
+    case .defaultPageZoom: (.appearance, String(localized: "Default Page Zoom"), "textformat.size", "blue", "text size bigger larger smaller websites accessibility")
     case .tabView: (.tabs, String(localized: "Tab View"), "square.stack.fill", "orange", "grid stack layout")
     case .archiveInactiveTabs: (.tabs, String(localized: "Archive Inactive Tabs"), "clock.arrow.circlepath", "orange", "close tabs after automatically old unused")
     case .archivedTabs: (.tabs, String(localized: "Archived Tabs"), "archivebox.fill", "orange", "closed restore")

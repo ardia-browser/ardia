@@ -52,3 +52,7 @@ State Current() {
 }
 
 }
+
+extern "C" bool ardia_instant_sheets_install(void) {
+  return instant_sheets::Install() == instant_sheets::State::Installed;
+}

@@ -47,6 +47,13 @@ test("a crash names the version its build ID was published with, not the one the
   assert.equal(crash("0.2.45", ""), "");
 });
 
+test("a command that takes almost a second is shown in seconds", () => {
+  const took = (total_ms: string) => describeEvent("cli_command", { command: "open", total_ms }, new Map()).detail;
+  assert.equal(took("999.4"), "999 ms");
+  assert.equal(took("999.6"), "1.0 s");
+  assert.equal(took("12340"), "12.3 s");
+});
+
 const release = (version: string, published: string, prerelease: boolean): Release => ({
   tag: `v${version}`,
   version,

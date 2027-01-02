@@ -2,13 +2,13 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { ArrowLeft, Download, ExternalLink, Paperclip } from "lucide-react";
 import { Panel } from "@/components/blocks";
-import { Fact, IssueChip, KindPill, STATUS_HINT, SourcePill, StatusPill, VersionTag, formatBytes } from "@/components/people-ui";
+import { Fact, IssueChip, KindPill, STATUS_HINT, SourcePill, StatusPill, VersionTag } from "@/components/people-ui";
 import { PersonName } from "@/components/person";
 import { SectionError } from "@/components/section";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatFeedbackOs } from "@/lib/feedback-os";
-import { formatAgo, formatDate, formatDateTime } from "@/lib/format";
+import { formatAgo, formatBytes, formatDate, formatDateTime } from "@/lib/format";
 import { getFeedbackReport } from "@/lib/people-api";
 
 export const Route = createFileRoute("/_app/feedback/$id")({

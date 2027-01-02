@@ -1,4 +1,4 @@
-import { formatCounted } from "../../lib/format";
+import { formatCounted, formatMs } from "../../lib/format";
 import { windowFor, type RangeKey } from "../../lib/range";
 import { THRESHOLDS, type RuleKey } from "../../lib/thresholds";
 import { compareVersions, isEligibleStableVersion, isPublishedVersion, isReleaseVersion } from "../../lib/versions";
@@ -26,7 +26,6 @@ export type Item = {
 };
 
 const pct = (n: number | null | undefined, digits = 1) => (n == null ? "–" : `${(n * 100).toFixed(digits)}%`);
-const ms = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)} s` : `${Math.round(n)} ms`);
 const whole = (n: number) => new Intl.NumberFormat("en-US").format(Math.round(n));
 const RANK: Record<Severity, number> = { high: 0, medium: 1, low: 2 };
 
@@ -171,10 +170,10 @@ export async function attention(range: RangeKey, signal?: AbortSignal) {
     const enough = (q: Quantiles | null) => !!q && q.count >= THRESHOLDS.minPerfSamples;
     const d = THRESHOLDS.perfMinDelta;
     const metrics: { key: string; label: string; pick: (r: (typeof p.versions)[number]) => Quantiles | null; format: (n: number) => string; minDelta: number }[] = [
-      { key: "warm", label: "Normal launch", pick: (r) => r.warm, format: ms, minDelta: d.launch },
-      { key: "first", label: "First launch after update", pick: (r) => r.first, format: ms, minDelta: d.launch },
-      { key: "omnibox", label: "Omnibox p50", pick: (r) => r.omnibox50, format: ms, minDelta: d.omnibox },
-      { key: "switch", label: "Profile switch", pick: (r) => r.switching, format: ms, minDelta: d.switch },
+      { key: "warm", label: "Normal launch", pick: (r) => r.warm, format: formatMs, minDelta: d.launch },
+      { key: "first", label: "First launch after update", pick: (r) => r.first, format: formatMs, minDelta: d.launch },
+      { key: "omnibox", label: "Omnibox p50", pick: (r) => r.omnibox50, format: formatMs, minDelta: d.omnibox },
+      { key: "switch", label: "Profile switch", pick: (r) => r.switching, format: formatMs, minDelta: d.switch },
       { key: "memory", label: "Memory", pick: (r) => r.memory, format: (n) => `${whole(n)} MB`, minDelta: d.memory },
     ];
     const published =
@@ -225,8 +224,8 @@ export async function attention(range: RangeKey, signal?: AbortSignal) {
         rule: "first-launch",
         severity: "medium",
         title: `First launch after an update is ${(first.p50 / warm.p50).toFixed(1)}× slower`,
-        value: `${ms(first.p50)} median to usable, against ${ms(warm.p50)} for a normal launch`,
-        comparison: firstCold && firstCold.count >= 5 ? `First and cold: p90 ${ms(firstCold.p90)} over ${formatCounted(firstCold.count, "launch", "launches")}` : `p90 ${ms(first.p90)} over ${formatCounted(first.count, "launch", "launches")}`,
+        value: `${formatMs(first.p50)} median to usable, against ${formatMs(warm.p50)} for a normal launch`,
+        comparison: firstCold && firstCold.count >= 5 ? `First and cold: p90 ${formatMs(firstCold.p90)} over ${formatCounted(firstCold.count, "launch", "launches")}` : `p90 ${formatMs(first.p90)} over ${formatCounted(first.count, "launch", "launches")}`,
         to: "/performance",
         score: first.p50 / warm.p50,
       });

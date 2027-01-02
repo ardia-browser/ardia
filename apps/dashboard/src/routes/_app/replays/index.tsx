@@ -9,7 +9,7 @@ import { Loaded, TableSkeleton, useRange } from "@/components/section";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { getReplays } from "@/lib/api";
 import { rangeSentence } from "@/lib/compare";
-import { formatAgo, formatDateTime, formatExact } from "@/lib/format";
+import { formatAgo, formatBytes, formatDateTime, formatDuration, formatExact } from "@/lib/format";
 import {
   legacyConditions,
   parseConditions,
@@ -64,8 +64,6 @@ export const Route = createFileRoute("/_app/replays/")({
 
 const selectClass = "h-8 rounded-lg border bg-card px-2.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring/50";
 
-const formatDuration = (s: number) => (s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min ${s % 60 ? `${s % 60} s` : ""}`.trim() : `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`);
-const formatBytes = (b: number) => (b >= 1_048_576 ? `${(b / 1_048_576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
 const pathOf = (url: string) => {
   try {
     const u = new URL(url);

@@ -173,8 +173,6 @@ export function Signals({ recording, trace, watchUntil, files }: { recording: bo
   );
 }
 
-export const formatBytes = (b: number) => (b >= 1_048_576 ? `${(b / 1_048_576).toFixed(1)} MB` : b >= 1024 ? `${Math.round(b / 1024)} KB` : `${b} B`);
-
 export function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="grid min-w-0 content-start gap-0.5">

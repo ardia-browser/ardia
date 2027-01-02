@@ -41,7 +41,7 @@ use state::omnibox::readable::readable_url;
 use state::omnibox::site_search::{
     KeyModifiers, KeywordProvider, ScopeKey, ScopeSources, SearchScope, SiteSearchKey,
     SiteSearchKeyState, keyword_by_space, keyword_scope_with_hosts, offered_site_search_with_hosts,
-    scoped_search_url, site_search_key,
+    scoped_search_url, short_name_host, site_search_key,
 };
 use state::omnibox::suggest::{
     CommandAction, OpenTabRow, PreparedAction, SuggestOptions, Suggestion, SuggestionIndex,
@@ -933,8 +933,16 @@ impl CommandPanel {
                 providers: &keywords,
                 hosts_sorted: true,
             };
-            offered_site_search_with_hosts(&self.typed, &completion, &sources, &|host| {
-                indexed.index.has_host(host) || hosts.contains(host)
+            let offer = |typed: &str| {
+                offered_site_search_with_hosts(typed, &completion, &sources, &|host| {
+                    indexed.index.has_host(host) || hosts.contains(host)
+                })
+            };
+            offer(&self.typed).or_else(|| match result.items.first() {
+                Some(Suggestion::Search { .. }) if completion.is_empty() => {
+                    short_name_host(&self.typed).and_then(offer)
+                }
+                _ => None,
             })
         } else {
             None

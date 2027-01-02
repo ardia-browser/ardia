@@ -32,7 +32,7 @@ use crate::omnibox::frame::{
 use crate::omnibox::labels::{destination_label, removable_url, row_hint, suggestion_labels};
 use crate::omnibox::pulse::{
     FILL_DARK, FILL_LIGHT, REST, RING_DARK, RING_LIGHT, RING_WIDTH, RISE_MS, SETTLE_MS, pulse_ink,
-    scope_brand_color,
+    scope_brand_color, scope_chip_colors,
 };
 use crate::omnibox::{CommandPanel, PanelKey, PanelMsg, other_open_tabs};
 use crate::popovers::context_menu::{MenuEntry, MenuItem, entries_menu, sections};
@@ -333,19 +333,20 @@ fn leading_icon(c: &Chrome, variant: Variant, panel: Option<&CommandPanel>) -> A
 }
 
 fn scope_chip(c: &Chrome, scope: &SearchScope, large: bool) -> AnyElement {
-    let mark = if scope.host.is_empty() {
-        icon(Icon::TextSearch, SCOPE_FAVICON, c.p.text_secondary).into_any_element()
+    let brand = scope_chip_colors(scope, c.look);
+    let (fill, ink) = brand.unwrap_or((c.p.row_selected, c.p.text));
+    let mark = if brand.is_some() {
+        None
+    } else if scope.host.is_empty() {
+        Some(icon(Icon::TextSearch, SCOPE_FAVICON, c.p.text_secondary).into_any_element())
     } else {
         let url = format!("https://{}", scope.host);
         let site_file = crate::primitives::site_icons::site_icon(&url)
             .is_none()
             .then(|| format!("{url}/favicon.ico"));
         let shown = favicon_of(&url, site_file.as_deref(), None, &scope.name);
-        render_favicon(
-            &c.resolve_page_favicon(shown, &url, &c.window.profile_id),
-            SCOPE_FAVICON,
-            c.p,
-        )
+        let shown = c.resolve_page_favicon(shown, &url, &c.window.profile_id);
+        Some(render_favicon(&shown, SCOPE_FAVICON, c.p))
     };
     div()
         .flex_none()
@@ -355,20 +356,20 @@ fn scope_chip(c: &Chrome, scope: &SearchScope, large: bool) -> AnyElement {
             SCOPE_HEIGHT
         }))
         .rounded(px(theme::tokens::radius::control()))
-        .pl(px(SCOPE_LEFT))
+        .pl(px(brand.map_or(SCOPE_LEFT, |_| SCOPE_RIGHT)))
         .pr(px(SCOPE_RIGHT))
         .gap(px(SCOPE_GAP))
         .flex()
         .items_center()
-        .bg(c.p.row_selected)
-        .child(mark)
+        .bg(fill)
+        .children(mark)
         .child(
             div()
                 .max_w(px(SCOPE_MAX_WIDTH))
                 .truncate()
                 .text_size(px(font_title()))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(c.p.text)
+                .text_color(ink)
                 .child(SharedString::from(scope.name.clone())),
         )
         .into_any_element()

@@ -1012,6 +1012,69 @@ fn custom_site_search_tab_to_search_uses_site_url_while_keeping_google_default(
 }
 
 #[gpui::test]
+fn tab_after_a_short_name_searches_that_site(cx: &mut TestAppContext) {
+    for (typed, name, landed) in [
+        (
+            "yt",
+            "YouTube",
+            "https://www.youtube.com/results?search_query=lofi%20beats",
+        ),
+        (
+            "spotify",
+            "Spotify",
+            "https://open.spotify.com/search/lofi%20beats",
+        ),
+        (
+            "twitch",
+            "Twitch",
+            "https://www.twitch.tv/search?term=lofi%20beats",
+        ),
+    ] {
+        let b = H::open_gh(cx, &[], typed);
+        b.keys(cx, "tab");
+        let scope = b.view(cx, |v| v.panel().scope.clone()).expect(typed);
+        assert_eq!(scope.name, name);
+        b.typed(cx, "lofi beats");
+        b.keys(cx, "enter");
+        assert_eq!(b.active_tab().url, landed);
+    }
+}
+
+#[gpui::test]
+fn a_short_name_opens_your_own_search_of_that_site(cx: &mut TestAppContext) {
+    let b = H::open(cx);
+    b.set(
+        cx,
+        "customSiteSearches",
+        serde_json::json!([{
+            "id": "mine",
+            "name": "My code",
+            "keyword": "code",
+            "url": "https://github.com/search?type=code&q=%s"
+        }]),
+    );
+    b.keys(cx, "cmd-l");
+    b.typed(cx, "gh");
+    b.keys(cx, "tab");
+    let scope = b.view(cx, |v| v.panel().scope.clone()).expect("scope");
+    assert_eq!(scope.custom_site_id.as_deref(), Some("mine"));
+}
+
+#[gpui::test]
+fn a_short_name_leaves_tab_to_a_page_at_the_top(cx: &mut TestAppContext) {
+    let b = H::open_gh(cx, &[("https://ghostty.org/", "Ghostty")], "gh");
+    b.keys(cx, "tab");
+    let scope = b.view(cx, |v| v.panel().scope.clone()).expect("scope");
+    assert_eq!(scope.host, "ghostty.org");
+
+    let url = "https://team.example/wiki";
+    let b = H::open_gh(cx, &[(url, "Wiki home")], "wiki");
+    b.keys(cx, "tab");
+    assert!(b.view(cx, |v| v.panel().scope.is_none()));
+    assert_eq!(b.panel_text(cx), url);
+}
+
+#[gpui::test]
 fn control_n_and_p_walk_the_command_bar_suggestions(cx: &mut TestAppContext) {
     cx.update(|cx| crate::platform::set(state::platform::Platform::Mac, cx));
     let zed = [("https://github.com/zed-industries/zed", "Zed on GitHub")];

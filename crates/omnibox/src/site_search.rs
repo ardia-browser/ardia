@@ -7,131 +7,6 @@ use super::url::{host_of, search_url_for};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SiteSearch {
-    pub host: &'static str,
-    pub name: &'static str,
-    pub url: &'static str,
-    pub keyword: Option<&'static str>,
-}
-
-const fn site(host: &'static str, name: &'static str, url: &'static str) -> SiteSearch {
-    SiteSearch {
-        host,
-        name,
-        url,
-        keyword: None,
-    }
-}
-
-const fn keyed(
-    host: &'static str,
-    name: &'static str,
-    url: &'static str,
-    keyword: &'static str,
-) -> SiteSearch {
-    SiteSearch {
-        host,
-        name,
-        url,
-        keyword: Some(keyword),
-    }
-}
-
-pub const POPULAR_SITE_SEARCHES: &[SiteSearch] = &[
-    site(
-        "youtube.com",
-        "YouTube",
-        "https://www.youtube.com/results?search_query=%s",
-    ),
-    site(
-        "wikipedia.org",
-        "Wikipedia",
-        "https://en.wikipedia.org/w/index.php?search=%s",
-    ),
-    site("github.com", "GitHub", "https://github.com/search?q=%s"),
-    site("amazon.com", "Amazon", "https://www.amazon.com/s?k=%s"),
-    site(
-        "reddit.com",
-        "Reddit",
-        "https://www.reddit.com/search/?q=%s",
-    ),
-    site("x.com", "X", "https://x.com/search?q=%s"),
-    site("twitter.com", "X", "https://x.com/search?q=%s"),
-    site(
-        "stackoverflow.com",
-        "Stack Overflow",
-        "https://stackoverflow.com/search?q=%s",
-    ),
-    site("npmjs.com", "npm", "https://www.npmjs.com/search?q=%s"),
-    keyed(
-        "maps.google.com",
-        "Google Maps",
-        "https://www.google.com/maps/search/%s",
-        "maps",
-    ),
-    keyed(
-        "drive.google.com",
-        "Google Drive",
-        "https://drive.google.com/drive/search?q=%s",
-        "drive",
-    ),
-    keyed(
-        "mail.google.com",
-        "Gmail",
-        "https://mail.google.com/mail/u/0/#search/%s",
-        "gmail",
-    ),
-    site("imdb.com", "IMDb", "https://www.imdb.com/find/?q=%s"),
-    site(
-        "open.spotify.com",
-        "Spotify",
-        "https://open.spotify.com/search/%s",
-    ),
-    site(
-        "linkedin.com",
-        "LinkedIn",
-        "https://www.linkedin.com/search/results/all/?keywords=%s",
-    ),
-    site(
-        "ebay.com",
-        "eBay",
-        "https://www.ebay.com/sch/i.html?_nkw=%s",
-    ),
-    site(
-        "pinterest.com",
-        "Pinterest",
-        "https://www.pinterest.com/search/pins/?q=%s",
-    ),
-    site(
-        "news.ycombinator.com",
-        "Hacker News",
-        "https://hn.algolia.com/?q=%s",
-    ),
-    site(
-        "developer.mozilla.org",
-        "MDN",
-        "https://developer.mozilla.org/en-US/search?q=%s",
-    ),
-    site(
-        "figma.com",
-        "Figma",
-        "https://www.figma.com/files/search?q=%s",
-    ),
-    site("notion.so", "Notion", "https://www.notion.so/search?q=%s"),
-    site(
-        "apps.apple.com",
-        "App Store",
-        "https://www.apple.com/us/search/%s?src=serp",
-    ),
-    keyed(
-        "translate.google.com",
-        "Google Translate",
-        "https://translate.google.com/?text=%s",
-        "translate",
-    ),
-];
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScopeKind {
     Engine,
     Site,
@@ -191,7 +66,11 @@ fn built_in_shortcut(keyword: &str) -> bool {
         .any(|e| keyword_key(&e.keyword) == key || keyword_key(&e.host()) == key)
         || POPULAR_SITE_SEARCHES
             .iter()
-            .any(|s| s.host == key || s.keyword.is_some_and(|k| keyword_key(k) == key))
+            .any(|s| s.keyword.is_some_and(|k| keyword_key(k) == key))
+}
+
+fn built_in_shortcut_error(keyword: &str) -> String {
+    format!("“{keyword}” is already a built-in search shortcut.")
 }
 
 fn shortcut_error(keyword: &str) -> Option<String> {
@@ -210,9 +89,7 @@ fn shortcut_error(keyword: &str) -> Option<String> {
         ));
     }
     if built_in_shortcut(keyword) {
-        return Some(format!(
-            "“{keyword}” is already a built-in search shortcut."
-        ));
+        return Some(built_in_shortcut_error(keyword));
     }
     None
 }
@@ -307,6 +184,12 @@ pub fn validate_site_search(
     if let Some(error) = shortcut_error(&keyword) {
         return Err(error);
     }
+    let keeps_shortcut = sites
+        .iter()
+        .any(|s| Some(s.id.as_str()) == ignore_id && same_shortcut(&s.keyword, &keyword));
+    if popular_host(&keyword) && !keeps_shortcut {
+        return Err(built_in_shortcut_error(&keyword));
+    }
     if too_long(url, MAX_SITE_SEARCH_URL) {
         return Err(format!(
             "Keep the URL under {MAX_SITE_SEARCH_URL} characters."
@@ -364,7 +247,10 @@ pub struct KeywordProvider {
 }
 
 mod hosts;
+mod popular;
 pub use hosts::{ScopeSources, find_scope, keyword_scope, offered_site_search};
+pub use popular::{POPULAR_SITE_SEARCHES, SiteSearch, short_name_host};
+use popular::{popular_host, popular_scope};
 
 pub fn provider_scope(text: &str, providers: &[KeywordProvider]) -> Option<SearchScope> {
     let t = text.trim().to_lowercase();
@@ -558,20 +444,19 @@ fn find_scope_with_hosts(
             && t.chars().count() >= 3
             && s.host.split('.').count() == 2
             && site_label(s.host) == t;
-        let subdomain = host
-            .strip_suffix(s.host)
-            .is_some_and(|prefix| prefix.ends_with('.'));
-        if s.host == host || subdomain || s.keyword == Some(t.as_str()) || by_label {
-            return Some(SearchScope {
-                kind: ScopeKind::Site,
-                name: s.name.to_owned(),
-                host: s.host.to_owned(),
-                url: s.url.to_owned(),
-                engine_id: None,
-                provider_id: None,
-                custom_site_id: None,
-                brand_color: None,
-            });
+        if by_label && let Some(own) = find_custom_label_scope(&t, &host, sources) {
+            return Some(own);
+        }
+        let below = |host: &str| {
+            host.strip_suffix(s.host)
+                .is_some_and(|prefix| prefix.ends_with('.'))
+        };
+        if s.host == host || below(&host) || s.keyword == Some(t.as_str()) || by_label {
+            let searched = super::engines::template_host(s.url);
+            let own = below(&searched)
+                .then(|| find_custom_host_scope(&searched, sources))
+                .flatten();
+            return own.or_else(|| Some(popular_scope(s)));
         }
     }
     if let Some(scope) = find_custom_label_scope(&t, &host, sources) {
@@ -1361,6 +1246,110 @@ mod tests {
             .map(|s| (s.id.as_str(), s.keyword.as_str()))
             .collect();
         assert_eq!(kept, [("x", "alpha"), ("y", "zeta"), ("z", "omega")]);
+    }
+
+    #[test]
+    fn spotify_and_twitch_are_found_by_name_and_address() {
+        let engines = built_in_engines();
+        let s = sources(&engines, &[]);
+        for (typed, host) in [
+            ("spotify", "spotify.com"),
+            ("spotify.com", "spotify.com"),
+            ("open.spotify.com", "open.spotify.com"),
+            ("twitch", "twitch.tv"),
+            ("www.twitch.tv", "twitch.tv"),
+        ] {
+            let scope = offered_site_search(typed, "", &s);
+            assert_eq!(scope.map(|s| s.host).as_deref(), Some(host), "{typed}");
+        }
+    }
+
+    #[test]
+    fn short_names_find_their_site_apart_from_other_offers() {
+        let engines = built_in_engines();
+        let s = sources(&engines, &[]);
+        for (typed, host) in [
+            ("gh", "github.com"),
+            ("hackernews", "news.ycombinator.com"),
+            ("hn", "news.ycombinator.com"),
+            ("mdn", "developer.mozilla.org"),
+            ("npm", "npmjs.com"),
+            ("rd", "reddit.com"),
+            ("sp", "spotify.com"),
+            ("ttv", "twitch.tv"),
+            ("tw", "x.com"),
+            ("wiki", "wikipedia.org"),
+            (" YT ", "youtube.com"),
+        ] {
+            assert_eq!(short_name_host(typed), Some(host), "{typed}");
+            assert_eq!(offered_site_search(typed, "", &s), None, "{typed}");
+            assert_eq!(keyword_scope(typed, &s), None, "{typed}");
+        }
+        for typed in ["", "ytt", "yt cats"] {
+            assert_eq!(short_name_host(typed), None, "{typed}");
+        }
+    }
+
+    #[test]
+    fn a_built_in_site_never_takes_over_a_saved_search() {
+        let engines = built_in_engines();
+        for site in POPULAR_SITE_SEARCHES {
+            let saved = [site_search("mine", site.host)];
+            let loaded = custom_site_searches_from(&saved);
+            assert_eq!(loaded, saved, "{}", site.host);
+            let url = "https://mine.example/find?q=%s";
+            let edit = |shortcut: &str, id: Option<&str>| {
+                validate_site_search("New", shortcut, url, "", &loaded, &engines, id)
+            };
+            let added = validate_site_search("New", site.host, url, "", &[], &engines, None);
+            assert!(added.is_err(), "{}", site.host);
+            assert!(edit(site.host, Some("mine")).is_ok(), "{}", site.host);
+            for other in ["bing.com", "imdb.com", "youtube.com"] {
+                let kept = other == site.host;
+                assert_eq!(edit(other, Some("mine")).is_ok(), kept, "{other}");
+            }
+        }
+        let own = [CustomSiteSearch {
+            url: "https://www.twitch.tv/directory?q=%s".into(),
+            ..site_search("mine", "t")
+        }];
+        let s = sources_with_sites(&engines, &own, &[]);
+        for typed in ["t", "twitch", "twitch.tv"] {
+            assert_eq!(
+                offered_site_search(typed, "", &s).and_then(|scope| scope.custom_site_id),
+                Some("mine".into()),
+                "{typed}"
+            );
+        }
+        let maps = [CustomSiteSearch {
+            url: "https://maps.example/search?q=%s".into(),
+            ..site_search("mine", "local")
+        }];
+        let s = sources_with_sites(&engines, &maps, &[]);
+        let offered = offered_site_search("maps", "", &s);
+        assert_eq!(offered.map(|s| s.name), Some("Google Maps".into()));
+    }
+
+    #[test]
+    fn a_saved_search_on_the_address_a_built_in_site_searches_wins() {
+        let engines = built_in_engines();
+        let own = |url: &str| CustomSiteSearch {
+            url: url.into(),
+            ..site_search("mine", "own")
+        };
+        let saved = [
+            own("https://open.spotify.com/search/%s/tracks"),
+            own("https://www.google.com/search?q=%s"),
+        ];
+        let s = sources_with_sites(&engines, &saved, &[]);
+        for typed in ["spotify", "spotify.com", "open.spotify.com"] {
+            let offered = offered_site_search(typed, "", &s).expect(typed);
+            assert_eq!(offered.url, saved[0].url, "{typed}");
+        }
+        for typed in ["maps", "maps.google.com"] {
+            let offered = offered_site_search(typed, "", &s).expect(typed);
+            assert_eq!(offered.name, "Google Maps", "{typed}");
+        }
     }
 
     #[test]

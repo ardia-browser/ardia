@@ -1,7 +1,11 @@
+use gpui::Hsla;
 use state::omnibox::site_search::SearchScope;
 use theme::RgbaColor;
 use theme::color::{Hsl, rgb_to_hsl};
 use theme::motion::duration;
+
+use crate::look::Look;
+use crate::primitives::theme_bridge::hsla;
 
 pub const FILL_DARK: f32 = 0.28;
 pub const FILL_LIGHT: f32 = 0.2;
@@ -14,6 +18,7 @@ pub const SETTLE_MS: u64 = duration::LONG.as_millis() as u64;
 pub const NEUTRAL_BELOW_SATURATION: f64 = 0.16;
 const LUMINANCE_DARK: (f32, f32) = (0.16, 0.6);
 const LUMINANCE_LIGHT: (f32, f32) = (0.06, 0.3);
+const CHIP_LUMINANCE_MOST: f32 = 0.175;
 
 const SITE_BRAND_COLORS: &[(&str, &str)] = &[
     ("youtube.com", "#FF0000"),
@@ -43,7 +48,8 @@ const SITE_BRAND_COLORS: &[(&str, &str)] = &[
     ("stackoverflow.com", "#F48024"),
     ("npmjs.com", "#CB3837"),
     ("imdb.com", "#F5C518"),
-    ("open.spotify.com", "#1DB954"),
+    ("spotify.com", "#1DB954"),
+    ("twitch.tv", "#9146FF"),
     ("linkedin.com", "#0A66C2"),
     ("ebay.com", "#E53238"),
     ("pinterest.com", "#E60023"),
@@ -95,18 +101,45 @@ pub fn pulse_ink(
     let Some(color) = color else {
         return fallback;
     };
-    let (h, s, l) = rgb_to_hsl(f64::from(color.r), f64::from(color.g), f64::from(color.b));
-    if s < NEUTRAL_BELOW_SATURATION {
-        return neutral;
-    }
-    let (low, high) = if dark {
+    let band = if dark {
         LUMINANCE_DARK
     } else {
         LUMINANCE_LIGHT
     };
+    ink_within(color, band).unwrap_or(neutral)
+}
+
+pub fn scope_chip_colors(scope: &SearchScope, look: &Look) -> Option<(Hsla, Hsla)> {
+    let neutral = look.theme.roles.text_primary;
+    scope_brand_color(scope)
+        .map(|color| chip_colors(color, look.dark, neutral))
+        .map(|(fill, text)| (hsla(fill), hsla(text)))
+}
+
+fn chip_colors(color: RgbaColor, dark: bool, neutral: RgbaColor) -> (RgbaColor, RgbaColor) {
+    let least = if dark {
+        LUMINANCE_DARK.0
+    } else {
+        LUMINANCE_LIGHT.0
+    };
+    let fill = ink_within(color, (least, CHIP_LUMINANCE_MOST)).unwrap_or(neutral.opaque());
+    let (white, black) = (RgbaColor::WHITE, RgbaColor::BLACK);
+    let text = if white.contrast_ratio(fill) >= black.contrast_ratio(fill) {
+        white
+    } else {
+        black
+    };
+    (fill, text)
+}
+
+fn ink_within(color: RgbaColor, (low, high): (f32, f32)) -> Option<RgbaColor> {
+    let (h, s, l) = rgb_to_hsl(f64::from(color.r), f64::from(color.g), f64::from(color.b));
+    if s < NEUTRAL_BELOW_SATURATION {
+        return None;
+    }
     let own = color.luminance();
     if own >= low && own <= high {
-        return at_lightness(h, s, l);
+        return Some(at_lightness(h, s, l));
     }
     let target = if own < low { low } else { high };
     let (mut from, mut to) = if own < low { (l, 1.0) } else { (0.0, l) };
@@ -118,7 +151,7 @@ pub fn pulse_ink(
             to = mid;
         }
     }
-    at_lightness(h, s, if own < low { to } else { from })
+    Some(at_lightness(h, s, if own < low { to } else { from }))
 }
 
 #[cfg(test)]
@@ -150,6 +183,34 @@ mod tests {
         assert_eq!(pulse_ink(None, true, neutral, fallback), fallback);
         let lifted = pulse_ink(RgbaColor::parse("#2932E1"), true, neutral, fallback);
         assert!(lifted.luminance() >= 0.15);
+    }
+
+    #[test]
+    fn every_site_chip_reads_on_its_color_and_stands_out_from_the_bar() {
+        let (white, black) = (RgbaColor::WHITE, RgbaColor::BLACK);
+        let dark_bar = RgbaColor::new(0.12, 0.12, 0.12, 1.0);
+        for (host, hex) in SITE_BRAND_COLORS {
+            let brand = RgbaColor::parse(hex).expect(host);
+            for (dark, neutral, bar) in [(false, black, white), (true, white, dark_bar)] {
+                let (fill, text) = chip_colors(brand, dark, neutral);
+                assert!(text.contrast_ratio(fill) >= 4.5, "{host} text");
+                assert!(fill.contrast_ratio(bar) >= 3.0, "{host} on the bar");
+                assert_eq!(text == white, fill != neutral || !dark, "{host}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_black_brands_chip_reads_on_any_theme_text_color() {
+        for shade in 0..=20 {
+            let shade = shade as f32 / 20.0;
+            let neutral = RgbaColor::new(shade, shade, shade, 1.0);
+            for dark in [false, true] {
+                let (fill, text) = chip_colors(RgbaColor::BLACK, dark, neutral);
+                assert_eq!(fill, neutral);
+                assert!(text.contrast_ratio(fill) >= 4.5, "{shade}");
+            }
+        }
     }
 
     #[test]

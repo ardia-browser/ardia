@@ -1817,6 +1817,31 @@ fn little_ardias_framed_page_nests_in_the_window_corner(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn windows_pages_keep_rounded_corners_in_little_ardia(cx: &mut TestAppContext) {
+    let _windows =
+        super::corner_plate_overlays::Drawn::on(state::shortcuts::Platform::Windows, None);
+    let (mut w, little) = open_little(cx, |h| {
+        h.enable_viewless_page_slots();
+        h.set_window_corner(Some(crate::WindowCorner::same(8.0)));
+    });
+    let page = w
+        .state()
+        .active_tab(little.as_str())
+        .expect("a page")
+        .id
+        .clone();
+    let mut scale = 0.0;
+    w.update(|_, window, cx| {
+        scale = window.scale_factor();
+        window.refresh();
+        cx.notify();
+    });
+    w.cx.run_until_parked();
+    let sent = w.host.measured_slot(&page).expect("a page slot").radii;
+    assert_eq!(sent, [f64::from(7.0 * scale); 4]);
+}
+
+#[gpui::test]
 fn little_ardia_window_title_follows_its_page(cx: &mut TestAppContext) {
     let (mut w, little) = open_little(cx, |_| {});
     let page = w

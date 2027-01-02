@@ -1,5 +1,20 @@
+use state::shortcuts::Platform;
+use theme::layout::{PageFrame, WINDOWS_11_CORNER_RADIUS};
+
 use super::{ChromeLayout, WINDOW_CORNER_RADIUS};
 use crate::host::WindowCorner;
+
+pub fn page_frame(inset: f32, window_radius: f32) -> PageFrame {
+    let frame = PageFrame::concentric(inset, window_radius);
+    let scale = crate::scale::current();
+    let windows_corner = WINDOWS_11_CORNER_RADIUS / scale;
+    if crate::window::caption_buttons::platform() != Platform::Windows
+        || window_radius > windows_corner
+    {
+        return frame;
+    }
+    frame.rounding_framed_page(WINDOW_CORNER_RADIUS / scale, windows_corner)
+}
 
 pub fn window_corner_in(measured: Option<WindowCorner>) -> WindowCorner {
     let plausible = |radius: f32| radius.is_finite() && radius >= 0.0;

@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 pub const CARD_INSET: f32 = 9.0;
 pub const DEFAULT_WINDOW_CORNER_RADIUS: f32 = 16.0;
+pub const WINDOWS_11_CORNER_RADIUS: f32 = 8.0;
 pub const PAGE_FRAME_MIN: u8 = 0;
 pub const PAGE_FRAME_MAX: u8 = 12;
 pub const PAGE_FRAME_DEFAULT: u8 = 9;
@@ -115,6 +116,16 @@ impl PageFrame {
                 bottom: peek_gap,
                 radius: (corner + inset - peek_gap).max(0.0),
             },
+        }
+    }
+
+    pub fn rounding_framed_page(self, nest_in: f32, at_most: f32) -> Self {
+        if self.inset <= 0.0 {
+            return self;
+        }
+        PageFrame {
+            radius: self.radius.max((nest_in - self.inset).min(at_most)),
+            ..self
         }
     }
 

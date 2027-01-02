@@ -1,0 +1,8 @@
+id: page-frame-skips-platform-corner
+valid:
+  - "fn laid(input: LayoutInput) -> PageFrame { page_frame(input.inset, input.window_radius) }"
+  - "fn radius(inset: f32) -> f32 { PageFrame::default_window(inset).radius }"
+  - "#[cfg(test)] mod tests { #[test] fn nests() { assert_eq!(PageFrame::concentric(9.0, 16.0).radius, 7.0); } }"
+invalid:
+  - "fn laid(input: LayoutInput) -> PageFrame { PageFrame::concentric(input.inset, input.window_radius) }"
+  - "fn radius(inset: f32, window: f32) -> f32 { theme::layout::PageFrame::concentric(inset, window).radius }"

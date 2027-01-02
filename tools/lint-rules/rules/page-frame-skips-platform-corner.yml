@@ -1,0 +1,16 @@
+id: page-frame-skips-platform-corner
+language: rust
+severity: error
+message: "PageFrame::concentric alone squares every framed page on Windows, whose window corner is 8 pt or 0"
+note: "Use window::layout::page_frame(inset, window_radius), which keeps a framed page rounded on Windows (#1873)."
+files:
+  - crates/ui/src/**/*.rs
+ignores:
+  - crates/ui/src/window/layout/corners.rs
+  - crates/ui/src/tests/**
+rule:
+  all:
+    - kind: scoped_identifier
+    - regex: '(^|::)PageFrame::concentric$'
+    - not:
+        matches: in-test-code

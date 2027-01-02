@@ -28,9 +28,15 @@ version=${ARDIA_PLUGIN_VERSION:-$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "
 build_main() {
   dest=$1
   [ -d "$here/main" ] || return 0
-  (cd "$here/main" && npm ci --ignore-scripts --no-audit --no-fund --silent && npm run --silent build)
-  mkdir -p "$dest/dist"
-  cp "$here/main/dist/main.js" "$dest/dist/main.js"
+  main_work="$work/main"
+  mkdir -p "$main_work"
+  cp "$here/main/package.json" "$here/main/package-lock.json" "$here/main/build.mjs" "$here/main/tsconfig.json" "$main_work/"
+  cp -R "$here/main/src" "$main_work/src"
+  (cd "$main_work" && npm ci --ignore-scripts --no-audit --no-fund --silent && npm run --silent build)
+  mkdir -p "$dest/dist" "$here/main/dist"
+  cp "$main_work/dist/main.js" "$dest/dist/main.js"
+  cp "$main_work/dist/main.js" "$here/main/dist/main.js.tmp.$$"
+  mv -f "$here/main/dist/main.js.tmp.$$" "$here/main/dist/main.js"
 }
 
 suffix=

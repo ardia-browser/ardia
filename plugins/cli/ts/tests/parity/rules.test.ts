@@ -7,7 +7,7 @@ import { test } from "bun:test";
 import { agedLikeCapture, caseFromRow, checkCaseFitsExec, LINUX_MAX_ARG_STRLEN, loadCases, PARITY, PLACEHOLDER_ROOM, UnsafeCase, type Case } from "./cases.ts";
 import { compare, datedFiles, decodeExpected, fallbackRequests, TODAY_MARK, type Comparable } from "./compare.ts";
 import { DEFAULT_HELLO, FakeArdia } from "./fakes.ts";
-import { Install, isoTime, materialize, reap, runSide, scrubTimes, timeMarker, translatePattern, writeStubForTest } from "./observe.ts";
+import { Install, isoTime, materialize, reap, reapAsync, runSide, scrubTimes, timeMarker, translatePattern, writeStubForTest } from "./observe.ts";
 import { canonical, dumps, fromJs, loads, PyFloat, PyJsonError, type Py } from "./pyjson.ts";
 import { programPath, runCases } from "./run.ts";
 
@@ -180,7 +180,8 @@ test("a reply that cannot be written does not hide the next request", async () =
         });
       });
     });
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    const deadline = Date.now() + 2000;
+    while ((fake.requests.length < 2 || !fake.complete) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
   } finally {
     await fake.close();
     rmSync(folder, { recursive: true, force: true });
@@ -203,6 +204,22 @@ test("helpers log each argument whole", () => {
   }
 }, QUICK);
 
+test("shared default stubs log helper calls into the active box", () => {
+  if (NO_PROGRAM) throw new Error(`build ardia-ts first (${programPath()})`);
+  const install = new Install(programPath());
+  const box = install.box();
+  mkdirSync(box, { recursive: true });
+  try {
+    const done = spawnSync(join(install.defaultStubs, "open"), ["https://example.com"], { env: { PATH: "/usr/bin:/bin", ARDIA_PARITY_BOX: box }, timeout: 20_000 });
+    equal(done.status, 0);
+    const lines = readFileSync(join(box, "helpers.log"), "utf8").split("\n").filter(Boolean);
+    equal(lines.length, 1);
+    if (!lines[0]?.startsWith("open =")) throw new Error(`unexpected helper log: ${lines[0]}`);
+  } finally {
+    install.close();
+  }
+}, SLOW);
+
 test("the sandbox keeps writes, sockets and helpers inside", () => {
   if (process.platform !== "darwin") return;
   if (NO_PROGRAM) throw new Error(`build ardia-ts first (${programPath()})`);
@@ -221,6 +238,31 @@ test("the sandbox keeps writes, sockets and helpers inside", () => {
     install.close();
   }
 }, SLOW);
+
+test("detached children are reaped asynchronously across concurrent boxes", async () => {
+  const first = scratch("reapa");
+  const second = scratch("reapb");
+  try {
+    const childA = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { env: { ARDIA_PARITY_BOX: first }, detached: true, stdio: "ignore" });
+    const childB = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { env: { ARDIA_PARITY_BOX: second }, detached: true, stdio: "ignore" });
+    const endedA = new Promise<string | null>((resolve) => childA.on("exit", (_, signal) => resolve(signal)));
+    const endedB = new Promise<string | null>((resolve) => childB.on("exit", (_, signal) => resolve(signal)));
+    const deadline = Date.now() + 5000;
+    if (process.platform === "darwin") {
+      for (let tries = 0; tries < 100 && Date.now() < deadline; tries += 1) {
+        const out = spawnSync("/bin/ps", ["-x", "-E", "-ww", "-o", "command="], { timeout: 20_000 }).stdout.toString();
+        if (out.includes(first) && out.includes(second)) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    }
+    await Promise.all([reapAsync(first), reapAsync(second)]);
+    equal(await Promise.race([endedA, new Promise((resolve) => setTimeout(() => resolve("still running"), 5000))]), "SIGKILL");
+    equal(await Promise.race([endedB, new Promise((resolve) => setTimeout(() => resolve("still running"), 5000))]), "SIGKILL");
+  } finally {
+    rmSync(first, { recursive: true, force: true });
+    rmSync(second, { recursive: true, force: true });
+  }
+}, QUICK + 10_000);
 
 test("detached children are reaped", async () => {
   const box = scratch("reap");

@@ -188,8 +188,9 @@ found_bun=$("$bun" --version 2>/dev/null || echo unknown)
 mkdir -p "$cache" "$out"
 out=$(cd "$out" && pwd)
 if ! [ -f "$cache/$esbuild_asset" ] || [ "$(sha256 "$cache/$esbuild_asset" | awk '{ print $1 }')" != "$esbuild_sha256" ]; then
-  curl -fsSL --proto =https -o "$cache/$esbuild_asset.part" "$esbuild_url"
-  mv "$cache/$esbuild_asset.part" "$cache/$esbuild_asset"
+  part="$cache/$esbuild_asset.part.$$"
+  curl -fsSL --proto =https -o "$part" "$esbuild_url" || { rm -f "$part"; exit 1; }
+  mv -f "$part" "$cache/$esbuild_asset"
 fi
 actual=$(sha256 "$cache/$esbuild_asset" | awk '{ print $1 }')
 [ "$actual" = "$esbuild_sha256" ] || { echo "build.sh: $esbuild_asset checksum mismatch ($actual)" >&2; exit 1; }

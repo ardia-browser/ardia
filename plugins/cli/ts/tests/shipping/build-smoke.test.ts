@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -63,7 +63,7 @@ describe("scripts/build.sh", () => {
 describe("plugins/cli/build.sh", () => {
   test.skipIf(!(PACKS_HERE && commandExists("npm") && pinnedBun()))(
     "ARDIA_SIGN_CMD signs the folder both tarballs are packed from, and a failing one packs nothing",
-    () => {
+    async () => {
       const platform = process.platform === "darwin" ? "macos-arm64" : `linux-${process.arch}`;
       const names = [`ardia-cli-7.7.7-${platform}.tar.gz`, `cli-plugin-7.7.7-${platform}.tar.gz`];
       const dir = scratch();
@@ -82,12 +82,36 @@ describe("plugins/cli/build.sh", () => {
           { mode: 0o755 },
         );
         const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== "ARDIA_SIGN_CMD")) as Record<string, string>;
-        const build = (out: string, extra: Record<string, string> = {}): Record<string, ListedMember[]> => {
-          const done = spawnSync("sh", [path.join(CLI, "build.sh"), path.join(dir, out)], {
-            env: { ...baseEnv, ARDIA_PLUGIN_VERSION: "7.7.7", ...extra },
-            encoding: "utf8",
-            timeout: 600_000,
+        const runBuild = (outDir: string, extra: Record<string, string> = {}): Promise<{ status: number | null; stderr: string }> =>
+          new Promise((resolve, reject) => {
+            const child = spawn("sh", [path.join(CLI, "build.sh"), outDir], {
+              env: { ...baseEnv, ARDIA_PLUGIN_VERSION: "7.7.7", ...extra },
+              stdio: ["ignore", "pipe", "pipe"],
+            });
+            const errChunks: Buffer[] = [];
+            let settled = false;
+            const timer = setTimeout(() => {
+              if (settled) return;
+              settled = true;
+              child.kill("SIGKILL");
+              reject(new Error(`build.sh timed out for ${outDir}`));
+            }, 600_000);
+            child.stderr.on("data", (chunk: Buffer) => errChunks.push(chunk));
+            child.once("error", (error) => {
+              if (settled) return;
+              settled = true;
+              clearTimeout(timer);
+              reject(error);
+            });
+            child.once("close", (status) => {
+              if (settled) return;
+              settled = true;
+              clearTimeout(timer);
+              resolve({ status, stderr: Buffer.concat(errChunks).toString("utf8") });
+            });
           });
+        const build = async (out: string, extra: Record<string, string> = {}): Promise<Record<string, ListedMember[]>> => {
+          const done = await runBuild(path.join(dir, out), extra);
           expect(done.status, done.stderr).toBe(0);
           const listed: Record<string, ListedMember[]> = {};
           for (const name of names) {
@@ -98,8 +122,12 @@ describe("plugins/cli/build.sh", () => {
           }
           return listed;
         };
-        const plain = build("plain");
-        const signed = build("signed", { ARDIA_SIGN_CMD: `"${sign}" "$1"` });
+        const refused = path.join(dir, "refused");
+        const [plain, signed, failing] = await Promise.all([
+          build("plain"),
+          build("signed", { ARDIA_SIGN_CMD: `"${sign}" "$1"` }),
+          runBuild(refused, { ARDIA_SIGN_CMD: "exit 3" }),
+        ]);
         const key = (member: ListedMember) => JSON.stringify(member);
         for (const name of names) {
           const markers = (signed[name] ?? []).filter((member) => member.name.endsWith("/signed-by-test"));
@@ -107,12 +135,6 @@ describe("plugins/cli/build.sh", () => {
           expect((signed[name] ?? []).filter((member) => !markers.includes(member)).map(key)).toEqual((plain[name] ?? []).map(key));
           expect((plain[name] ?? []).filter((member) => member.name.includes("signed-by-test"))).toEqual([]);
         }
-        const refused = path.join(dir, "refused");
-        const failing = spawnSync("sh", [path.join(CLI, "build.sh"), refused], {
-          env: { ...process.env, ARDIA_PLUGIN_VERSION: "7.7.7", ARDIA_SIGN_CMD: "exit 3" },
-          encoding: "utf8",
-          timeout: 600_000,
-        });
         expect(failing.status).toBe(1);
         expect(failing.stderr).toContain("ARDIA_SIGN_CMD failed");
         expect(fs.readdirSync(refused).filter((entry) => entry.endsWith(".tar.gz") || entry.endsWith(".sha256"))).toEqual([]);

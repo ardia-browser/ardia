@@ -39,6 +39,20 @@ const BUN_TEST_VALUE_FLAGS = new Set([
   "--config",
 ]);
 const REJECTED_BUN_FLAGS = new Set(["--parallel", "--isolate"]);
+const SLOW_FILE_PRIORITY = new Map<string, number>([
+  ["tests/shipping/build-smoke.test.ts", 0],
+  ["tests/tab-clone-socket.test.ts", 1],
+  ["tests/wedged-daemon.test.ts", 2],
+  ["tests/show-in-front.test.ts", 3],
+  ["tests/arrival-settles.test.ts", 4],
+  ["tests/m3/daemon-review.test.ts", 5],
+  ["tests/shipping/plugin-mode.test.ts", 6],
+  ["tests/m3/daemon.test.ts", 7],
+  ["tests/m3/review.test.ts", 8],
+  ["tests/after-update-stop.test.ts", 9],
+  ["tests/takeover-208-stdio-expiry.test.ts", 10],
+  ["tests/click-pointerdown.test.ts", 11],
+]);
 
 export type RunnerOptions = {
   roots: string[];
@@ -286,6 +300,9 @@ export function discoverTestFiles(options: Pick<RunnerOptions, "roots" | "explic
   }
 
   return [...seen].sort((a, b) => {
+    const priA = SLOW_FILE_PRIORITY.get(a) ?? Number.MAX_SAFE_INTEGER;
+    const priB = SLOW_FILE_PRIORITY.get(b) ?? Number.MAX_SAFE_INTEGER;
+    if (priA !== priB) return priA - priB;
     const diff = (sizes.get(b) ?? 0) - (sizes.get(a) ?? 0);
     return diff !== 0 ? diff : a.localeCompare(b);
   });

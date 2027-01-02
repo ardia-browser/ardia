@@ -5001,6 +5001,20 @@
         "tools/checks/invariants/addresses-are-readable.mjs#no label shows a raw address"
       ],
       "detected": false
+    },
+    {
+      "id": "ardia-cli:controlSocketServer",
+      "source": "socket",
+      "guard": "ardia browse says hello on Ardia's control socket only after it checks the server at the other end of the connection. macOS and Linux: the path must be a socket of the user's by lstat, a step apart from the connect, and the connected server must have the user's uid and the pid ArdiaControl.json names (SO_PEERCRED, LOCAL_PEERPID). Windows: the connected pipe's server process must have the user's SID and that pid; there is no lstat or uid check. On Linux a server outside the CLI's PID namespace has peer pid 0, which servedByPid accepts only while hidesPids finds the CLI in a PID namespace other than the initial one; everywhere else 0 never matches. A CLI running as the overflow uid 65534, for which every unmapped user looks like itself, gets no such exception. On macOS and Linux a recorded pid that can't be signalled, or on Linux can't be found from such a namespace, must also pass these checks on a socket (verifiedSocket) before a command uses the control file. Windows has no such probe, and the idle daemon's instance check skips it: it only compares the file's identity and sends nothing. What it doesn't stop: a recorded pid that is running skips that probe, in a namespace also when it is an unrelated process with the same number; a process of the user's inside the namespace whose pid equals the recorded one passes as Ardia; 0 can't tell two Ardias of one user apart; and with an endpoint named by --port, --ws or their environment variables no pid is known, so only the server's user is checked. The port and generation are compared with the control file only after control.devtoolsEndpoint grants an endpoint. When Ardia answers unknown_method, or on macOS and Linux when it never got a connection (no socket, one nothing accepts on, a full one, or one another Ardia serves), fromControl uses the file's own token and port without that comparison. On macOS and Linux a path that isn't a socket of the user's never falls back.",
+      "checks": [
+        "plugins/cli/ts/src/pid-namespace.ts#export function hidesPids(",
+        "plugins/cli/ts/src/pid-namespace.ts#export function servedByPid(",
+        "plugins/cli/ts/src/browse/endpoint.ts#function verifiedSocket(",
+        "plugins/cli/ts/src/browse/daemon/announce.ts#export function servedBy(",
+        "plugins/cli/ts/src/windows-pipe.ts#GetNamedPipeServerProcessId(this.handle",
+        "tools/checks/invariants/cli-peer-pid-one-check.mjs#the ardia command compares a socket's peer pid only through servedByPid"
+      ],
+      "detected": false
     }
   ]
 }

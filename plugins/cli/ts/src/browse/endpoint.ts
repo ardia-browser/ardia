@@ -8,6 +8,7 @@ import { privateWindows } from "../windows.ts";
 import { isWindowsPipe } from "../windows-pipe.ts";
 import { parse, parseText } from "../json.ts";
 import { codeOf, errnoOf, LINUX, uid, WINDOWS } from "../paths.ts";
+import { hidesPids, servedByPid } from "../pid-namespace.ts";
 import { addSecret, redact } from "../redact.ts";
 import { connectAt, openPath, peerPid, peerUid, socketInfoAt, strerror } from "../libc.ts";
 import { announcePath, announcePaths, SOCKET_FILE } from "./daemon/announce.ts";
@@ -194,7 +195,7 @@ function verifiedSocket(folder: string, name: string, pid: number): void {
     const fd = connectAt(dir, name, SOCKET_PROBE_MS);
     try {
       if (peerUid(fd) !== uid()) throw new SocketUntrusted("isn't served by your user");
-      if (peerPid(fd) !== pid) throw new SocketUntrusted(`is served by another process than pid ${pid}, so the control file is stale`);
+      if (!servedByPid(peerPid(fd), pid)) throw new SocketUntrusted(`is served by another process than pid ${pid}, so the control file is stale`);
     } finally {
       closeFd(fd);
     }
@@ -203,9 +204,9 @@ function verifiedSocket(folder: string, name: string, pid: number): void {
   }
 }
 
-export function sandboxHint(pid: number, socketPath: string, probe: SocketProbe = verifiedSocket): string | undefined {
+export function sandboxHint(pid: number, socketPath: string, probe: SocketProbe = verifiedSocket, state: Exclude<PidState, "running"> = "unsignalable"): string | undefined {
   const at = socketPath.lastIndexOf("/");
-  const lead = `pid ${pid} can't be signalled`;
+  const lead = state === "gone" ? `pid ${pid} isn't in this PID namespace` : `pid ${pid} can't be signalled`;
   try {
     probe(at <= 0 ? "/" : socketPath.slice(0, at), socketPath.slice(at + 1), pid);
     return undefined;
@@ -278,18 +279,18 @@ export function readControlFile(file: string, signal: (pid: number, sig: 0) => u
   if (typeof token === "string") addSecret(token);
   if (!(pid !== undefined && pid > 1n && pid < 2n ** 31n)) throw new EndpointError(NOT_REACHABLE);
   const state = pidState(Number(pid), signal);
-  if (state === "gone") throw new EndpointError(NOT_REACHABLE);
-  const probed = state === "unsignalable" && probeSocket && !WINDOWS ? servedSocket(Number(pid), announcePaths(file, LINUX, named)) : undefined;
+  if (state === "gone" && !hidesPids()) throw new EndpointError(NOT_REACHABLE);
+  const probed = state !== "running" && probeSocket && !WINDOWS ? servedSocket(Number(pid), state, announcePaths(file, LINUX, named)) : undefined;
   if (probed !== undefined && "problem" in probed) throw new EndpointError(`${NOT_REACHABLE} (${probed.problem})`);
   const record = { file, label, port, browser, token: typeof token === "string" ? token : null, pid, generation: pyInt(control.get("generation")) ?? null };
   return probed === undefined ? record : { ...record, served: probed.served };
 }
 
-function servedSocket(pid: number, candidates: readonly [string, ...string[]]): { served: string } | { problem: string } {
+function servedSocket(pid: number, state: Exclude<PidState, "running">, candidates: readonly [string, ...string[]]): { served: string } | { problem: string } {
   const [first, ...rest] = candidates;
-  const problem = sandboxHint(pid, first);
+  const problem = sandboxHint(pid, first, verifiedSocket, state);
   if (problem === undefined) return { served: first };
-  for (const candidate of rest) if (sandboxHint(pid, candidate) === undefined) return { served: candidate };
+  for (const candidate of rest) if (sandboxHint(pid, candidate, verifiedSocket, state) === undefined) return { served: candidate };
   return { problem };
 }
 

@@ -2543,6 +2543,16 @@ and the process answering it runs as the user (peer credentials); otherwise it s
 recycled pid never sends its token anywhere, and the line says why: no socket, nothing accepting, a socket someone
 else owns or serves, or a refusal a sandbox or the folder's permissions may cause.
 
+On Linux a CLI in its own PID namespace (`bwrap --unshare-pid`, a container; `/proc/self/ns/pid` isn't the initial one)
+can't see Ardia's pid, so there a `pid` that `kill(pid, 0)` can't find gets the same socket check (`hidesPids` in
+`ts/src/pid-namespace.ts`). `SO_PEERCRED` reports pid 0 for a server outside the namespace, so there, and only there, 0
+counts as the control file's process (`servedByPid`); any other pid that differs still means another Ardia. The user
+check stays: a container running as another user is refused, and so is a CLI whose own uid has no mapping (65534), where
+other users' processes look like its own. When no socket passes, the line says why, as above. The sandbox has to share
+the data folder and the host's loopback network, because the DevTools connection goes to 127.0.0.1.
+The daemon's instance check while it is idle reads the file without the socket check, as it does for a pid it can't
+signal, so an idle daemon there stays up for the next command.
+
 The token comes from the control socket, not the file (`fromControl` in `ts/src/browse/endpoint.ts`). The CLI asks
 `control.devtoolsEndpoint` (ardia-browser/ardia #3908), which answers `{port, token, generation}` only to a program the
 socket admits, so the token connection sits behind the same approval as every socket method. The file still gives the

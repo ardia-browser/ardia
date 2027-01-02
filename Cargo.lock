@@ -7080,6 +7080,7 @@ dependencies = [
  "unicode-segmentation",
  "update-core",
  "url",
+ "uuid",
  "winapi-util",
 ]
 

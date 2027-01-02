@@ -69,6 +69,7 @@ pub fn home_on(platform: state::platform::Platform, command: Command) -> Command
         | FindPrevious
         | HideElement
         | ShowHiddenElements
+        | BoostThisSite
         | Capture
         | SetAppearance
         | Reload

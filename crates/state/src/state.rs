@@ -68,6 +68,7 @@ pub struct BrowserState {
     pub history: Arc<HistoryMap>,
     pub bookmarks: Arc<BookmarkMap>,
     pub typed_redirects: Arc<TypedRedirects>,
+    pub boosts: Arc<crate::boosts::Boosts>,
     pub air_traffic: Arc<AirTrafficConfig>,
     pub cleared: Arc<IndexMap<WindowId, ClearedTabs>>,
     pub private_site_mutes: Arc<IndexMap<WindowId, IndexMap<String, bool>>>,
@@ -1010,6 +1011,22 @@ impl BrowserState {
             self.typed_redirects = Arc::new(next);
         }
         changed
+    }
+
+    pub fn boosts_key(&self, profile: &ProfileId) -> String {
+        let own = if profile.is_incognito() {
+            profile.incognito_original()
+        } else {
+            profile.clone()
+        };
+        self.profiles
+            .get(&own)
+            .and_then(|p| p.data_id.clone())
+            .unwrap_or_else(|| own.to_string())
+    }
+
+    pub fn boosts_of(&self, profile: &ProfileId) -> &[crate::boosts::Boost] {
+        self.boosts.of(&self.boosts_key(profile))
     }
 
     pub fn suggestion_redirects(&self, profile: &ProfileId) -> &[TypedRedirect] {

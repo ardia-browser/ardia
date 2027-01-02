@@ -66,7 +66,7 @@ fn open_settings(
     (h, v)
 }
 
-fn settings(
+pub(super) fn settings(
     cx: &mut TestAppContext,
     prepare: impl FnOnce(&MockUiHost),
 ) -> (

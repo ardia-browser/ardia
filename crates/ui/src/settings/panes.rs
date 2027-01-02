@@ -3691,6 +3691,9 @@ pub(super) fn page_blocks(
                                     "profiles.syncThisProfile" => {
                                         shown.extend(crate::settings::profiles::sync_tab_rows(view))
                                     }
+                                    "profiles.boosts" => {
+                                        shown.extend(crate::boosts::settings::rows(view))
+                                    }
                                     "advanced.showCliPill" => shown.extend(
                                         crate::settings::general_subpages::approval_rows(view),
                                     ),
@@ -3891,13 +3894,14 @@ pub fn what_syncs(view: &SettingsWindowView, synced: usize, all_tabs: usize) -> 
         .into_any_element()
 }
 
-pub const SYNC_TYPES: [(&str, &str); 7] = [
+pub const SYNC_TYPES: [(&str, &str); 8] = [
     ("bookmarks", "Bookmarks"),
     ("history", "History"),
     ("tabs", "Open Tabs"),
     ("pinned", "Pinned Tabs and Groups"),
     ("passwords", "Passwords"),
     ("extensions", "Extensions"),
+    ("boosts", "Boosts"),
     ("settings", "Settings"),
 ];
 

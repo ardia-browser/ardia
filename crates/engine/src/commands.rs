@@ -109,6 +109,7 @@ pub enum TabCommand {
     SetTemporarySource {
         source: Option<EngineTabId>,
     },
+    ClearBoostPreview,
     SetPopupMaxHeight {
         height: u32,
     },
@@ -178,6 +179,7 @@ impl TabCommand {
             Self::NoteInShownSlot => "noteInShownSlot",
             Self::SetTemporary { .. } => "setTemporary",
             Self::SetTemporarySource { .. } => "setTemporarySource",
+            Self::ClearBoostPreview => "clearBoostPreview",
             Self::SetPopupMaxHeight { .. } => "setPopupMaxHeight",
         }
     }
@@ -205,6 +207,9 @@ pub enum TabAction {
     OpenPopupWindow {
         home: EngineWindowId,
         opener: Option<EngineTabId>,
+    },
+    PreviewBoost {
+        json: String,
     },
 }
 
@@ -363,6 +368,7 @@ pub enum ProfileCommand {
     ReleaseNavigationHold { reason: String },
     ReleaseNavigationHoldReady,
     WatchCastRoutes,
+    SetBoosts { json: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -616,6 +622,18 @@ mod tests {
             serde_json::to_value(&action).unwrap(),
             json!({"op": "shareThisTabInsteadFor", "capturer": 9})
         );
+        assert_eq!(
+            serde_json::to_value(ProfileCommand::SetBoosts { json: "[]".into() }).unwrap(),
+            json!({"op": "setBoosts", "json": "[]"})
+        );
+        assert_eq!(
+            serde_json::to_value(TabAction::PreviewBoost { json: "{}".into() }).unwrap(),
+            json!({"op": "previewBoost", "json": "{}"})
+        );
+        assert_eq!(
+            serde_json::to_value(TabCommand::ClearBoostPreview).unwrap(),
+            json!({"op": "clearBoostPreview"})
+        );
     }
 
     #[test]
@@ -629,6 +647,7 @@ mod tests {
             },
             TabCommand::SetTemporarySource { source: None },
             TabCommand::NoteInShownSlot,
+            TabCommand::ClearBoostPreview,
         ];
         for command in commands {
             assert_eq!(

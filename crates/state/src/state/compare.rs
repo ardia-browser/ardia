@@ -56,6 +56,7 @@ impl BrowserState {
             downloads: _,
             history: _,
             bookmarks,
+            boosts,
             typed_redirects: _,
             air_traffic: _,
             cleared,
@@ -79,6 +80,7 @@ impl BrowserState {
             && Arc::ptr_eq(settings_meta, &other.settings_meta)
             && *last_profile_id == other.last_profile_id
             && Arc::ptr_eq(bookmarks, &other.bookmarks)
+            && Arc::ptr_eq(boosts, &other.boosts)
             && Arc::ptr_eq(cleared, &other.cleared)
             && Arc::ptr_eq(private_site_mutes, &other.private_site_mutes)
             && Arc::ptr_eq(persisted, &other.persisted)
@@ -109,6 +111,7 @@ mod tests {
         ("downloads", |s| s.downloads = Arc::default()),
         ("history", |s| s.history = Arc::default()),
         ("bookmarks", |s| s.bookmarks = Arc::default()),
+        ("boosts", |s| s.boosts = Arc::default()),
         ("typed_redirects", |s| s.typed_redirects = Arc::default()),
         ("air_traffic", |s| s.air_traffic = Arc::default()),
         ("cleared", |s| s.cleared = Arc::default()),

@@ -5,13 +5,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const DOCUMENT_VERSION: u64 = 1;
-pub const DATA_TYPES: [&str; 7] = [
+pub const DATA_TYPES: [&str; 8] = [
     "bookmarks",
     "history",
     "tabs",
     "pinned",
     "passwords",
     "extensions",
+    "boosts",
     "settings",
 ];
 

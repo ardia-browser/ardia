@@ -240,6 +240,11 @@ pub enum HostCall {
     OpenWhenDone(String),
     ToggleReader(TabId),
     PageEngine(PageEngineCommand),
+    PreviewBoost(TabId, Box<state::boosts::Boost>),
+    ClearBoostPreview(TabId),
+    BoostZapStart(TabId),
+    BoostZapStop(TabId),
+    BoostZapRelated(TabId, u32),
     PageCommand {
         tab: TabId,
         command: PageCommand,
@@ -395,6 +400,7 @@ struct Recorded {
     site_panels: HashMap<TabId, crate::site::SitePanel>,
     selections: HashMap<TabId, crate::site::model::PageSelection>,
     live_selections: HashMap<TabId, String>,
+    zap_picks: HashMap<TabId, crate::site::model::ZapPick>,
     next_find_selection: Option<futures::channel::oneshot::Receiver<Option<String>>>,
     replace_notes: HashMap<TabId, crate::host::ReplaceNote>,
     hook_providers: Vec<state::omnibox::providers::PluginProvider>,
@@ -702,6 +708,10 @@ impl MockUiHost {
             Some(selection) => recorded.selections.insert(tab, selection),
             None => recorded.selections.remove(&tab),
         };
+    }
+
+    pub fn set_zap_pick(&self, tab: TabId, pick: crate::site::model::ZapPick) {
+        self.recorded.lock().zap_picks.insert(tab, pick);
     }
 
     pub fn set_hook_providers(&self, providers: Vec<state::omnibox::providers::PluginProvider>) {
@@ -2802,6 +2812,31 @@ impl UiHost for MockUiHost {
 
     fn installed_app(&self, tab_id: &TabId) -> Option<String> {
         self.recorded.lock().installed_apps.get(tab_id).cloned()
+    }
+
+    fn preview_boost(&self, tab_id: TabId, boost: state::boosts::Boost) -> bool {
+        self.record(HostCall::PreviewBoost(tab_id, Box::new(boost)));
+        true
+    }
+
+    fn clear_boost_preview(&self, tab_id: TabId) {
+        self.record(HostCall::ClearBoostPreview(tab_id));
+    }
+
+    fn boost_zap_start(&self, tab_id: TabId) {
+        self.record(HostCall::BoostZapStart(tab_id));
+    }
+
+    fn boost_zap_stop(&self, tab_id: TabId) {
+        self.record(HostCall::BoostZapStop(tab_id));
+    }
+
+    fn boost_zap_related(&self, tab_id: TabId, level: u32) {
+        self.record(HostCall::BoostZapRelated(tab_id, level));
+    }
+
+    fn take_zap_pick(&self, tab_id: &TabId) -> Option<crate::site::model::ZapPick> {
+        self.recorded.lock().zap_picks.remove(tab_id)
     }
 
     fn page_engine_command(&self, command: PageEngineCommand) {

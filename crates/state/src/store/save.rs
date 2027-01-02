@@ -117,6 +117,12 @@ pub(super) fn save_dirty(
             &mut failed.typed_redirects,
         );
     }
+    if dirty.boosts {
+        note(
+            crate::boosts::save(dir, &state.boosts).map_err(|e| format!("boosts: {e}")),
+            &mut failed.boosts,
+        );
+    }
     let error = (!errors.is_empty()).then(|| errors.join("; "));
     SaveOutcome {
         failed,

@@ -7,8 +7,9 @@ use state::settings::SettingsPatch;
 use state::windows::WindowKind;
 use state::{Action, NewTab};
 
-use super::a11y_scenes::{Node, frames, titled, tree};
+use super::a11y_scenes::{Node, frames, send, titled, tree};
 use super::support::{AnyWindow, Browser, SteppedClock};
+use crate::msg::Msg;
 use crate::{OpenWindowTarget, UiHost, open_browser_window};
 
 pub(super) fn press(
@@ -242,5 +243,14 @@ pub fn profile_dots(cx: &mut TestAppContext) -> Vec<Node> {
     browser.create_profile(cx, "Work", Some(theme::ProfileColor::Green));
     browser.redraw(cx);
     frames(&browser, cx, 200);
+    tree(cx, browser.handle.into())
+}
+
+pub fn boost_editor(cx: &mut TestAppContext) -> Vec<Node> {
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, "https://news.example/story");
+    send(&browser, cx, Msg::command("boostThisSite"));
+    browser.click(cx, "boost-new");
+    browser.redraw(cx);
     tree(cx, browser.handle.into())
 }

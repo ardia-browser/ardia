@@ -199,8 +199,14 @@ impl Tx<'_> {
         }
         self.note_data_to_delete(id);
         self.set_sync_deleted(id, false);
+        let boosts_key = self.s.boosts_key(id);
+        let boosts_left = !order.iter().any(|p| self.s.boosts_key(p) == boosts_key);
         Arc::make_mut(&mut self.s.profiles).shift_remove(id);
         self.s.profile_order = Arc::new(order);
+        if boosts_left && self.s.boosts.lists().any(|(key, _)| key == boosts_key) {
+            Arc::make_mut(&mut self.s.boosts).forget(&boosts_key);
+            self.out.changes.note(Topics::BOOSTS, false);
+        }
         let stale: Vec<WindowId> = self
             .s
             .windows

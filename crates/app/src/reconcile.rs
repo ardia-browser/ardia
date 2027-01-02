@@ -374,6 +374,7 @@ impl AppCoordinator {
         let state = self.shown_state();
         let swiping = self.swipe_tail_waits();
         self.apply_tab_settings(&state, &engine, swiping);
+        self.apply_boosts(&state, &engine);
         self.apply_pages_peeking_other_sites(&state, &engine);
         self.tell_open_pages_link_keys(&state, engine.as_ref());
         self.place_adopted_extension_tabs();

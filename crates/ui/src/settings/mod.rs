@@ -224,6 +224,7 @@ pub struct SettingsWindowView {
     pub(crate) container_name: Entity<TextInput>,
     pub(crate) container_sheet: Option<containers::ContainerSheet>,
     pub(crate) people: Entity<crate::profiles::layer::PeopleLayer>,
+    pub(crate) boosts: Entity<crate::boosts::layer::BoostsLayer>,
     dns: secure_dns::Editor,
     pub(crate) new_tab_url: Entity<TextInput>,
     pub(crate) new_tab_typed: String,
@@ -300,6 +301,12 @@ impl SettingsWindowView {
         let extras = extras::Extras::new(style, window, cx);
         let people = cx.new(|_| {
             crate::profiles::layer::PeopleLayer::new(
+                Arc::clone(&host),
+                state::WindowId::new(SETTINGS_PEOPLE_WINDOW),
+            )
+        });
+        let boosts = cx.new(|_| {
+            crate::boosts::layer::BoostsLayer::new(
                 Arc::clone(&host),
                 state::WindowId::new(SETTINGS_PEOPLE_WINDOW),
             )
@@ -449,6 +456,7 @@ impl SettingsWindowView {
             container_name,
             container_sheet: None,
             people,
+            boosts,
             dns,
             new_tab_url,
             new_tab_typed: String::new(),
@@ -1796,6 +1804,9 @@ impl SettingsWindowView {
             other if other.starts_with(sync_sheets::PREFIX) => {
                 sync_sheets::run(self, other, window, cx)
             }
+            other if other.starts_with(crate::boosts::settings::PREFIX) => {
+                crate::boosts::settings::run(self, other, window, cx)
+            }
             "settings:interfaceSizeMenu" => {
                 self.scale_menu = !self.scale_menu;
                 self.menu = None;
@@ -2714,6 +2725,7 @@ impl SettingsWindowView {
             .children(subpages::sheet(self, cx))
             .children(sync_sheets::sheet(self, cx))
             .child(self.people.clone())
+            .child(self.boosts.clone())
             .child(self.popup.clone())
             .map(|root| crate::window::client_frame::decorate(root, window))
     }

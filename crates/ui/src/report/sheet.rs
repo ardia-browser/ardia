@@ -28,7 +28,7 @@ use super::{
     field_problem, short_address, title_counter, tokens, watch_end_date,
 };
 use crate::primitives::shapes::Divider;
-use crate::primitives::tokens::space;
+use crate::primitives::tokens::{border, space};
 
 pub const PAD: f32 = theme::tokens::space::XXL;
 pub const MAX_HEIGHT_SHARE: f32 = 0.9;
@@ -110,6 +110,7 @@ pub struct ReportSheetView {
     synced: bool,
     player: Option<(String, gpui::NativeView)>,
     presence: Presence<Arc<ReportView>>,
+    scroll: gpui::ScrollHandle,
 }
 
 impl ReportSheetView {
@@ -194,6 +195,7 @@ impl ReportSheetView {
             synced: false,
             player: None,
             presence: Presence::default(),
+            scroll: gpui::ScrollHandle::new(),
         }
     }
 
@@ -211,6 +213,7 @@ impl ReportSheetView {
             return;
         }
         self.synced = true;
+        self.scroll = gpui::ScrollHandle::new();
         let draft = view.draft.clone();
         self.title
             .update(cx, |i, cx| i.set_text(draft.title.clone(), false, cx));
@@ -712,6 +715,7 @@ impl Render for ReportSheetView {
             (None, false) => (SheetSize::Xl, self.form(&view, &p, cx)),
         };
         let max_height = sheet_max_height(crate::scale::points(window.viewport_size().height));
+        let gutter = PAD - border::FOCUS;
         let escape = Arc::clone(&self.host);
         deferred(
             crate::primitives::sheets::Dialog::sheet("report-sheet", size, &p)
@@ -720,12 +724,18 @@ impl Render for ReportSheetView {
                 .pad(0.)
                 .on_dismiss(move |_, _| escape.report_command(ReportCommand::Close))
                 .child(
-                    div().py(px(PAD)).child(
-                        div()
-                            .id("report-sheet-scroll")
-                            .max_h(px(max_height - PAD * 2.0))
-                            .overflow_y_scroll()
-                            .child(div().px(px(PAD)).child(body)),
+                    div().py(px(gutter)).child(
+                        crate::primitives::focus_reveal::follows_tab(
+                            div()
+                                .id("report-sheet-scroll")
+                                .debug_selector(|| "report-sheet-scroll".into())
+                                .max_h(px(max_height - gutter * 2.0))
+                                .overflow_y_scroll(),
+                            &self.scroll,
+                            gpui::Pixels::ZERO,
+                            gpui::Pixels::ZERO,
+                        )
+                        .child(div().px(px(PAD)).py(px(border::FOCUS)).child(body)),
                     ),
                 ),
         )

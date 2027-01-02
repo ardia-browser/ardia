@@ -12,7 +12,7 @@ mod page_slot;
 mod tab_offer;
 pub use container_id::{MAX_CONTAINER_ID_BYTES, valid_container_id};
 pub use page_slot::{PageHole, PageSlot};
-pub use tab_offer::{OfferClick, TabOffer};
+pub use tab_offer::{OfferClick, PopupBounds, TabOffer};
 
 macro_rules! engine_id {
     ($name:ident, $prefix:literal) => {
@@ -32,10 +32,6 @@ macro_rules! engine_id {
 
             pub const fn get(self) -> u64 {
                 self.0.get()
-            }
-
-            pub fn raw_or_zero(id: Option<Self>) -> u64 {
-                id.map_or(0, Self::get)
             }
         }
 
@@ -268,24 +264,6 @@ pub struct Rgba {
     pub g: f64,
     pub b: f64,
     pub a: f64,
-}
-
-impl Rgba {
-    pub fn clamped(self) -> Self {
-        let unit = |v: f64| {
-            if v.is_finite() {
-                v.clamp(0.0, 1.0)
-            } else {
-                0.0
-            }
-        };
-        Self {
-            r: unit(self.r),
-            g: unit(self.g),
-            b: unit(self.b),
-            a: unit(self.a),
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -604,6 +582,8 @@ pub struct OpenTab {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct NavigationEntry {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<i32>,
     pub url: String,
     pub title: String,
     #[serde(rename = "committed", deserialize_with = "lenient_bool")]
@@ -1102,7 +1082,6 @@ mod tests {
             tab
         );
         assert!(serde_json::from_value::<EngineTabId>(json!(0)).is_err());
-        assert_eq!(EngineTabId::raw_or_zero(None), 0);
         assert_eq!(std::mem::size_of::<Option<EngineTabId>>(), 8);
     }
 
@@ -1197,25 +1176,49 @@ mod tests {
     }
 
     #[test]
-    fn rect_and_color_validation() {
+    fn navigation_entry_decodes_optional_id_and_omits_none_on_serialize() {
+        let with_id: NavigationEntry = serde_json::from_value(json!({
+            "id": 41,
+            "url": "https://a.test/",
+            "title": "A",
+            "committed": true,
+            "current": true
+        }))
+        .unwrap();
+        assert_eq!(with_id.id, Some(41));
+        assert_eq!(serde_json::to_value(&with_id).unwrap()["id"], json!(41));
+
+        let negative: NavigationEntry = serde_json::from_value(json!({
+            "id": -7,
+            "url": "https://a.test/",
+            "title": "A"
+        }))
+        .unwrap();
+        assert_eq!(negative.id, Some(-7));
+
+        let omitted: NavigationEntry = serde_json::from_value(json!({
+            "url": "https://b.test/",
+            "title": "B",
+            "committed": false,
+            "current": false
+        }))
+        .unwrap();
+        assert_eq!(omitted.id, None);
+        assert!(serde_json::to_value(&omitted).unwrap().get("id").is_none());
+
+        let null_id: NavigationEntry = serde_json::from_value(json!({
+            "id": null,
+            "url": "https://b.test/",
+            "title": "B"
+        }))
+        .unwrap();
+        assert_eq!(null_id.id, None);
+    }
+
+    #[test]
+    fn rect_validation() {
         assert!(Rect::new(0.0, 0.0, 10.0, 10.0).is_valid());
         assert!(!Rect::new(f64::NAN, 0.0, 10.0, 10.0).is_valid());
         assert!(!Rect::new(0.0, 0.0, -1.0, 10.0).is_valid());
-        let color = Rgba {
-            r: 2.0,
-            g: -1.0,
-            b: f64::NAN,
-            a: 0.5,
-        }
-        .clamped();
-        assert_eq!(
-            color,
-            Rgba {
-                r: 1.0,
-                g: 0.0,
-                b: 0.0,
-                a: 0.5
-            }
-        );
     }
 }

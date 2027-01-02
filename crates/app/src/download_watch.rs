@@ -310,29 +310,41 @@ impl AppCoordinator {
             let bridge = self.bridge.lock();
             !bridge.downloads_relist_pending.is_empty()
                 || state.profile_order.iter().any(|profile| {
+                    let engine_profile = bridge.profiles.engine_of(profile);
+                    let dir = bridge.profile_paths.get(profile);
                     !profile.is_incognito()
-                        && bridge.profiles.engine_of(profile).is_some()
-                        && bridge
-                            .profile_paths
-                            .get(profile)
-                            .is_none_or(|dir| !bridge.downloads_watched.contains(dir))
+                        && engine_profile.is_some()
+                        && dir
+                            .and_then(|dir| bridge.downloads_watched.get(dir))
+                            .copied()
+                            != engine_profile
                 })
         };
         if !needs_check {
             return;
         }
         for profile in state.profile_order.iter() {
-            if profile.is_incognito() || self.engine_profile(profile).is_none() {
+            if profile.is_incognito() {
                 continue;
             }
-            let (Some(engine), Some(dir)) = (self.engine(), self.service_profile_dir(profile))
-            else {
+            let (Some(engine), Some(dir), Some(engine_profile)) = (
+                self.engine(),
+                self.service_profile_dir(profile),
+                self.engine_profile(profile),
+            ) else {
                 continue;
             };
             let retry = self.bridge.lock().downloads_relist_pending.remove(&dir);
             if let Some(retry) = retry {
                 retry.run(|()| self.list_engine_downloads(engine, dir, false));
-            } else if self.bridge.lock().downloads_watched.insert(dir.clone()) {
+                continue;
+            }
+            let heard = self
+                .bridge
+                .lock()
+                .downloads_watched
+                .insert(dir.clone(), engine_profile);
+            if heard != Some(engine_profile) {
                 self.list_engine_downloads(engine, dir, true);
             }
         }
@@ -362,10 +374,10 @@ impl AppCoordinator {
         let watched = bridge.downloads_watched.clone();
         bridge
             .downloads_relist_pending
-            .extend(watched.into_iter().map(|dir| (dir, Counted::new(()))));
+            .extend(watched.into_keys().map(|dir| (dir, Counted::new(()))));
     }
 
-    fn list_engine_downloads(
+    pub(crate) fn list_engine_downloads(
         &self,
         engine: std::sync::Arc<dyn engine::BrowserEngine>,
         dir: String,
@@ -458,7 +470,7 @@ impl AppCoordinator {
                     let mut bridge = me.bridge.lock();
                     if first {
                         bridge.downloads_watched.remove(&dir);
-                    } else {
+                    } else if bridge.downloads_watched.contains_key(&dir) {
                         bridge
                             .downloads_relist_pending
                             .entry(dir)
@@ -467,6 +479,32 @@ impl AppCoordinator {
                 }
             }
         });
+    }
+}
+
+impl crate::coordinator::Bridge {
+    pub(crate) fn forget_unused_download_folders(&mut self) {
+        let used: std::collections::HashSet<_> = (self.profile_paths.iter())
+            .filter(|(profile, _)| !profile.is_incognito())
+            .map(|(_, dir)| dir)
+            .collect();
+        self.downloads_watched.retain(|dir, _| used.contains(dir));
+        self.downloads_relist_pending
+            .retain(|dir, _| used.contains(dir));
+    }
+
+    pub(crate) fn relist_downloads_for_first_page(&mut self, page: engine::EngineProfileId) {
+        let Some(profile) = crate::content_blocker::regular_profile(self, page)
+            .filter(|profile| !crate::content_blocker::profile_has_page(self, *profile))
+        else {
+            return;
+        };
+        for (dir, watched) in &self.downloads_watched {
+            if *watched == profile {
+                self.downloads_relist_pending
+                    .insert(dir.clone(), Counted::new(()));
+            }
+        }
     }
 }
 
@@ -570,7 +608,7 @@ fn changed_during_list(
     [row_before, row_after]: [Option<&Download>; 2],
     id: &str,
 ) -> bool {
-    row_before != row_after
+    row_before.map(std::ptr::from_ref) != row_after.map(std::ptr::from_ref)
         || before.was_removed(id) != after.was_removed(id)
         || before.has_ended(id) != after.has_ended(id)
 }
@@ -911,6 +949,7 @@ mod tests {
     fn a_delayed_download_snapshot_cannot_undo_new_progress_or_completion() {
         let mut before = DownloadList::default();
         before.upsert(row("one", "", json!({})));
+        before.upsert(row("untouched", "", json!({})));
         let mut after = before.clone();
         after.upsert(row("one", "", json!({"received":1})));
         after.end("two".into());
@@ -921,6 +960,7 @@ mod tests {
         assert!(changed("one"));
         assert!(changed("two"));
         assert!(!changed("three"));
+        assert!(!changed("untouched"));
     }
 
     #[test]
@@ -1123,7 +1163,7 @@ mod tests {
             let app = AppCoordinator::new(std::sync::Arc::new(store), engine.clone(), config);
             app.start();
             while app.pump().rounds > 0 {}
-            let dir = app.bridge.lock().downloads_watched.iter().next().cloned();
+            let dir = app.bridge.lock().downloads_watched.keys().next().cloned();
             let dir = dir.expect("a watched profile");
             Listing {
                 app,
@@ -1193,6 +1233,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_folder_that_moves_to_a_new_engine_profile_is_listed_once_more() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let l = Listing::new();
+        let old = engine::EngineProfileId::from_raw(u64::MAX).unwrap();
+        l.app
+            .bridge
+            .lock()
+            .downloads_watched
+            .insert(l.dir.clone(), old);
+        let watch_lists = || {
+            let listed = std::sync::Arc::new(AtomicBool::new(false));
+            let heard = listed.clone();
+            *l.while_listing.lock() = Some(Box::new(move || heard.store(true, Ordering::SeqCst)));
+            l.app.watch_engine_downloads();
+            while l.app.pump().rounds > 0 {}
+            listed.load(Ordering::SeqCst)
+        };
+        assert!(watch_lists());
+        assert!(!watch_lists());
+        l.app.forget_engine_profile(old);
+        assert!(!watch_lists());
+    }
+
     fn listed_row(id: &str, at: f64, state: &str) -> Value {
         json!({ "id": id, "url": format!("https://dl.example/{id}"), "filename": format!("{id}.bin"),
             "path": format!("/home/me/Downloads/{id}.bin"), "state": state, "sha256": "a".repeat(64),
@@ -1201,6 +1265,66 @@ mod tests {
 
     fn fresh_id() -> String {
         uuid::Uuid::new_v4().to_string()
+    }
+
+    #[test]
+    fn every_relist_keeps_the_last_live_download_transition() {
+        let scene = Listing::new();
+        for paused in [false, true] {
+            for end in ["cancelled", "failed", "finished"] {
+                check_relist(&scene, paused, end);
+            }
+        }
+    }
+
+    fn check_relist(scene: &Listing, paused: bool, end: &str) {
+        let id = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
+        let mut active = listed_row(id, 0.0, "downloading");
+        active["paused"] = json!(paused);
+        active["received"] = json!(2.0);
+        let mut toggled = active.clone();
+        toggled["paused"] = json!(!paused);
+        let reports = [active.clone(), toggled, active, listed_row(id, 0.0, end)];
+        let rows = reports.each_ref().map(|report| {
+            let item = serde_json::from_value(report.clone()).unwrap();
+            state_download(Some(scene.dir.clone()), &item)
+        });
+        scene.save_as_listed(&reports[..1]);
+        assert!(!scene.list().get(id).unwrap().is_active());
+        scene.ask(&reports[..1], true);
+        let recovered = scene.app.store().snapshot();
+        assert_eq!(recovered.downloads.get(id), Some(&rows[0]));
+        let mut transitions: Vec<_> = rows[1..]
+            .iter()
+            .map(|row| Action::UpsertDownload {
+                download: Box::new(row.clone()),
+            })
+            .collect();
+        transitions.push(Action::ClearDownloads { window: None });
+
+        for request in 0..reports.len() {
+            for (captured, report) in reports.iter().enumerate().skip(request) {
+                for reply in captured..=transitions.len() {
+                    let store = scene.app.store().clone();
+                    store.replace((*recovered).clone());
+                    for action in &transitions[..request] {
+                        store.dispatch(action.clone()).unwrap();
+                    }
+                    let pending = transitions[request..reply].to_vec();
+                    *scene.while_listing.lock() = Some(Box::new(move || {
+                        for action in pending {
+                            store.dispatch(action).unwrap();
+                        }
+                    }));
+                    scene.ask(std::slice::from_ref(report), false);
+                    assert_eq!(
+                        scene.list().get(id),
+                        rows.get(reply),
+                        "paused={paused} end={end} request={request} captured={captured} reply={reply}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

@@ -33,6 +33,7 @@ public final class WebSession {
   @ObservationIgnored weak var model: AppModel?
   #if os(iOS)
   @ObservationIgnored private let wallet = WalletPresenter()
+  @ObservationIgnored private lazy var fullPageScreenshots = FullPageScreenshots(session: self)
   #endif
   @ObservationIgnored private var liveOwnerID: UUID?
   @ObservationIgnored private var tabs: [String: WebTab] = [:]
@@ -102,8 +103,8 @@ public final class WebSession {
       self?.model?.toasts.show(.downloadFailed(file: name, detail: reason.detail))
     }
     #if os(iOS)
-    wallet.showsPrivate = { [weak self] in self?.model?.showsPrivatePage == true }
-    downloads.onPass = { [weak self] file, isPrivate in self?.wallet.offer(file, isPrivate: isPrivate) }
+    wallet.onIdle = { [weak downloads] in downloads?.walletDidFinish() }
+    downloads.onPass = { [weak self] offer in self?.wallet.offer(offer) == true }
     #endif
     #if canImport(ActivityKit)
     downloads.observer = liveActivities
@@ -141,9 +142,21 @@ public final class WebSession {
     }
   }
 
+  #if os(iOS)
+  public func attachWallet(_ model: AppModel) {
+    wallet.showsPrivate = { [weak model] in model?.showsPrivatePage == true }
+    wallet.onFailure = { [weak model] in
+      model?.toasts.show(Toast(key: "wallet-pass", title: String(localized: "Wallet couldn’t open this file."), tone: .warning))
+    }
+  }
+  #endif
+
   public func attach(_ model: AppModel) {
     guard self.model !== model else { return }
     self.model = model
+    #if os(iOS)
+    attachWallet(model)
+    #endif
     haptics = model.haptics
     model.selectedTabLoader = { [weak self, weak model] validated in
       guard let self, let model, let selected = model.selectedTab, let url = NavigationPolicy.pageLink(validated.url) else { return false }
@@ -316,6 +329,7 @@ public final class WebSession {
   private func appDidBecomeActive() {
     #if os(iOS)
     wallet.isActive = true
+    fullPageScreenshots.adoptScenes()
     #endif
     cancelVideoDeparture()
     mediaDeparture.returned()

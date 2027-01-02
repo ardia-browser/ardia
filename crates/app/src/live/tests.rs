@@ -1335,3 +1335,95 @@ fn a_confluence_account_saved_with_http_fetches_nothing_and_asks_to_connect_agai
     hub.refresh_folder("lf", true);
     assert_eq!(hub.status_text("lf"), "Updated just now");
 }
+
+#[test]
+fn a_no_op_update_leaves_the_snapshot_and_observers_alone() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let dir = tempfile::tempdir().expect("dir");
+    let hub = hub_with(dir.path(), github_stub(), None);
+    let folder = hub.update(false, |s| {
+        s.create_folder(
+            "lf-noop".into(),
+            "default",
+            LiveFolderKind::PullRequests,
+            Some(vec![LiveSourceId::Github]),
+            1,
+        )
+    });
+    hub.set_folder_state(&folder, FolderState::Idle);
+    let changes = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&changes);
+    hub.subscribe(Arc::new(move || {
+        observed.fetch_add(1, Ordering::Relaxed);
+    }));
+    let before = hub.snapshot();
+    let revision = hub.revision();
+    assert!(!hub.update_if(false, |_| false, |_| {}));
+    assert!(!hub.set_folder_state(&folder, FolderState::Idle));
+    assert!(!hub.record_github_session("default", None));
+    let after = hub.snapshot();
+    assert!(
+        Arc::ptr_eq(&before, &after),
+        "no-op updates must keep the previous Arc<LiveState> without cloning"
+    );
+    assert_eq!(
+        hub.revision(),
+        revision,
+        "no-op updates must not bump revision"
+    );
+    assert_eq!(
+        changes.load(Ordering::Relaxed),
+        0,
+        "no-op updates must not notify observers"
+    );
+}
+
+#[test]
+fn mutations_without_an_external_snapshot_edit_live_state_in_place_without_cloning() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let dir = tempfile::tempdir().expect("dir");
+    let hub = hub_with(dir.path(), github_stub(), None);
+    let folder = hub.update(false, |s| {
+        s.create_folder(
+            "lf-inplace".into(),
+            "default",
+            LiveFolderKind::PullRequests,
+            Some(vec![LiveSourceId::Github]),
+            1,
+        )
+    });
+    let changes = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&changes);
+    hub.subscribe(Arc::new(move || {
+        observed.fetch_add(1, Ordering::Relaxed);
+    }));
+
+    let ptr_before = Arc::as_ptr(&hub.state.lock()) as usize;
+    assert_eq!(Arc::strong_count(&hub.state.lock()), 1);
+
+    assert!(hub.set_folder_state(&folder, FolderState::Updating));
+    assert_eq!(
+        Arc::as_ptr(&hub.state.lock()) as usize,
+        ptr_before,
+        "a status mutation with no external snapshot must edit LiveState in place"
+    );
+    assert_eq!(changes.load(Ordering::Relaxed), 1);
+
+    assert!(!hub.set_folder_state(&folder, FolderState::Updating));
+    assert_eq!(
+        Arc::as_ptr(&hub.state.lock()) as usize,
+        ptr_before,
+        "a repeated status update must neither clone LiveState nor notify observers"
+    );
+    assert_eq!(changes.load(Ordering::Relaxed), 1);
+
+    hub.update(false, |s| {
+        s.set_status(&folder, |st| st.state = FolderState::Idle);
+    });
+    assert_eq!(
+        Arc::as_ptr(&hub.state.lock()) as usize,
+        ptr_before,
+        "LiveHub::update with no external snapshot must not clone LiveState"
+    );
+    assert_eq!(changes.load(Ordering::Relaxed), 2);
+}

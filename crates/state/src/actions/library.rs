@@ -2,6 +2,7 @@ use super::*;
 use crate::closed::Removed;
 use crate::history::HistoryMap;
 use crate::ids::DownloadId;
+use crate::omnibox::safety::clean_title;
 
 impl Tx<'_> {
     pub(super) fn upsert_download(
@@ -247,6 +248,7 @@ impl Tx<'_> {
         if profile.is_incognito() {
             return Ok(());
         }
+        let title = clean_title(&title);
         let engine = self.s.engine_profile(&profile);
         let differs = self
             .s
@@ -443,5 +445,111 @@ impl Tx<'_> {
         self.s.air_traffic = Arc::new(config);
         self.out.changes.note(Topics::AIR_TRAFFIC, false);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::history::HistoryEntry;
+    use crate::ids::IdGen;
+    use crate::persistence::session::{LoadOptions, SessionData};
+
+    #[test]
+    fn history_actions_clean_bidi_titles_and_skip_equivalent_updates() {
+        let mut state = BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 0);
+        let ids = IdGen::with_launch("library-title");
+        let profile = ProfileId::default_profile();
+        let url = "https://invoice.example/".to_owned();
+
+        state
+            .apply(
+                Action::RecordVisit {
+                    profile: profile.clone(),
+                    url: url.clone(),
+                    title: "Invoice \u{202e}1234".into(),
+                    favicon: None,
+                },
+                10,
+                &ids,
+            )
+            .unwrap();
+        assert_eq!(
+            state.history_of(&profile).unwrap().get(&url).unwrap().title,
+            "Invoice 1234"
+        );
+
+        let same_dirty = state
+            .apply(
+                Action::UpdateVisit {
+                    profile: profile.clone(),
+                    url: url.clone(),
+                    title: "Invoice \u{202e}1234".into(),
+                    favicon: None,
+                },
+                11,
+                &ids,
+            )
+            .unwrap();
+        assert!(!same_dirty.changes.topics.intersects(Topics::HISTORY));
+
+        let only_bidi = state
+            .apply(
+                Action::UpdateVisit {
+                    profile: profile.clone(),
+                    url: url.clone(),
+                    title: "\u{202e}\u{2066}".into(),
+                    favicon: None,
+                },
+                12,
+                &ids,
+            )
+            .unwrap();
+        assert!(!only_bidi.changes.topics.intersects(Topics::HISTORY));
+        assert_eq!(
+            state.history_of(&profile).unwrap().get(&url).unwrap().title,
+            "Invoice 1234"
+        );
+
+        let changed = state
+            .apply(
+                Action::UpdateVisit {
+                    profile: profile.clone(),
+                    url: url.clone(),
+                    title: "Receipt \u{2067}99".into(),
+                    favicon: None,
+                },
+                13,
+                &ids,
+            )
+            .unwrap();
+        assert!(changed.changes.topics.intersects(Topics::HISTORY));
+        assert_eq!(
+            state.history_of(&profile).unwrap().get(&url).unwrap().title,
+            "Receipt 99"
+        );
+
+        state
+            .apply(
+                Action::ReplaceHistory {
+                    profile: profile.clone(),
+                    entries: vec![HistoryEntry {
+                        url: url.clone(),
+                        title: "Order \u{202e}ABCD".into(),
+                        favicon: None,
+                        visits: 2,
+                        last_visit: 20,
+                        visit_times: vec![20],
+                        earlier_visit: None,
+                    }],
+                },
+                21,
+                &ids,
+            )
+            .unwrap();
+        assert_eq!(
+            state.history_of(&profile).unwrap().get(&url).unwrap().title,
+            "Order ABCD"
+        );
     }
 }

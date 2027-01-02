@@ -167,12 +167,10 @@ public struct SummaryStage: View {
     let cardHeight = min(cardWidth / aspect, isSettled ? 210 : 240)
     VStack(spacing: Spacing.small) {
       if !title.isEmpty {
-        Text(title)
-          .textRole(.caption).fontWeight(.semibold)
-          .foregroundStyle(SemanticColor.supporting.scheme.style)
-          .lineLimit(1)
-          .multilineTextAlignment(.center)
-          .padding(.horizontal, Spacing.medium)
+        InReadingDirection(title) {
+          Text(title).textRole(.caption).fontWeight(.semibold).foregroundStyle(SemanticColor.supporting.scheme.style)
+            .lineLimit(1).multilineTextAlignment(.center).padding(.horizontal, Spacing.medium)
+        }
       }
       Button(action: close) {
         SummaryFoldCardView(image: image, wobbling: !isSettled)
@@ -206,44 +204,46 @@ public struct SummaryStage: View {
   }
 
   private func outlineView(_ outline: PageSummaryOutline, note: String?, isComplete: Bool, streaming: Bool) -> some View {
-    VStack(alignment: .leading, spacing: Spacing.large) {
-      if snapshot == nil, !title.isEmpty {
-        Text(title)
-          .textRole(.caption).fontWeight(.semibold)
-          .foregroundStyle(SemanticColor.supporting.scheme.style)
-          .lineLimit(2)
-      }
-      if let lead = outline.lead {
-        Text(lead)
-          .textRole(.body)
-          .foregroundStyle(SemanticColor.text.scheme.style)
-          .contentTransition(.interpolate)
-          .modifier(SummaryArrival())
-      }
-      ForEach(outline.rows) { row in
-        HStack(alignment: .top, spacing: Spacing.small) {
-          Image(systemName: Self.symbol(row.symbol))
-            .textRole(.badge).bold()
-            .dynamicTypeSize(.large)
-            .foregroundStyle(RGBA(accent.onFill).color)
-            .frame(width: 24, height: 24)
-            .background(RGBA(accent.fill).color, in: .circle)
-            .accessibilityHidden(true)
-          VStack(alignment: .leading, spacing: Spacing.tight) {
-            if let label = row.label {
-              Text(label)
-                .textRole(.label)
-                .foregroundStyle(SemanticColor.text.scheme.style)
+    let outlineTexts = ([title, outline.lead].compactMap(\.self) + outline.rows.flatMap { [$0.label, $0.info].compactMap(\.self) }).filter { !$0.isEmpty }
+    return VStack(alignment: .leading, spacing: Spacing.large) {
+      InReadingDirection(outlineTexts) {
+        VStack(alignment: .leading, spacing: Spacing.large) {
+          if snapshot == nil, !title.isEmpty {
+            InReadingDirection(title) {
+              Text(title).textRole(.caption).fontWeight(.semibold).foregroundStyle(SemanticColor.supporting.scheme.style)
+                .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
             }
-            Text(row.info)
-              .textRole(.body)
-              .foregroundStyle(SemanticColor.supporting.scheme.style)
-              .contentTransition(.interpolate)
+          }
+          if let lead = outline.lead {
+            InReadingDirection(lead) {
+              Text(lead).textRole(.body).foregroundStyle(SemanticColor.text.scheme.style)
+                .frame(maxWidth: .infinity, alignment: .leading).contentTransition(.interpolate).modifier(SummaryArrival())
+            }
+          }
+          ForEach(outline.rows) { row in
+            InReadingDirection([row.label, row.info].compactMap(\.self)) {
+              HStack(alignment: .top, spacing: Spacing.small) {
+                Image(systemName: Self.symbol(row.symbol))
+                  .textRole(.badge).bold().dynamicTypeSize(.large)
+                  .foregroundStyle(RGBA(accent.onFill).color).frame(width: 24, height: 24)
+                  .background(RGBA(accent.fill).color, in: .circle).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: Spacing.tight) {
+                  if let label = row.label {
+                    InReadingDirection(label) {
+                      Text(label).textRole(.label).foregroundStyle(SemanticColor.text.scheme.style).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                  }
+                  InReadingDirection(row.info) {
+                    Text(row.info).textRole(.body).foregroundStyle(SemanticColor.supporting.scheme.style)
+                      .frame(maxWidth: .infinity, alignment: .leading).contentTransition(.interpolate)
+                  }
+                }
+              }
+              .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, Spacing.hairline)
+              .accessibilityElement(children: .combine).modifier(SummaryArrival())
+            }
           }
         }
-        .padding(.leading, Spacing.hairline)
-        .accessibilityElement(children: .combine)
-        .modifier(SummaryArrival())
       }
       if streaming {
         HStack(spacing: Spacing.tight) {
@@ -288,7 +288,9 @@ public struct SummaryStage: View {
   private var loading: some View {
     VStack(spacing: Spacing.small) {
       if snapshot == nil, !title.isEmpty {
-        Text(title).textRole(.caption).fontWeight(.semibold).lineLimit(2).multilineTextAlignment(.center)
+        InReadingDirection(title) {
+          Text(title).textRole(.caption).fontWeight(.semibold).lineLimit(2).multilineTextAlignment(.center)
+        }
       }
       HStack(spacing: Spacing.tight) {
         Image(systemName: "sparkle")

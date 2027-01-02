@@ -61,7 +61,14 @@ class PrivateScreenTest {
     @Test
     fun theActivityFollowsItFromTheMomentTheBrowserAttaches() {
         val attach = File("src/main/kotlin/com/ardia/android/MainActivity.kt").readText().substringAfter("private fun attach(ready: Browser) {").substringBefore("\n    }\n")
-        val follows = "lifecycleScope.launch { PrivateScreen.shown(ready).collect { PrivateScreen.hideFromRecents(this@MainActivity, it) } }"
+        val follows = """
+        |        lifecycleScope.launch {
+        |            PrivateScreen.shown(ready).collect {
+        |                PrivateScreen.leaveOutOfLongScreenshots(this@MainActivity, it)
+        |                PrivateScreen.hideFromRecents(this@MainActivity, it)
+        |            }
+        |        }
+        """.trimMargin().trimEnd()
         assertEquals(1, attach.split(follows).size - 1)
         assertTrue("it must keep following in the background", attach.indexOf(follows) < attach.indexOf("repeatOnLifecycle"))
     }

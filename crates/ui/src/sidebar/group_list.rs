@@ -34,8 +34,8 @@ pub use folder_art::{FolderPalette, folder_art, folder_palette, group_tint};
 
 #[cfg(test)]
 pub(crate) use chevron::CHEVRON_DRAWN;
-use chevron::Chevron;
-pub(crate) use chevron::disclosure;
+use chevron::{Chevron, HeaderLead};
+pub(crate) use chevron::{disclosure, lead_layers};
 use folder_icon::ghost_folder_art;
 pub(crate) use folder_icon::{folder_or_icon, folder_or_icon_ajar, sidebar_folder};
 
@@ -273,11 +273,6 @@ fn title(c: &Chrome, group: &TabGroup, label: SharedString) -> AnyElement {
                     ),
             )
         })
-        .child(Chevron {
-            group: group.id.clone(),
-            open: !group.collapsed,
-            color: color.alpha(opacity::HALF),
-        })
         .into_any_element()
 }
 
@@ -335,6 +330,7 @@ fn hover_slot(c: &Chrome, group: &TabGroup, renaming: bool) -> AnyElement {
         key: header_hover_key(group.id.as_str()),
         rest,
         over,
+        keeps_room: false,
     }
     .into_any_element()
 }
@@ -477,6 +473,19 @@ struct HeaderState {
     holds_a_shown_tab: bool,
 }
 
+fn header_lead(c: &Chrome, group: &TabGroup, icon: AnyElement) -> AnyElement {
+    HeaderLead {
+        hover_key: header_hover_key(group.id.as_str()),
+        icon,
+        chevron: Chevron {
+            group: group.id.clone(),
+            open: !group.collapsed,
+            color: c.p.icon,
+        },
+    }
+    .into_any_element()
+}
+
 fn header(c: &Chrome, group: &Arc<TabGroup>, state: HeaderState) -> AnyElement {
     let HeaderState {
         height,
@@ -522,6 +531,14 @@ fn header(c: &Chrome, group: &Arc<TabGroup>, state: HeaderState) -> AnyElement {
             crate::sidebar::drag::DropContext::new(c),
         )
     });
+    let icon = folder_or_icon_ajar(
+        c,
+        group.id.as_str(),
+        group.icon.as_deref(),
+        group.color,
+        !collapsed || into_now,
+        collapsed && holds_a_shown_tab,
+    );
     group_header(row_id("group", group.id.as_str()))
         .a11y_button(label.clone())
         .aria_expanded(!collapsed)
@@ -668,14 +685,11 @@ fn header(c: &Chrome, group: &Arc<TabGroup>, state: HeaderState) -> AnyElement {
         .on_drag_move(crate::sidebar::drag::link_left_rows(c))
         .on_dropped_links(crate::sidebar::drag::folder_link_drop(c, &group.id))
         .when(into_now, |this| this.bg(p.tab_pressed))
-        .child(folder_or_icon_ajar(
-            c,
-            group.id.as_str(),
-            group.icon.as_deref(),
-            group.color,
-            !collapsed || into_now,
-            collapsed && holds_a_shown_tab,
-        ))
+        .child(if renaming {
+            icon
+        } else {
+            header_lead(c, group, icon)
+        })
         .child(if renaming {
             div()
                 .flex_1()
@@ -1063,7 +1077,8 @@ fn group_block(
                 return inherited;
             }
             let item = format!("group:{}", group.id);
-            let page = format!("{window}:{}", c.window.profile_id);
+            let profile = c.sections.profile.as_ref().unwrap_or(&c.window.profile_id);
+            let page = format!("{window}:{profile}");
             crate::primitives::virtual_list::band(&format!("sidebar-rows:{page}"), &item).or_else(
                 || crate::primitives::virtual_list::band(&format!("sidebar-pinned:{page}"), &item),
             )
@@ -1636,7 +1651,7 @@ mod tests {
         cx.update_window(handle.into(), |_, window, cx| {
             let _ = crate::primitives::fade_label::take_painted_labels();
             window.refresh();
-            window.draw(cx).clear(cx);
+            window.draw(cx);
             let painted = crate::primitives::fade_label::take_painted_labels();
             assert_eq!(painted.len(), 1);
             assert_eq!(painted[0].1, gpui::white());

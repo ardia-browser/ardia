@@ -132,6 +132,7 @@ fn message_sends(a: &mut Audit) {
     inst!(a, c"NSDictionary", "objectForKey:", (&NSString) -> *mut NSString);
     inst!(a, c"NSDictionary", "objectForKey:", (Object) -> *mut AnyObject);
     inst!(a, ?c"WKPreferences", "_setAllowsPictureInPictureMediaPlayback:", (Bool) -> ());
+    inst!(a, ?c"WKPreferences", "_setShouldAllowUserInstalledFonts:", (Bool) -> ());
     class!(a, ?c"WKPreferences", "_features", () -> Got);
     inst!(a, ?c"WKPreferences", "_setEnabled:forFeature:", (Bool, Object) -> ());
     inst!(a, ?c"_WKFeature", "key", () -> *mut NSString);
@@ -461,6 +462,7 @@ fn message_sends(a: &mut Audit) {
     inst!(a, ?c"WKFullScreenWindowController", "requestExitFullScreen", () -> ());
 
     inst!(a, ?c"WKWebsiteDataStore", "set_delegate:", (Object) -> ());
+    inst!(a, ?c"WKWebsiteDataStore", "_setCompletionHandlerForRemovalFromNetworkProcess:", (&block2::DynBlock<dyn Fn(*mut NSError)>) -> ());
     inst!(a, ?c"WKWebsiteDataStore", "_processPersistentNotificationClick:completionHandler:", (Object, &block2::DynBlock<dyn Fn(Bool)>) -> ());
     inst!(a, ?c"WKWebsiteDataStore", "_processPersistentNotificationClose:completionHandler:", (Object, &block2::DynBlock<dyn Fn(Bool)>) -> ());
     inst!(a, c"WKWebViewConfiguration", "processPool", () -> MaybeGot);

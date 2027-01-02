@@ -132,7 +132,8 @@ pub(crate) fn repair_owned_lock_mode(path: &Path) -> bool {
     let Ok(meta) = std::fs::symlink_metadata(path) else {
         return false;
     };
-    if !meta.file_type().is_file() || meta.uid() != unsafe { libc::geteuid() } {
+    if !meta.file_type().is_file() || meta.nlink() != 1 || meta.uid() != unsafe { libc::geteuid() }
+    {
         return false;
     }
     let Ok(name) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {

@@ -141,6 +141,7 @@ pub struct RendererHealth {
     pub gesture_mode: bool,
     pub pending_material_motion: bool,
     pub presents_with_transaction: bool,
+    pub transient_transaction: bool,
     pub uses_chrome_surfaces: bool,
     pub chrome_surfaces_bound: bool,
     pub observing_commit: bool,
@@ -575,6 +576,13 @@ pub trait Platform: 'static {
         &self,
         options: PathPromptOptions,
     ) -> oneshot::Receiver<Result<Option<Vec<PathBuf>>>>;
+    fn prompt_for_paths_in(
+        &self,
+        _parent: Option<AnyWindowHandle>,
+        options: PathPromptOptions,
+    ) -> oneshot::Receiver<Result<Option<Vec<PathBuf>>>> {
+        self.prompt_for_paths(options)
+    }
     fn prompt_for_new_path(
         &self,
         directory: &Path,
@@ -587,6 +595,7 @@ pub trait Platform: 'static {
     fn on_quit(&self, callback: Box<dyn FnMut() -> bool>);
     fn on_session_end(&self, _callback: Box<dyn FnMut(SessionEnd)>) {}
     fn on_screen_lock(&self, _callback: Box<dyn FnMut()>) {}
+    fn on_system_settings_changed(&self, _callback: Box<dyn FnMut()>) {}
     fn on_reopen(&self, callback: Box<dyn FnMut()>);
     /// Registers the callback invoked when the system is about to sleep.
     fn on_system_sleep(&self, callback: Box<dyn FnMut()>);
@@ -1464,6 +1473,9 @@ pub type PointerTarget = (AnyWindowHandle, Point<Pixels>);
 #[expect(missing_docs)]
 pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn bounds(&self) -> Bounds<Pixels>;
+    fn cross_window_bounds(&self) -> (Bounds<Pixels>, f32) {
+        (self.bounds(), 1.0)
+    }
     fn is_maximized(&self) -> bool;
     fn window_bounds(&self) -> WindowBounds;
     #[allow(missing_docs)]
@@ -1711,6 +1723,14 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     }
     #[allow(missing_docs)]
     fn set_native_view_warp(&self, _id: crate::NativeViewId, _warp: Option<crate::NativeViewWarp>) {
+    }
+    #[allow(missing_docs)]
+    fn supports_layer_motion(&self) -> bool {
+        false
+    }
+    #[allow(missing_docs)]
+    fn moves_layer(&self, _key: u64, _motion: Option<&crate::LayerMotion>) -> bool {
+        false
     }
     #[allow(missing_docs)]
     fn set_foreign_window_shades(&self, _shades: &[crate::ForeignWindowShade]) {}

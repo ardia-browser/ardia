@@ -29,17 +29,21 @@ pub fn window_scroll_body(
     body: impl IntoElement,
 ) -> gpui::Div {
     let strip = needs_own_drag_strip(window);
-    let viewport = div()
-        .id(id)
-        .debug_selector(move || id.into())
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .track_scroll(scroll)
-        .px(px(inset))
-        .pt(px(if strip { space::S } else { space::XL }))
-        .pb(px(space::XXL))
-        .child(body);
+    let viewport = super::focus_reveal::follows_tab(
+        div()
+            .id(id)
+            .debug_selector(move || id.into())
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll(),
+        scroll,
+        px(space::XL),
+        px(space::XL),
+    )
+    .px(px(inset))
+    .pt(px(if strip { space::S } else { space::XL }))
+    .pb(px(space::XXL))
+    .child(body);
     div()
         .flex_1()
         .min_h_0()
@@ -130,11 +134,7 @@ fn sheet_keys(
         if let Some(back) = sheet_tab_back(&event.keystroke) {
             cx.stop_propagation();
             telemetry::counts::count("sheet_tab_moves");
-            if back {
-                window.focus_prev_in(&scope, cx);
-            } else {
-                window.focus_next_in(&scope, cx);
-            }
+            super::focus_reveal::tab(Some(&scope), back, window, cx);
         } else if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
             let handler = match &*dismiss.borrow() {
                 Some(SheetEscape::FromSheet(handler)) => Some(handler.clone()),
@@ -571,7 +571,7 @@ mod tests {
             let (material, layers_match, border, edges) = cx
                 .update_window(window.into(), |_, window, cx| {
                     window.refresh();
-                    window.draw(cx).clear(cx);
+                    window.draw(cx);
                     let scale = window.scale_factor();
                     let scene = window.rendered_scene();
                     let mut edges: Vec<[f32; 7]> = scene
@@ -632,7 +632,7 @@ mod tests {
                 .update_window(glass_window.into(), |_, window, cx| {
                     window.set_background_appearance(gpui::WindowBackgroundAppearance::LiquidGlass);
                     window.refresh();
-                    window.draw(cx).clear(cx);
+                    window.draw(cx);
                     window
                         .rendered_scene()
                         .liquid_glass_regions

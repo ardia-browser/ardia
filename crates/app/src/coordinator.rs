@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -16,9 +16,9 @@ use ui::UtilityWindowKind;
 use ui::host_data::HostSignal;
 
 use crate::events_pump::EngineFeed;
-use crate::links::Batch;
 use crate::main_thread::MainThread;
 use crate::maps::ProfileOwner;
+use queued_records::PendingUrl;
 
 mod bridge;
 mod closing;
@@ -142,6 +142,28 @@ pub const PLUGIN_START_MS: &str = "plugin_start_ms";
 pub const QUITS_HELD_FOR_REJECTED_UPDATE: &str = "quits_held_for_rejected_update";
 pub const QUIT_HOLDS_FOR_UPDATES_TIMED_OUT: &str = "quit_holds_for_rejected_update_timed_out";
 
+pub(crate) struct InputCoordinator(crate::control_scope::PerScope<OnceLock<Weak<AppCoordinator>>>);
+
+impl InputCoordinator {
+    pub(crate) const fn new() -> Self {
+        Self(crate::control_scope::PerScope::new())
+    }
+
+    pub(crate) fn bind(&self, owner: Weak<AppCoordinator>) -> bool {
+        self.0.with(|slot| slot.set(owner).is_ok())
+    }
+
+    pub(crate) fn bind_monitor(&self, owner: Weak<AppCoordinator>) -> bool {
+        self.bind(owner)
+            && crate::control_scope::ControlScope::current()
+                == crate::control_scope::ControlScope::PROCESS
+    }
+
+    pub(crate) fn current(&self) -> Option<Arc<AppCoordinator>> {
+        self.0.with(|slot| slot.get().and_then(Weak::upgrade))
+    }
+}
+
 pub struct AppCoordinator {
     me: Weak<AppCoordinator>,
     pub(crate) store: Arc<BrowserStore>,
@@ -152,6 +174,7 @@ pub struct AppCoordinator {
     pub(crate) web_notifier: OnceLock<Arc<dyn crate::notifications::Notifier>>,
     pub(crate) side: MainThread<RefCell<EngineSide>>,
     pub(crate) bridge: profile::strict::Mutex<Bridge>,
+    pub(crate) swipes: Mutex<crate::page_swipe::PageSwipes>,
     pub(crate) engine_windows: crate::maps::RightIndex<WindowId, EngineWindowId>,
     pub(crate) engine_tabs: crate::maps::RightIndex<state::TabId, engine::EngineTabId>,
     pub(crate) engine_profiles: crate::maps::ProfileReader,
@@ -170,7 +193,8 @@ pub struct AppCoordinator {
     jobs: Mutex<VecDeque<Job>>,
     pub(crate) feed: Arc<EngineFeed>,
     waker: Mutex<Option<Waker>>,
-    touched: Mutex<HashMap<WindowId, bool>>,
+    touched: Mutex<HashMap<WindowId, pump::Touch>>,
+    icon_changes: Mutex<Vec<ui::primitives::favicon::readers::IconKey>>,
     spare_renderer_due: Mutex<Option<EngineProfileId>>,
     pub(crate) launch_spare_after_present: Mutex<Option<WindowId>>,
     dirty: AtomicBool,
@@ -186,9 +210,12 @@ pub struct AppCoordinator {
     pub(crate) shows_windows_before_tabs: AtomicBool,
     pub(crate) first_window_tabs_shown: AtomicBool,
     pub(crate) first_window_hold_since: Mutex<Option<std::time::Instant>>,
+    pub(crate) front_window_opens_last: AtomicBool,
+    pub(crate) front_at_launch: Mutex<Option<WindowId>>,
     pub(crate) shutting_down: Arc<AtomicBool>,
     pub(crate) session_ending: AtomicBool,
     pub(crate) quit_attempt: Mutex<Option<QuitAttempt>>,
+    pub(crate) quit_presses: Mutex<crate::quit_shortcut::QuitPresses>,
     extras_stop: crate::quit_stops::OneStopAtATime,
     download_quit_holds: Mutex<HashMap<u64, DownloadQuitHold>>,
     pub(crate) system_quit: Mutex<crate::system_quit::SystemQuit>,
@@ -200,7 +227,7 @@ pub struct AppCoordinator {
     pub(crate) launch_config_pending: AtomicBool,
     release_notes_launch:
         Mutex<Option<crate::counted::Counted<state::ntp_extras::InspectedReleaseNotes>>>,
-    pending_urls: Mutex<Vec<crate::counted::Counted<(String, Batch)>>>,
+    pending_urls: Mutex<Vec<crate::counted::Counted<PendingUrl>>>,
     link_batches: Mutex<crate::links::LinkBatches>,
     pub(crate) queued_records: queued_records::QueuedRecords,
     next_link_batch: std::sync::atomic::AtomicU64,
@@ -209,6 +236,8 @@ pub struct AppCoordinator {
     pub(crate) front_windows: Mutex<crate::front_window::FrontWindows<gpui::WindowId>>,
     platform_focus_waiters: Mutex<Vec<futures::channel::oneshot::Sender<()>>>,
     pub(crate) key_utility: Mutex<Option<UtilityWindowKind>>,
+    pub(crate) onboarding_writes: crate::onboarding_doc::PendingWrites,
+    first_setup_windows: Mutex<HashSet<gpui::WindowId>>,
     store_subscription: Mutex<Option<state::Subscription>>,
     pub(crate) signal: HostSignal,
     pub(crate) icon_disk: Option<crate::favicons::DiskCache>,
@@ -299,6 +328,7 @@ impl AppCoordinator {
             focused_link_frames: bridge.focused_link_frames.clone(),
             closing_engine_windows: bridge.closing_windows.clone(),
             bridge: profile::strict::Mutex::new(bridge),
+            swipes: Mutex::default(),
             linux_page_holds: Mutex::default(),
             pointer_holds: Mutex::default(),
             capture_possible: AtomicBool::new(false),
@@ -311,6 +341,7 @@ impl AppCoordinator {
             feed,
             waker: Mutex::new(None),
             touched: Mutex::new(HashMap::new()),
+            icon_changes: Mutex::default(),
             spare_renderer_due: Mutex::new(None),
             launch_spare_after_present: Mutex::new(None),
             dirty: AtomicBool::new(true),
@@ -324,9 +355,12 @@ impl AppCoordinator {
             shows_windows_before_tabs: AtomicBool::new(false),
             first_window_tabs_shown: AtomicBool::new(false),
             first_window_hold_since: Mutex::new(None),
+            front_window_opens_last: AtomicBool::new(false),
+            front_at_launch: Mutex::new(None),
             shutting_down,
             session_ending: AtomicBool::new(false),
             quit_attempt: Mutex::new(None),
+            quit_presses: Mutex::new(crate::quit_shortcut::QuitPresses::default()),
             extras_stop: crate::quit_stops::OneStopAtATime::default(),
             download_quit_holds: Mutex::new(HashMap::new()),
             system_quit: Mutex::new(crate::system_quit::SystemQuit::default()),
@@ -346,6 +380,8 @@ impl AppCoordinator {
             front_windows: Mutex::default(),
             platform_focus_waiters: Mutex::new(Vec::new()),
             key_utility: Mutex::new(None),
+            onboarding_writes: Default::default(),
+            first_setup_windows: Mutex::new(HashSet::new()),
             store_subscription: Mutex::new(None),
             signal: HostSignal::new(),
             plugins_v3: Mutex::new(None),

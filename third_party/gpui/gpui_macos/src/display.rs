@@ -10,7 +10,7 @@ use gpui::{
 };
 use objc2::{msg_send, rc::Retained};
 use objc2_app_kit::{NSEvent, NSScreen};
-use objc2_foundation::ns_string;
+use objc2_foundation::{NSArray, ns_string};
 use std::{cell::RefCell, time::Duration};
 use uuid::Uuid;
 
@@ -51,7 +51,7 @@ impl MacDisplay {
 
     /// Get the primary screen - the one with the menu bar, and whose bottom left
     /// corner is at the origin of the AppKit coordinate system.
-    pub fn primary() -> Self {
+    pub fn primary() -> Option<Self> {
         // Instead of iterating through all active systems displays via `all()` we use the first
         // NSScreen and gets its CGDirectDisplayID, because we can't be sure that `CGGetActiveDisplayList`
         // will always return a list of active displays (machine might be sleeping).
@@ -60,14 +60,15 @@ impl MacDisplay {
         //
         // https://chromium.googlesource.com/chromium/src/+/66.0.3359.158/ui/display/mac/screen_mac.mm#56
         let main_thread = main_thread_marker().expect("displays require the main thread");
-        let screens = NSScreen::screens(main_thread);
-        let screen = screens.firstObject().expect("no primary screen");
-        let screen_number = screen
+        Self::primary_from(&NSScreen::screens(main_thread))
+    }
+
+    fn primary_from(screens: &NSArray<NSScreen>) -> Option<Self> {
+        let screen = screens.firstObject()?;
+        let number = screen
             .deviceDescription()
-            .objectForKey(ns_string!("NSScreenNumber"))
-            .map(|number| unsafe { msg_send![&*number, unsignedIntValue] })
-            .unwrap_or_default();
-        Self(screen_number)
+            .objectForKey(ns_string!("NSScreenNumber"))?;
+        Some(Self(unsafe { msg_send![&*number, unsignedIntValue] }))
     }
 
     pub fn under_pointer() -> Option<(DisplayId, Point<Pixels>)> {
@@ -215,5 +216,15 @@ impl MacDisplay {
                     screen_id == self.0
                 })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_screen_list_has_no_primary_display() {
+        assert!(MacDisplay::primary_from(&NSArray::new()).is_none());
     }
 }

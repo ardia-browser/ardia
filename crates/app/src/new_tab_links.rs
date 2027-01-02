@@ -30,6 +30,19 @@ impl AppCoordinator {
         run(&mut self.bridge.lock().stray_rewrites)
     }
 
+    pub(crate) fn note_stray_rewrite(&self, tab: EngineTabId, original: &str, target: &str) {
+        let rewrite = StrayRewrite {
+            original: original.to_owned(),
+            target: target.to_owned(),
+            consent: telemetry::counts::consent_in_scope(),
+        };
+        self.with_stray_rewrites(|rewrites| rewrites.insert(tab, rewrite));
+    }
+
+    pub(crate) fn has_stray_rewrite(&self, tab: EngineTabId) -> bool {
+        self.with_stray_rewrites(|rewrites| rewrites.contains_key(&tab))
+    }
+
     pub(crate) fn forget_stray_rewrite(&self, tab: EngineTabId) {
         self.with_stray_rewrites(|rewrites| rewrites.remove(&tab));
     }
@@ -122,12 +135,7 @@ fn web(url: &str) -> bool {
 }
 
 fn host(url: &str) -> Option<String> {
-    let rest = url.split_once("://")?.1;
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let authority = &rest[..end];
-    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-    let host = host.split(':').next().unwrap_or(host).to_ascii_lowercase();
-    let host = host.strip_prefix("www.").unwrap_or(&host).to_owned();
+    let host = state::omnibox::url::host_of(url);
     (!host.is_empty()).then_some(host)
 }
 
@@ -410,16 +418,7 @@ impl AppCoordinator {
                     bridge.strays.insert(little, engine_tab);
                 }
                 if let Some(target) = rewrite {
-                    self.with_stray_rewrites(|rewrites| {
-                        rewrites.insert(
-                            engine_tab,
-                            StrayRewrite {
-                                original: url.to_owned(),
-                                target: target.to_owned(),
-                                consent: telemetry::counts::consent_in_scope(),
-                            },
-                        )
-                    });
+                    self.note_stray_rewrite(engine_tab, url, target);
                 }
                 let landing = rewrite.unwrap_or(url).to_owned();
                 self.dispatch_quietly(Action::UpdatePage {
@@ -849,5 +848,13 @@ mod tests {
             "https://a.example/y"
         ));
         assert!(!leaves_site("about:blank", "https://a.example/"));
+        assert!(leaves_site(
+            "https://evil.example\\@a.example/x",
+            "https://a.example/"
+        ));
+        assert!(!leaves_site(
+            "https://\\user@a.example/x",
+            "https://a.example/"
+        ));
     }
 }

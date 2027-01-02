@@ -14,13 +14,33 @@ class StartPreferencesTest {
     private val preferences = MemorySharedPreferences()
 
     @Test
-    fun aFreshInstallShowsEverySectionOnTheSpaceTheme() {
-        val shown = StartPreferencesStore(preferences).current.value
+    fun aFreshInstallShowsEverySectionButHistoryOnTheSpaceTheme() {
+        val shown = StartPreferencesStore(preferences).apply { settleHistory(existingProfile = false) }.current.value
         assertEquals(StartPreferences(), shown)
-        assertTrue(shown.readingList && shown.bookmarks && shown.history)
+        assertTrue(shown.readingList && shown.bookmarks && !shown.history)
         assertEquals(HomeBehavior.StartPage, shown.home)
         assertNull(shown.backdropPreset)
         assertTrue(shown.showsAnySection)
+    }
+
+    @Test
+    fun historyStaysOnForAnExistingProfileAndEverySavedChoiceIsKept() {
+        for (existing in listOf(true, false)) {
+            val untouched = MemorySharedPreferences()
+            StartPreferencesStore(untouched).settleHistory(existing)
+            for (later in listOf(true, false)) {
+                val store = StartPreferencesStore(untouched).apply { settleHistory(later) }
+                assertEquals(existing, store.current.value.history)
+            }
+            for (chosen in listOf(true, false)) {
+                val saved = MemorySharedPreferences()
+                saved.edit().putBoolean(StartPreferences.HISTORY, chosen).apply()
+                val store = StartPreferencesStore(saved).apply { settleHistory(existing) }
+                assertEquals(chosen, store.current.value.history)
+                store.update { it.copy(history = !chosen) }
+                assertEquals(!chosen, StartPreferencesStore(saved).apply { settleHistory(existing) }.current.value.history)
+            }
+        }
     }
 
     @Test
@@ -41,8 +61,8 @@ class StartPreferencesTest {
         val store = StartPreferencesStore(preferences)
         store.update { it }
         assertEquals(0, preferences.writes)
-        store.update { it.copy(history = false) }
-        store.update { it.copy(history = false) }
+        store.update { it.copy(history = true) }
+        store.update { it.copy(history = true) }
         assertEquals(1, preferences.writes)
     }
 

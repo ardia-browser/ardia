@@ -45,6 +45,7 @@ const LINEAR_SRGB_TO_P3: [[f64; 3]; 3] = [
 ];
 
 const FARTHEST_RGB: f64 = 1.732_050_807_568_877_2;
+const MAX_COLOR_TEXT_LEN: usize = 128;
 
 impl RgbaColor {
     pub const TRANSPARENT: Self = Self::new(0.0, 0.0, 0.0, 0.0);
@@ -109,15 +110,14 @@ impl RgbaColor {
     }
 
     pub fn parse(text: &str) -> Option<Self> {
+        if text.len() > MAX_COLOR_TEXT_LEN {
+            return None;
+        }
         let text = text.trim();
         if let Some(hex) = text.strip_prefix('#') {
             return parse_hex(hex);
         }
-        let lower = text.get(..4).map(str::to_ascii_lowercase);
-        match lower.as_deref() {
-            Some("rgba") | Some("rgb(") => parse_function(text),
-            _ => None,
-        }
+        parse_function(text)
     }
 
     pub fn parse_hex_rgb(text: &str) -> Option<Self> {
@@ -467,24 +467,28 @@ fn parse_hex(hex: &str) -> Option<RgbaColor> {
 }
 
 fn parse_function(text: &str) -> Option<RgbaColor> {
-    let open = text.find('(')?;
-    let close = text.rfind(')')?;
-    if close <= open || !text[close + 1..].trim().is_empty() {
+    let (name, rest) = text.split_once('(')?;
+    if !name.eq_ignore_ascii_case("rgb") && !name.eq_ignore_ascii_case("rgba") {
         return None;
     }
-    let parts: Vec<f32> = text[open + 1..close]
+    let args = rest.strip_suffix(')')?;
+    let mut parts = args
         .split(',')
-        .map(|part| part.trim().parse::<f32>().ok().filter(|v| v.is_finite()))
-        .collect::<Option<_>>()?;
-    let (r, g, b, a) = match parts[..] {
-        [r, g, b] => (r, g, b, 1.0),
-        [r, g, b, a] => (r, g, b, a),
-        _ => return None,
+        .map(|part| part.trim().parse::<f32>().ok().filter(|v| v.is_finite()));
+    let r = parts.next()??;
+    let g = parts.next()??;
+    let b = parts.next()??;
+    let a = match parts.next() {
+        Some(alpha) => alpha?,
+        None => 1.0,
     };
+    if parts.next().is_some() {
+        return None;
+    }
     Some(RgbaColor::new(
-        r / 255.0,
-        g / 255.0,
-        b / 255.0,
+        (r / 255.0).clamp(0.0, 1.0),
+        (g / 255.0).clamp(0.0, 1.0),
+        (b / 255.0).clamp(0.0, 1.0),
         a.clamp(0.0, 1.0),
     ))
 }
@@ -546,6 +550,50 @@ mod tests {
         assert_eq!(
             RgbaColor::parse(" rgb(255, 0, 0) ").map(RgbaColor::to_u8),
             Some([255, 0, 0, 255])
+        );
+    }
+
+    #[test]
+    fn css_functions_need_an_exact_name_and_stay_in_gamut() {
+        for bad in [
+            "rgbaGARBAGE(255, 0, 0)",
+            "rgbax(1,2,3)",
+            "rgba 1(1,2,3)",
+            "rgb (255, 0, 0)",
+            "rgba (255, 0, 0, 1)",
+            "rgb(1,2,3,)",
+            "rgba(1,2,3,1,)",
+            "rgb(inf, 0, 0)",
+            "rgb(-inf, 0, 0)",
+            "rgb(NaN, 0, 0)",
+            "rgb(1e309, 0, 0)",
+        ] {
+            assert_eq!(RgbaColor::parse(bad), None, "{bad:?}");
+        }
+        let at_limit = format!("rgb(1,2,3){}", " ".repeat(128 - "rgb(1,2,3)".len()));
+        assert_eq!(
+            RgbaColor::parse(&at_limit).map(RgbaColor::to_u8),
+            Some([1, 2, 3, 255])
+        );
+        let over_limit = format!("rgb(1,2,3){}", " ".repeat(129 - "rgb(1,2,3)".len()));
+        assert_eq!(RgbaColor::parse(&over_limit), None);
+        let padded = format!("rgb(1,2,3){}", " ".repeat(200));
+        assert_eq!(RgbaColor::parse(&padded), None);
+        let red = Some(RgbaColor::new(1.0, 0.0, 0.0, 1.0));
+        assert_eq!(RgbaColor::parse("rgb(1000, -500, 0)"), red);
+        assert_eq!(RgbaColor::parse("RGB(255, 0, 0)"), red);
+        assert_eq!(RgbaColor::parse("RGBA(255, 0, 0, 1)"), red);
+        assert_eq!(
+            RgbaColor::parse("rGbA(300, -10, 512, 2.5)"),
+            Some(RgbaColor::new(1.0, 0.0, 1.0, 1.0))
+        );
+        assert_eq!(
+            RgbaColor::parse("rgba(300, -10, 512, -0.5)"),
+            Some(RgbaColor::new(1.0, 0.0, 1.0, 0.0))
+        );
+        assert_eq!(
+            RgbaColor::parse("rgb(1000, -500, 0)").unwrap().luminance(),
+            RgbaColor::new(1.0, 0.0, 0.0, 1.0).luminance()
         );
     }
 
@@ -668,8 +716,42 @@ mod tests {
         }
 
         #[test]
-        fn parse_never_panics(text in ".{0,24}") {
-            let _ = RgbaColor::parse(&text);
+        fn parse_never_panics(text in ".{0,160}") {
+            if let Some(color) = RgbaColor::parse(&text) {
+                prop_assert!(color.is_finite());
+                prop_assert!((0.0..=1.0).contains(&color.r));
+                prop_assert!((0.0..=1.0).contains(&color.g));
+                prop_assert!((0.0..=1.0).contains(&color.b));
+                prop_assert!((0.0..=1.0).contains(&color.a));
+            }
+        }
+
+        #[test]
+        fn css_function_channels_always_clamp_to_unit_interval(
+            r in -10_000.0f32..=10_000.0,
+            g in -10_000.0f32..=10_000.0,
+            b in -10_000.0f32..=10_000.0,
+            a in -10.0f32..=10.0,
+        ) {
+            for text in [
+                format!("rgb({r}, {g}, {b})"),
+                format!("rgba({r}, {g}, {b}, {a})"),
+            ] {
+                let color = RgbaColor::parse(&text).expect("valid css function within length cap");
+                prop_assert!(color.is_finite());
+                prop_assert!((0.0..=1.0).contains(&color.r));
+                prop_assert!((0.0..=1.0).contains(&color.g));
+                prop_assert!((0.0..=1.0).contains(&color.b));
+                prop_assert!((0.0..=1.0).contains(&color.a));
+            }
+        }
+
+        #[test]
+        fn css_function_rejects_trailing_name_characters(suffix in "[a-zA-Z0-9_ -]{1,16}") {
+            prop_assert_eq!(RgbaColor::parse(&format!("rgba{suffix}(255, 0, 0, 1)")), None);
+            if !suffix.eq_ignore_ascii_case("a") {
+                prop_assert_eq!(RgbaColor::parse(&format!("rgb{suffix}(255, 0, 0)")), None);
+            }
         }
 
         #[test]

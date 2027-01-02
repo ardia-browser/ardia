@@ -36,6 +36,7 @@ impl PaneScroller {
 
 impl Render for PaneScroller {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _icons = crate::primitives::favicon::readers::begin(cx);
         chrome_slots::sync_thread(cx);
         let owner = self.owner.upgrade();
         let owner = owner.as_ref().map(|owner| owner.read(cx));
@@ -55,6 +56,7 @@ impl Render for PaneScroller {
 
 impl Render for PaneBlocks {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _icons = crate::primitives::favicon::readers::begin(cx);
         chrome_slots::sync_thread(cx);
         let blocks = self
             .owner
@@ -113,9 +115,14 @@ impl SettingsWindowView {
                 .pt(px(top))
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
-                .track_scroll(&self.scroll)
-                .child(blocks.clone());
+                .overflow_y_scroll();
+            let content = crate::primitives::focus_reveal::follows_tab(
+                content,
+                &self.scroll,
+                px(top),
+                px(panes::PANE_BOTTOM),
+            )
+            .child(blocks.clone());
             crate::primitives::edge_fade::scroll_edges(
                 content,
                 &self.scroll,

@@ -23,6 +23,7 @@
 #include "chrome/browser/ardia/ac_cli_visible_tabs.h"
 #include "chrome/browser/ardia/ac_load_signals.h"
 #include "ardia/core/ac_launch_switches.h"
+#include "ardia/desktop/ac_desktop_app_links.h"
 #include "ardia/desktop/ac_desktop_clipboard.h"
 #include "ardia/desktop/ac_desktop_engine_api.h"
 #include "ardia/desktop/ac_desktop_engine_ops.h"
@@ -57,6 +58,7 @@
 #include "ardia/linux/ac_linux_page_channel.h"
 #include "ardia/linux/ac_linux_page_holes.h"
 #include "ardia/linux/ac_linux_page_media.h"
+#include "ardia/linux/ac_linux_page_prompts.h"
 #include "ardia/linux/ac_linux_page_shortcuts.h"
 #include "ardia/linux/ac_linux_password_prompt.h"
 #include "ardia/linux/ac_linux_pressed_key.h"
@@ -617,6 +619,10 @@ class LinuxAppHost : public BrowserCollectionObserver,
         profile, DesktopNameOfProfile(profile));
   }
 
+  Profile* LoadedProfileNamed(const std::string& name) const override {
+    return ardia::desktop::FindLoadedDesktopProfile(name);
+  }
+
   gfx::Rect WindowBounds(uint64_t app_window,
                          const gfx::Size& described) const override {
     if (!IsRunningOnWayland()) {
@@ -745,6 +751,11 @@ class LinuxAppHost : public BrowserCollectionObserver,
         },
         weak_factory_.GetWeakPtr());
     ardia::desktop::InstallDesktopExtensionInstallPrompt(emit_bridge);
+    ardia::desktop::InstallDesktopExternalApps(
+        emit_bridge, [](const std::string& scheme, const std::string& name) {
+          return ardia::desktop::DesktopProgram{
+              .name = LinuxProgramForLinks(scheme, name)};
+        });
     ardia::desktop::InstallDesktopExtensionSidePanel(emit_bridge);
     ardia::desktop::InstallDesktopExtensionRequests(
         emit_bridge, ask, [](const BrowserWindowInterface* browser) {
@@ -756,6 +767,9 @@ class LinuxAppHost : public BrowserCollectionObserver,
       hooks.page_focused = &LinuxAppHost::OnWaylandPageFocused;
       hooks.page_gone = &LinuxAppHost::OnWaylandPageGone;
       hooks.page_committed = &LinuxAppHost::OnWaylandPageCommitted;
+      pointer_target_ = reinterpret_cast<decltype(pointer_target_)>(
+          dlsym(library_handle_, "ArdiaAppWaylandPointerTarget"));
+      hooks.pointer_target = &LinuxAppHost::WaylandPointerTarget;
       hooks.pointer_lock = &LinuxAppHost::OnWaylandPointerLock;
       InstallWaylandHooks(hooks);
     }
@@ -766,6 +780,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
       TheLifecycle().FinishStart(false);
       fd_watches_.StopAll();
       ardia::desktop::UninstallDesktopExtensionInstallPrompt();
+      ardia::desktop::UninstallDesktopExternalApps();
       ardia::desktop::UninstallDesktopExtensionSidePanel();
       ardia::desktop::UninstallDesktopExtensionRequests();
       ac_engine_set_event_sink(nullptr, nullptr);
@@ -819,6 +834,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     app_attached_pages_.clear();
     wanted_keyboard_pages_.Clear();
     ardia::desktop::UninstallDesktopExtensionInstallPrompt();
+    ardia::desktop::UninstallDesktopExternalApps();
     ardia::desktop::UninstallDesktopExtensionSidePanel();
     ardia::desktop::UninstallDesktopExtensionRequests();
     ac_engine_set_event_sink(nullptr, nullptr);
@@ -909,6 +925,15 @@ class LinuxAppHost : public BrowserCollectionObserver,
 
   static void OnWaylandPageCommitted(void* page_surface, uint64_t seq) {
     TheHost().NotePageCommitted(page_surface, seq);
+  }
+
+  static uint64_t WaylandPointerTarget(uint64_t surface, float* x, float* y) {
+    auto target = TheHost().pointer_target_;
+    if (!target || !TheLifecycle().OnUiThread() ||
+        !TheLifecycle().CanDeliverCallback()) {
+      return surface;
+    }
+    return CallIntoApp(target, surface, x, y);
   }
 
   static void OnWaylandPointerLock(void* page_surface, bool locked) {
@@ -1899,6 +1924,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     TheLifecycle().FinishStop();
     ardia::SetCliVisibleHoldObserver(nullptr);
     ardia::desktop::UninstallDesktopExtensionInstallPrompt();
+    ardia::desktop::UninstallDesktopExternalApps();
     ardia::desktop::UninstallDesktopExtensionSidePanel();
     ardia::desktop::UninstallDesktopExtensionRequests();
     DetachAllWindows();
@@ -3188,7 +3214,13 @@ class LinuxAppHost : public BrowserCollectionObserver,
   }
 
   void DispatchTabCall(const base::DictValue& args, AppReply reply) {
-    content::WebContents* contents = FindTab(StringArg(args, "key"));
+    const std::string key = StringArg(args, "key");
+    if (auto view = extension_views_.find(key); view != extension_views_.end()) {
+      reply.SendDict(ardia::desktop::CallDesktopExtensionView(
+          view->second.view->contents(), StringArg(args, "method"), true));
+      return;
+    }
+    content::WebContents* contents = FindTab(key);
     if (!contents) {
       reply.SendError("no such tab");
       return;
@@ -4029,6 +4061,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
   }
 
   void* library_handle_ = nullptr;
+  uint64_t (*pointer_target_)(uint64_t, float*, float*) = nullptr;
   ArdiaAppStopFunction stop_fn_ = nullptr;
   ArdiaAppStartFailureTextFunction failure_text_fn_ = nullptr;
   ArdiaEngineEventSink event_sink_ = nullptr;

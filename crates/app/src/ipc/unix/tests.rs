@@ -188,6 +188,109 @@ fn one_server_holds_the_socket_lock_until_it_stops() {
 }
 
 #[test]
+fn repairing_an_unreadable_lock_keeps_the_current_holder() {
+    let dir = crate::test_folders::tempdir().expect("dir");
+    let socket = dir.path().join("ArdiaControl.sock");
+    let lock = lock_path(&socket);
+    let held = take_lock(&socket).expect("first owner");
+    std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o000)).expect("unreadable");
+    assert_eq!(
+        take_lock(&socket).expect_err("still held").kind(),
+        io::ErrorKind::AddrInUse
+    );
+    assert_eq!(
+        std::fs::metadata(&lock).expect("lock").mode() & 0o7777,
+        0o600
+    );
+    drop(held);
+    take_lock(&socket).expect("released");
+}
+
+#[test]
+fn repair_owned_lock_mode_refuses_symlinks_hard_links_directories_and_non_regular_files() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let dir = crate::test_folders::tempdir().expect("dir");
+    let folder = private_folder(&dir, "data");
+
+    let target = folder.join("target");
+    std::fs::write(&target, b"").expect("target");
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o000)).expect("unreadable");
+    let symlink_socket = folder.join("symlink.sock");
+    let symlink_lock = lock_path(&symlink_socket);
+    std::os::unix::fs::symlink(&target, &symlink_lock).expect("symlink");
+    assert!(!platform::repair_owned_lock_mode(&symlink_lock));
+    assert!(take_lock(&symlink_socket).is_err());
+    assert_eq!(
+        std::fs::symlink_metadata(&target).expect("target").mode() & 0o7777,
+        0o000
+    );
+
+    let hard_link_socket = folder.join("hardlink.sock");
+    let hard_link_lock = lock_path(&hard_link_socket);
+    std::fs::hard_link(&target, &hard_link_lock).expect("hard link");
+    assert!(!platform::repair_owned_lock_mode(&hard_link_lock));
+    assert_eq!(
+        take_lock(&hard_link_socket)
+            .expect_err("hard-linked lock refused")
+            .kind(),
+        io::ErrorKind::PermissionDenied
+    );
+    assert_eq!(
+        std::fs::symlink_metadata(&target).expect("target").mode() & 0o7777,
+        0o000
+    );
+
+    let dir_socket = folder.join("dir.sock");
+    let dir_lock = lock_path(&dir_socket);
+    std::fs::create_dir(&dir_lock).expect("dir lock");
+    std::fs::set_permissions(&dir_lock, std::fs::Permissions::from_mode(0o000))
+        .expect("unreadable dir");
+    assert!(!platform::repair_owned_lock_mode(&dir_lock));
+    assert!(take_lock(&dir_socket).is_err());
+    assert_eq!(
+        std::fs::symlink_metadata(&dir_lock).expect("dir").mode() & 0o7777,
+        0o000
+    );
+    std::fs::set_permissions(&dir_lock, std::fs::Permissions::from_mode(0o700))
+        .expect("restore dir");
+
+    let fifo_socket = folder.join("fifo.sock");
+    let fifo_lock = lock_path(&fifo_socket);
+    let fifo_cstr = std::ffi::CString::new(fifo_lock.as_os_str().as_bytes()).expect("cstr");
+    assert_eq!(unsafe { libc::mkfifo(fifo_cstr.as_ptr(), 0o600) }, 0);
+    std::fs::set_permissions(&fifo_lock, std::fs::Permissions::from_mode(0o000))
+        .expect("unreadable fifo");
+    assert!(!platform::repair_owned_lock_mode(&fifo_lock));
+    assert_eq!(
+        take_lock(&fifo_socket)
+            .expect_err("fifo lock refused")
+            .kind(),
+        io::ErrorKind::PermissionDenied
+    );
+    assert_eq!(
+        std::fs::symlink_metadata(&fifo_lock).expect("fifo").mode() & 0o7777,
+        0o000
+    );
+
+    let sock_socket = folder.join("nonreg.sock");
+    let sock_lock = lock_path(&sock_socket);
+    let bound = std::os::unix::net::UnixListener::bind(&sock_lock).expect("bind socket lock");
+    std::fs::set_permissions(&sock_lock, std::fs::Permissions::from_mode(0o000))
+        .expect("unreadable socket");
+    assert!(!platform::repair_owned_lock_mode(&sock_lock));
+    assert!(take_lock(&sock_socket).is_err());
+    assert_eq!(
+        std::fs::symlink_metadata(&sock_lock)
+            .expect("socket")
+            .mode()
+            & 0o7777,
+        0o000
+    );
+    drop(bound);
+}
+
+#[test]
 fn stale_unreadable_owned_lock_recovers_and_healthy_detects_missing_socket() {
     let _scope = crate::control_scope::ControlScope::isolated();
     let dir = crate::test_folders::tempdir().expect("dir");
@@ -195,10 +298,7 @@ fn stale_unreadable_owned_lock_recovers_and_healthy_detects_missing_socket() {
     let socket = folder.join("ArdiaControl.sock");
     let lock = lock_path(&socket);
     std::fs::write(&lock, b"").expect("lock");
-    if ::platform::OsKind::current().is_mac() {
-        std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o000))
-            .expect("unreadable");
-    }
+    std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o000)).expect("unreadable");
     let store = Arc::new(crate::test_fixtures::fresh_store(
         state::ids::IdGen::with_launch("ipc-stale-lock"),
     ));
@@ -638,6 +738,94 @@ impl crate::control_doorbell::PeerSource for SwitchablePeer {
     fn alive(&self, _: &crate::control_peer::PeerToken) -> bool {
         true
     }
+}
+
+#[derive(Debug, PartialEq)]
+enum Greeting {
+    Silent,
+    Line(Value),
+    Closed,
+}
+
+fn greeting_within(stream: &UnixStream, wait: Duration) -> Greeting {
+    use std::io::BufRead;
+    stream.set_read_timeout(Some(wait)).expect("timeout");
+    let mut line = String::new();
+    match BufReader::new(stream).read_line(&mut line) {
+        Ok(0) => Greeting::Closed,
+        Ok(_) => Greeting::Line(serde_json::from_str(&line).expect("a line of JSON")),
+        Err(problem)
+            if matches!(
+                problem.kind(),
+                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+            ) =>
+        {
+            Greeting::Silent
+        }
+        Err(problem) => panic!("the socket could not be read: {problem}"),
+    }
+}
+
+#[test]
+fn thirty_two_programs_stay_connected_and_the_next_one_is_told_the_socket_is_full() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let dir = tempfile::tempdir().expect("dir");
+    let folder = private_folder(&dir, "data");
+    let socket = folder.join("ArdiaControl.sock");
+    let app = control_app(&folder, "ipc-connection-cap");
+    app.set_control_policy(crate::control_peer::Policy {
+        same_user_is_enough: true,
+        ..crate::control_peer::Policy::default()
+    });
+    app.configure_control_socket(folder, Some(socket.clone()));
+    assert!(app.control_socket_healthy());
+
+    let mut programs: Vec<UnixStream> = (0..32)
+        .map(|_| UnixStream::connect(&socket).expect("connect"))
+        .collect();
+    let extra = UnixStream::connect(&socket).expect("connect");
+    let full = crate::control_doorbell::refusal_line(crate::control_doorbell::Outcome::Full);
+    assert_eq!(
+        greeting_within(&extra, Duration::from_secs(10)),
+        Greeting::Line(full.clone()),
+        "the 33rd program is told Ardia has too many programs connected"
+    );
+    for (index, program) in programs.iter().enumerate() {
+        assert_eq!(
+            greeting_within(program, Duration::from_millis(1)),
+            Greeting::Silent,
+            "program {} of 32 was turned away",
+            index + 1
+        );
+    }
+
+    drop(extra);
+    drop(programs.pop());
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let kept = loop {
+        let next = UnixStream::connect(&socket).expect("connect");
+        match greeting_within(&next, Duration::from_millis(200)) {
+            Greeting::Silent => break next,
+            Greeting::Line(line) => assert_eq!(line, full, "a refusal must say the socket is full"),
+            Greeting::Closed => panic!("the socket closed a program without telling it why"),
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "a program that left never gave its place back"
+        );
+    };
+    let again = UnixStream::connect(&socket).expect("connect");
+    assert_eq!(
+        greeting_within(&again, Duration::from_secs(10)),
+        Greeting::Line(full),
+        "the freed place is taken again, so the socket is full once more"
+    );
+    assert_eq!(
+        greeting_within(&kept, Duration::from_millis(1)),
+        Greeting::Silent,
+        "the program that took the freed place stays connected"
+    );
+    app.stop_control_socket();
 }
 
 fn command_line(cdhash: &str, path: &str) -> crate::control_peer::ControlPeer {

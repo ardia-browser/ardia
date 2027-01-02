@@ -56,6 +56,23 @@ that is CPython 3.13 behaviour the program reproduces on purpose, in the shared 
   its tile folder) and `pinned` for a pinned row or a tab in a pinned folder (`folder` is the folder). They read
   `session.json` from version 2 on, the tab's `pin` field or the older `pinned` flag. Exit 0 done, 1 the data
   couldn't be read or ran out of time, 2 Ardia can't be reached.
+- `ardia pages` searches the text of pages the person visited, and manages what is stored (`ts/src/pages-cli.ts`). It
+  asks the running app over the control socket (`history.text.*` in `spec/control-socket.md`) and never opens the
+  encrypted file. All of it takes `--json` and `--data-dir DIR`.
+  - `ardia pages search WORD… [--site SITE | --url URL] [--profile ID] [--limit N]` prints each match with its address,
+    the page it was seen on and the words around it. `--limit` is 1 to 100, 20 by default. Titles and text come from
+    pages, so they are neutralized, and go inside the untrusted-content markers unless `--json` is given. `ardia call history.text.search` does the same.
+  - `ardia pages status` says whether page text is on, how much is stored, how long it is kept and the rules.
+  - `ardia pages block RULE… [--regex]`, `ardia pages allow RULE… [--regex]` and `ardia pages unlist RULE… [--regex]` edit
+    the two rule lists. `unlist` takes rules off both; if one isn't there, nothing changes.
+  - `ardia pages keep DAYS|forever` sets how long text is kept.
+  - `ardia pages delete --all | --site SITE | --since 1h [--profile ID]` deletes stored text, in
+    every profile unless `--profile` names one, and says how many pages went.
+
+  Exit 0 done, 1 refused, 2 Ardia can't be reached or turns the command away before it connects (as when a person picks
+  Don't Allow), like the other commands. It says which of these is wrong and how to fix it: page text is off
+  in Settings, the ardia command isn't allowed to control Ardia, Ardia isn't running, or this Ardia is too old to know
+  the method. The command can't turn page text on.
 - `ardia notes [get|set|append|list|rm] [SITE] [TEXT|-]` keeps plain-text notes per site for the user's own agent
   (see Site notes). It runs its arguments as `ardia browse notes …` (`ts/src/notes.ts`), with the shared options
   given before `notes` put first.

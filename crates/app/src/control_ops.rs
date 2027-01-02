@@ -14,6 +14,7 @@ pub mod files;
 pub mod focus;
 pub mod handoff;
 pub mod history;
+pub mod history_text;
 pub mod interceptors;
 pub mod issues;
 pub mod kit;

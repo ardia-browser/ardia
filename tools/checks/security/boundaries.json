@@ -3265,15 +3265,18 @@
     {
       "id": "rust-socket-area:history",
       "source": "socket",
-      "guard": "parse_request caps and parses each line, control_admits refuses a program control isn't on for or that isn't approved, and control_ops::table checks each method's params against its SocketMethod schema (schema::schema_problem) before it runs, refusing wrong types, out-of-range numbers and unknown fields; ids resolve only to tabs, windows and profiles the ardia command may use (kit::tab_of, window_of, profile_arg) and URLs pass openable_url",
+      "guard": "parse_request caps and parses each line, control_admits refuses a program control isn't on for or that isn't approved, and control_ops::table checks each method's params against its SocketMethod schema (schema::schema_problem) before it runs, refusing wrong types, out-of-range numbers and unknown fields; ids resolve only to tabs, windows and profiles the ardia command may use (kit::tab_of, window_of, profile_arg) and URLs pass openable_url. history.text.* is refused while the person has page text search off, which no method can change; it reads one named profile or the default one, never a private one; rules go through normalize_rules before they are saved; a search is checked again for permission and the setting before its answer leaves, holds at most 100 results and is never given to a plugin",
       "checks": [
         "crates/app/src/control_protocol.rs#pub fn parse_request",
         "crates/app/src/ipc.rs#pub(crate) fn control_admits",
         "crates/app/src/control_ops/table.rs#pub fn checked",
         "crates/app/src/control_ops/schema.rs#hostile_inputs_never_panic_the_schema_check",
-        "crates/app/src/control_ops.rs#pub fn openable_url"
+        "crates/app/src/control_ops.rs#pub fn openable_url",
+        "crates/app/src/control_ops/history_text.rs#fn require_on",
+        "crates/app/src/control_ops/history_text/tests.rs#fn everything_but_status_is_refused_while_off_and_says_how_to_turn_it_on",
+        "crates/app/src/control_ops/history_text/tests.rs#fn another_profile_is_searched_only_by_name_and_private_ones_never"
       ],
-      "count": 3
+      "count": 8
     },
     {
       "id": "rust-socket-area:live",

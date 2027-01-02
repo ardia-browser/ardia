@@ -37,6 +37,8 @@ export const RULES: Record<string, string> = {
     "`ardia events` says that Ardia closed the connection when that happens after it subscribed, where the capture said Ardia isn't running (src/automation-cli.ts)",
   "events-added":
     "the event list in `ardia events --help` and in an unknown event's refusal, and the help's named-only list, read without the events added since the capture (src/events.ts)",
+  "pages-command":
+    "`ardia pages` is newer than the capture: its row in the top-level help, wrapped at any width, and its name in an unknown command's choices read as absent (src/pages-cli.ts)",
   "skills-targets":
     "skills install now accepts additional coding-agent targets (t3-code, hermes, openclaw, herdr, orca); its --target help lines, folder rows, --auto list and invalid-choice list read as the captured five targets (src/skills.ts)",
   "linux-config-dir":
@@ -168,6 +170,13 @@ export function withoutAddedEvents(text: string): string {
   return text.split(EVENTS_ADDED).join("").split(NAMED_ONLY_ADDED).join(", which come only when named");
 }
 
+const PAGES_ROW = new RegExp(`^ {4}pages\\s+${"search the text of pages you visited, and manage what is stored".split(" ").join("\\s+")}\\n`, "gmu");
+const PAGES_CHOICE = /(?<=\(choose from [^)]*)'pages', /gu;
+
+export function withoutPages(text: string): string {
+  return text.replace(PAGES_ROW, "").replace(PAGES_CHOICE, "");
+}
+
 function swapped(text: string): string {
   let out = text.includes(V3_LEGACY_CHECK_NOW) ? text.split(V3_LEGACY_CHECK_NOW).join(V3_LEGACY_CHECK_THEN) : text;
   out = out.split(STALE_SCHEMA_CEILING_NOW).join(STALE_SCHEMA_CEILING_THEN);
@@ -179,6 +188,7 @@ function swapped(text: string): string {
   out = out.split(EVENTS_CLOSED_NOW).join(EVENTS_CLOSED_THEN);
   out = withoutAddedEvents(out);
   for (const swap of frozenSwaps()) if (out.includes(swap.now)) out = out.split(swap.now).join(swap.then);
+  out = withoutPages(out);
   if (process.platform === "linux") {
     out = out.split(LINUX_CFG_OPT_WRAPPED_NOW).join(LINUX_CFG_OPT_WRAPPED_THEN);
     out = out.split(LINUX_CFG_OPT_WRAPPED_19_NOW).join(LINUX_CFG_OPT_WRAPPED_19_THEN);

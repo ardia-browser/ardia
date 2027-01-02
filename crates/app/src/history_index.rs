@@ -228,6 +228,25 @@ impl AppCoordinator {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn index_for_tests(
+        &self,
+        doc: storage::full_text::OwnedIndexDocument,
+        stored: std::sync::mpsc::SyncSender<bool>,
+    ) {
+        self.with_history_index(
+            Urgency::Routine,
+            Box::new(move |worker| {
+                let kept = worker.is_some_and(|worker| {
+                    let kept = worker.try_index(doc);
+                    worker.flush();
+                    kept
+                });
+                let _ = stored.send(kept);
+            }),
+        );
+    }
+
     pub(crate) fn purge_history_index(&self, purge: Purge) -> IndexReply<usize> {
         let (to, reply) = oneshot::channel();
         let answer = Answer {

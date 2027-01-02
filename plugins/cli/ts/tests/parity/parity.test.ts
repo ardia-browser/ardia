@@ -7,7 +7,8 @@ import type { EngineResult } from "./engine.ts";
 
 const PER_CASE_MS = 1000;
 const SWITCH_ROWS = new Set(["browse-daemon"]);
-const TYPESCRIPT_ONLY_ROWS = new Set(["skills status", "guide", "repl"]);
+const PAGES_ROWS = ["pages", "pages search", "pages status", "pages block", "pages allow", "pages unlist", "pages keep", "pages delete"];
+const TYPESCRIPT_ONLY_ROWS = new Set(["skills status", "guide", "repl", ...PAGES_ROWS]);
 const GROUP_ROWS = new Set(["browse"]);
 const ARGPARSE_ROW = "argparse";
 

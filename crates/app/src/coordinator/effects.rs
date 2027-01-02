@@ -118,6 +118,10 @@ pub enum ShellEffect {
     ToggleKeepOnTop {
         window: WindowId,
     },
+    OwnPopup {
+        popup: WindowId,
+        owner: WindowId,
+    },
     ShowAbout,
     MinimizeAll,
     ArrangeInFront,

@@ -336,6 +336,7 @@ impl AppCoordinator {
         };
         let from = engines::current_url(listed).to_owned();
         let navigation = listed.live.navigation.clone();
+        let identity = self.page_identity(tab);
         let window = listed.window_id.clone();
         let asks = state.settings.engine_switch_asks_about_unsaved_work;
         let unsaved = asks.then(|| self.has_unsaved_work(tab));
@@ -343,9 +344,11 @@ impl AppCoordinator {
         self.spawn(async move {
             let still = |me: &Arc<Self>| {
                 let state = me.store().snapshot();
-                state.tab(tab.as_str()).is_some_and(|now| {
-                    engines::current_url(now) == from && now.live.navigation == navigation
-                }) && me.engine_back_of(&tab).as_ref() == Some(&kept)
+                me.page_identity(&tab) == identity
+                    && state.tab(tab.as_str()).is_some_and(|now| {
+                        engines::current_url(now) == from && now.live.navigation == navigation
+                    })
+                    && me.engine_back_of(&tab).as_ref() == Some(&kept)
             };
             if let Some(unsaved) = unsaved
                 && unsaved.await

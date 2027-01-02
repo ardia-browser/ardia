@@ -1987,6 +1987,76 @@ fn commits_in_webkit(lab: &Lab, tab: &TabId) {
 }
 
 #[test]
+fn site_moves_back_discards_a_page_read_from_a_replaced_document() {
+    for unsaved in [false, true] {
+        let (_offered, lab) = webkit_lab(json!({ "engineSwitchAsksAboutUnsavedWork": true }));
+        let _time = lab.hold_time();
+        let tab = lab.open(WATCH);
+        leaves_webkit(&lab, &tab, &[LIST]);
+        if unsaved {
+            unsaved_work_everywhere(&lab);
+        }
+        let live = lab.app.engine_tab(&tab).expect("a Chromium page");
+        hold_page_reads(&lab);
+        assert!(lab.app.go_back_across_engines(&tab));
+        lab.settle();
+        assert!(!lab.held_replies().is_empty());
+        lab.engine
+            .emit(EngineEvent::DocumentCommitted { tab: live });
+        lab.settle();
+        lab.engine.gate().stop_holding();
+        lab.drain();
+        assert!(lab.app.bridge.lock().webkit.confirms.is_empty());
+        assert_eq!(lab.app.engine_tab(&tab), Some(live));
+        assert_eq!(
+            lab.app.engine_back_of(&tab),
+            Some((PageEngine::Webkit, LIST.into()))
+        );
+    }
+}
+
+#[test]
+fn site_moves_back_only_accepts_consent_for_the_document_that_asked() {
+    for replaced in [false, true] {
+        for confirmed in [false, true] {
+            let (_offered, lab) = webkit_lab(json!({ "engineSwitchAsksAboutUnsavedWork": true }));
+            let _time = lab.hold_time();
+            let tab = lab.open(WATCH);
+            leaves_webkit(&lab, &tab, &[LIST]);
+            unsaved_work_everywhere(&lab);
+            let live = lab.app.engine_tab(&tab).expect("a Chromium page");
+            assert!(lab.app.go_back_across_engines(&tab));
+            lab.settle();
+            assert!(lab.app.bridge.lock().webkit.confirms.contains_key(&1));
+            if replaced {
+                lab.engine
+                    .emit(EngineEvent::DocumentCommitted { tab: live });
+                lab.settle();
+            }
+            lab.app.answer_confirm(1, confirmed);
+            lab.settle();
+            if confirmed && !replaced {
+                assert_eq!(
+                    heading_for(&lab, &tab),
+                    (LIST.into(), PageEngine::Webkit, false)
+                );
+                assert_eq!(lab.app.engine_back_of(&tab), None);
+            } else {
+                assert_eq!(
+                    heading_for(&lab, &tab),
+                    (WATCH.into(), PageEngine::Chromium, true)
+                );
+                assert_eq!(lab.app.engine_tab(&tab), Some(live));
+                assert_eq!(
+                    lab.app.engine_back_of(&tab),
+                    Some((PageEngine::Webkit, LIST.into()))
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn site_moves_back_offers_each_page_visited_in_webkit_once() {
     let (_offered, lab) = webkit_lab(json!({}));
     let part = format!("{WATCH}#one");

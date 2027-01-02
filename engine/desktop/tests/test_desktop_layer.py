@@ -37,6 +37,77 @@ def gn_sources(text):
     return re.findall(r'^\s*(?:sources = \[ )?"([^"/:]+\.(?:h|cc))"(?:,| \])$', text, re.M)
 
 
+ACTIVE_TAB_STUBS = r"""
+#include <cassert>
+#include <functional>
+#include <optional>
+#include <set>
+#include <utility>
+#include <vector>
+struct Browser {};
+namespace base {
+template <class T> struct WeakPtr {
+  T* page;
+  T* get() const { return page->alive ? page : nullptr; }
+};
+template <class F, class T> std::function<void()> BindOnce(F run, T* host) { return [=] { run(host); }; }
+template <class T> T* Unretained(T* host) { return host; }
+struct ScopedClosureRunner {
+  std::function<void()> run;
+  explicit ScopedClosureRunner(std::function<void()> closure) : run(std::move(closure)) {}
+  ~ScopedClosureRunner() { run(); }
+};
+}
+namespace content {
+struct WebContents {
+  std::optional<bool> shown;
+  bool active = false;
+  int visits = 0;
+  bool alive = true;
+  base::WeakPtr<WebContents> GetWeakPtr() { return {this}; }
+};
+}
+namespace ardiacore {
+std::optional<bool> ShownByHost(content::WebContents* page) { return page ? page->shown : std::nullopt; }
+}
+namespace performance_manager {
+struct PageLiveStateDecorator {
+  static void SetIsActiveTab(content::WebContents* page, bool active) {
+    assert(page);
+    page->visits += active && !page->active;
+    page->active = active;
+  }
+};
+}
+struct TabStripModelChange {
+  enum Type { kSelectionOnly, kInserted, kRemoved, kReplaced };
+  Type kind;
+  Type type() const { return kind; }
+};
+struct TabStripSelectionChange {
+  content::WebContents* old_contents = nullptr;
+  content::WebContents* new_contents = nullptr;
+  bool active_tab_changed() const { return old_contents != new_contents; }
+};
+struct DesktopHostCore {
+  std::set<Browser*> foreign;
+  bool IsForeignBrowser(Browser* browser) const { return foreign.contains(browser); }
+  bool showing_tab_ = false;
+  std::vector<base::WeakPtr<content::WebContents>> unsettled_;
+  void KeepActiveOnlyWhileShown(Browser*, const TabStripModelChange&, const TabStripSelectionChange&);
+  void SettleActive(content::WebContents*);
+  base::ScopedClosureRunner SettleActiveOnceShown();
+};
+"""
+
+
+def keeps_active_only_while_shown():
+    core = (DESKTOP / 'ac_desktop_host_core.cc').read_text()
+    start = core.index('void DesktopHostCore::KeepActiveOnlyWhileShown(')
+    last = core.index('DesktopHostCore::SettleActiveOnceShown()', start)
+    return core[start:core.index('\n}\n', last) + 3]
+
+
 class AppHostHookTests(unittest.TestCase):
     def test_every_shell_hook_has_an_app_path_or_a_shell_specific_owner(self):
         def hooks(source):
@@ -1528,6 +1599,261 @@ int main() {
   assert(delivered && !core_.expired);
 }
 """)
+
+    def test_a_hosted_tab_is_active_only_while_the_app_shows_it(self):
+        self.compile_and_run(ACTIVE_TAB_STUBS + keeps_active_only_while_shown() + r"""
+int main() {
+  using Change = TabStripModelChange;
+  using content::WebContents;
+  using Mark = performance_manager::PageLiveStateDecorator;
+  Browser hosted, foreign;
+  DesktopHostCore core;
+  core.foreign.insert(&foreign);
+  const auto chrome_then_ardia = [&](Browser* browser, Change::Type type, WebContents* left, WebContents* selected) {
+    if (left != selected && selected) {
+      if (left) Mark::SetIsActiveTab(left, false);
+      Mark::SetIsActiveTab(selected, true);
+    }
+    core.KeepActiveOnlyWhileShown(browser, Change{type}, {left, selected});
+  };
+
+  WebContents never_visited;
+  chrome_then_ardia(&hosted, Change::kInserted, nullptr, &never_visited);
+  assert(!never_visited.active);
+
+  WebContents left_before{false};
+  chrome_then_ardia(&hosted, Change::kInserted, nullptr, &left_before);
+  assert(!left_before.active);
+
+  WebContents on_screen{true, true};
+  WebContents opened_in_front;
+  chrome_then_ardia(&hosted, Change::kInserted, &on_screen, &opened_in_front);
+  assert(on_screen.active && !opened_in_front.active);
+  chrome_then_ardia(&hosted, Change::kRemoved, &opened_in_front, &on_screen);
+  assert(on_screen.active && !opened_in_front.active);
+
+  on_screen.active = true;
+  chrome_then_ardia(&hosted, Change::kInserted, &on_screen, &on_screen);
+  assert(on_screen.active);
+
+  WebContents waiting_for_the_app;
+  chrome_then_ardia(&foreign, Change::kInserted, nullptr, &waiting_for_the_app);
+  assert(waiting_for_the_app.active);
+  chrome_then_ardia(&foreign, Change::kRemoved, &waiting_for_the_app, nullptr);
+  assert(!waiting_for_the_app.active);
+
+  WebContents leaving{true, true}, coming{false};
+  {
+    const auto settle = core.SettleActiveOnceShown();
+    chrome_then_ardia(&hosted, Change::kSelectionOnly, &leaving, &coming);
+    leaving.shown = false;
+    coming.shown = true;
+    Mark::SetIsActiveTab(coming.GetWeakPtr().get(), true);
+  }
+  assert(!leaving.active && !leaving.visits);
+  assert(coming.active && coming.visits == 1);
+
+  WebContents refused, closed;
+  {
+    const auto settle = core.SettleActiveOnceShown();
+    chrome_then_ardia(&hosted, Change::kSelectionOnly, &coming, &refused);
+    chrome_then_ardia(&hosted, Change::kSelectionOnly, &refused, &closed);
+    closed.alive = false;
+  }
+  assert(coming.active && !refused.active && closed.active);
+  chrome_then_ardia(&hosted, Change::kInserted, nullptr, &refused);
+  assert(!refused.active);
+
+  WebContents replaces_shown, replaces_hidden, replaces_never_visited;
+  chrome_then_ardia(&hosted, Change::kReplaced, &on_screen, &replaces_shown);
+  assert(replaces_shown.active);
+  chrome_then_ardia(&hosted, Change::kReplaced, &left_before, &replaces_hidden);
+  assert(!replaces_hidden.active);
+  chrome_then_ardia(&hosted, Change::kReplaced, &never_visited, &replaces_never_visited);
+  assert(!replaces_never_visited.active);
+
+  WebContents moved_by_an_extension{true, true}, next_in_its_strip;
+  chrome_then_ardia(&hosted, Change::kRemoved, &moved_by_an_extension, &next_in_its_strip);
+  assert(!moved_by_an_extension.active && !next_in_its_strip.active);
+
+  WebContents closed_opener{false}, left_behind, left_behind_after_a_visit{false};
+  chrome_then_ardia(&hosted, Change::kRemoved, &closed_opener, &left_behind);
+  chrome_then_ardia(&hosted, Change::kRemoved, &closed_opener, &left_behind_after_a_visit);
+  assert(!left_behind.active && !left_behind_after_a_visit.active);
+
+  never_visited.active = true;
+  chrome_then_ardia(&hosted, Change::kRemoved, &never_visited, nullptr);
+  assert(!never_visited.active);
+}
+""")
+
+    def test_every_reachable_state_marks_exactly_the_shown_tabs_active(self):
+        self.compile_and_run(ACTIVE_TAB_STUBS + keeps_active_only_while_shown() + r"""
+#include <algorithm>
+#include <array>
+#include <queue>
+#include <tuple>
+using Change = TabStripModelChange;
+using Mark = performance_manager::PageLiveStateDecorator;
+constexpr int kTabs = 3, kStrips = 3, kForeign = 2;
+struct World {
+  std::array<std::vector<int>, kStrips> strips;
+  std::array<int, kStrips> selected{-1, -1, -1}, on_screen{-1, -1, -1};
+  std::array<int, kTabs> shown{-1, -1, -1};
+  std::array<bool, kTabs> active{};
+  auto key() const { return std::tie(strips, selected, on_screen, shown, active); }
+  bool operator<(const World& other) const { return key() < other.key(); }
+};
+struct Run {
+  World world;
+  std::array<content::WebContents, kTabs> pages;
+  std::array<Browser, kStrips> browsers;
+  DesktopHostCore core;
+  explicit Run(const World& from) : world(from) {
+    core.foreign.insert(&browsers[kForeign]);
+    for (int tab = 0; tab < kTabs; ++tab) {
+      pages[tab].active = world.active[tab];
+      if (world.shown[tab] >= 0) pages[tab].shown = world.shown[tab] == 1;
+    }
+  }
+  int strip_of(int tab) const {
+    for (int strip = 0; strip < kStrips; ++strip)
+      if (std::ranges::count(world.strips[strip], tab)) return strip;
+    return -1;
+  }
+  content::WebContents* page(int tab) { return tab < 0 ? nullptr : &pages[tab]; }
+  void select(int strip, Change::Type type, int next) {
+    const int left = std::exchange(world.selected[strip], next);
+    if (left != next && !world.strips[strip].empty()) {
+      if (left >= 0) Mark::SetIsActiveTab(page(left), false);
+      if (next >= 0) Mark::SetIsActiveTab(page(next), true);
+    }
+    core.KeepActiveOnlyWhileShown(&browsers[strip], Change{type}, {page(left), page(next)});
+  }
+  void hide(int strip) {
+    const int tab = std::exchange(world.on_screen[strip], -1);
+    if (tab < 0) return;
+    pages[tab].shown = false;
+    Mark::SetIsActiveTab(page(tab), false);
+  }
+  void insert(int tab, int strip, bool in_front) {
+    world.strips[strip].push_back(tab);
+    select(strip, Change::kInserted, in_front || world.selected[strip] < 0 ? tab : world.selected[strip]);
+  }
+  void take_out(int tab) {
+    const int strip = strip_of(tab);
+    auto& tabs = world.strips[strip];
+    const int at = std::ranges::find(tabs, tab) - tabs.begin();
+    tabs.erase(tabs.begin() + at);
+    const int next = world.selected[strip] != tab ? world.selected[strip] : tabs.empty() ? -1 : tabs[std::min<int>(at, tabs.size() - 1)];
+    select(strip, Change::kRemoved, next);
+  }
+  void move(int tab, int to) {
+    const int from = strip_of(tab);
+    if (world.on_screen[from] == tab) hide(from);
+    take_out(tab);
+    insert(tab, to, false);
+  }
+  void show(int tab, int strip, bool refused) {
+    const auto settle = core.SettleActiveOnceShown();
+    if (strip_of(tab) != strip) move(tab, strip);
+    if (world.selected[strip] != tab) select(strip, Change::kSelectionOnly, tab);
+    if (refused) return;
+    if (world.on_screen[strip] != tab) hide(strip);
+    world.on_screen[strip] = tab;
+    Mark::SetIsActiveTab(page(tab), true);
+    pages[tab].shown = true;
+  }
+  void replace(int tab) {
+    const int strip = strip_of(tab);
+    content::WebContents fresh, *old = page(tab);
+    if (world.selected[strip] == tab) {
+      Mark::SetIsActiveTab(old, false);
+      Mark::SetIsActiveTab(&fresh, true);
+      core.KeepActiveOnlyWhileShown(&browsers[strip], Change{Change::kReplaced}, {old, &fresh});
+    }
+    else if (world.on_screen[strip] == tab) Mark::SetIsActiveTab(&fresh, true);
+    fresh.shown = old->shown;
+    *old = fresh;
+  }
+};
+int main() {
+  std::set<World> seen{World{}};
+  std::queue<World> open;
+  open.push(World{});
+  bool left_behind = false;
+  while (!open.empty()) {
+    const World from = open.front();
+    open.pop();
+    for (int tab = 0; tab < kTabs; ++tab) {
+      for (int action = 0; action < 18; ++action) {
+        Run run(from);
+        const int strip = run.strip_of(tab), to = action % 3;
+        if ((action < 6) != (strip < 0)) continue;
+        if (action < 6) {
+          if (from.shown[tab] >= 0) continue;
+          run.insert(tab, to, action / 3);
+        } else if (action < 12) {
+          if (to == kForeign || strip == kForeign) continue;
+          run.show(tab, to, action >= 9);
+          assert(run.pages[tab].visits <= 1 + (strip != to));
+          if (strip == to && action < 9) assert(run.pages[tab].visits == !from.active[tab]);
+        } else if (action < 15) {
+          if (to == kForeign || to == strip) continue;
+          run.move(tab, to);
+        } else if (action == 15) {
+          if (strip == kForeign || from.on_screen[strip] != tab || from.selected[strip] != tab || from.strips[1 - strip].empty()) continue;
+          run.take_out(tab);
+          run.insert(tab, 1 - strip, false);
+          assert(!run.pages[tab].active);
+          continue;
+        } else if (action == 16) {
+          run.replace(tab);
+        } else {
+          run.take_out(tab);
+          if (from.on_screen[strip] == tab) run.hide(strip);
+          run.world.shown[tab] = 2;
+          run.pages[tab].active = false;
+          run.pages[tab].shown.reset();
+        }
+        for (int each = 0; each < kTabs; ++each) {
+          if (run.world.shown[each] != 2) run.world.shown[each] = run.pages[each].shown ? *run.pages[each].shown : -1;
+          run.world.active[each] = run.pages[each].active;
+          const int at = run.strip_of(each);
+          const bool on_screen = at >= 0 && run.world.on_screen[at] == each;
+          assert(run.pages[each].active == (at == kForeign ? run.world.selected[at] == each : on_screen));
+          left_behind |= action == 17 && at >= 0 && run.world.selected[at] == each && from.selected[at] != each && !on_screen;
+        }
+        assert(run.core.unsettled_.empty() && !run.core.showing_tab_);
+        if (seen.insert(run.world).second) open.push(run.world);
+      }
+    }
+  }
+  assert(left_behind && seen.size() > 2000);
+}
+""")
+
+    def test_both_hosts_settle_the_active_tab_before_any_early_return(self):
+        for host, signature in ((LINUX / 'ac_linux_app_host.cc', 'void OnTabStripModelChanged('),
+                                (WIN / 'host.cc', 'void Host::OnTabStripModelChanged(')):
+            text = host.read_text()
+            body = text[text.index(signature):]
+            settle = body.index('core_.KeepActiveOnlyWhileShown(browser, change, selection);')
+            not_hosted = body.index('if (!browser) {')
+            self.assertLess(body.index('return;', not_hosted), settle, host.name)
+            hosted = re.search(r'\n *return;\n *}\n', body[not_hosted:]).end() + not_hosted
+            self.assertEqual(body[hosted:settle].strip(), '', host.name)
+            self.assertLess(settle, body.index('core_.creating_tab() || core_.moving_tab()'), host.name)
+
+    def test_both_hosts_settle_a_shown_tab_after_its_strip_changes(self):
+        for host, signature, first_change in (
+                (LINUX / 'ac_linux_app_host.cc', 'base::DictValue ShowTab(', 'model->ActivateTabAt(index);'),
+                (WIN / 'host.cc', 'base::DictValue Host::ShowTab(', 'MoveTab(contents, browser, page)')):
+            text = host.read_text()
+            body = text[text.index(signature):]
+            settle = body.index('const base::ScopedClosureRunner settle = core_.SettleActiveOnceShown();')
+            self.assertLess(settle, body.index(first_change), host.name)
+            self.assertLess(settle, body.index('SetIsActiveTab(contents, true);'), host.name)
 
     def test_web_modals_follow_the_live_host_before_navigation_commits(self):
         source = (REPO / 'engine/chromium/src/chrome/browser/ardia/ac_page_commands.cc').read_text()

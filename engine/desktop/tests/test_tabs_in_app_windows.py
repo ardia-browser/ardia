@@ -136,6 +136,7 @@ struct DesktopHostCore {
   }
   bool creating_tab() const { return false; }
   bool moving_tab() const { return false; }
+  void KeepActiveOnlyWhileShown(Browser*, const TabStripModelChange&, const TabStripSelectionChange&) {}
   bool HandleBrowserCreated(BrowserWindowInterface*, TabStripModelObserver*);
   void ReleaseTabsInApp(TabStripModel*, base::RepeatingCallback<void(content::WebContents*, const std::string&)>);
   void HandleTabRemoved(Browser*, const TabStripModelChange::Remove&, base::RepeatingCallback<void(Browser*, const std::string&)>);

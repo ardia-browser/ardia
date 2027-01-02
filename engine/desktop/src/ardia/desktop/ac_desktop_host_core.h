@@ -15,6 +15,7 @@
 #include "ardia/desktop/ac_desktop_tab_observer.h"
 #include "base/auto_reset.h"
 #include "base/functional/callback.h"
+#include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
@@ -206,6 +207,10 @@ class DesktopHostCore {
   bool HandleBrowserCreated(BrowserWindowInterface* browser,
                             TabStripModelObserver* observer);
   void HandleBrowserClosed(BrowserWindowInterface* browser);
+  void KeepActiveOnlyWhileShown(Browser* browser,
+                                const TabStripModelChange& change,
+                                const TabStripSelectionChange& selection);
+  base::ScopedClosureRunner SettleActiveOnceShown();
   void ReleaseTabsInApp(
       TabStripModel* model,
       base::RepeatingCallback<void(content::WebContents*, const std::string&)>
@@ -228,6 +233,8 @@ class DesktopHostCore {
   }
 
  private:
+  void SettleActive(content::WebContents* contents);
+
   std::map<std::string, raw_ptr<content::WebContents>> tabs_;
   std::map<int, DesktopOffer> offers_;
   DesktopPageAreas page_areas_;
@@ -237,6 +244,8 @@ class DesktopHostCore {
   bool creating_browser_ = false;
   bool creating_tab_ = false;
   bool moving_tab_ = false;
+  bool showing_tab_ = false;
+  std::vector<base::WeakPtr<content::WebContents>> unsettled_;
   raw_ptr<content::WebContents> closing_tab_by_host_ = nullptr;
   base::WeakPtrFactory<DesktopHostCore> weak_factory_{this};
 };

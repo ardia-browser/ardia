@@ -1,5 +1,5 @@
-use crate::common::{World, check_invariants};
-use state::actions::Action;
+use crate::common::{World, check_invariants, lost_for_good, reloaded};
+use state::actions::{Action, same_address};
 use state::ids::SplitId;
 use state::model::{Orientation, TabPin};
 use state::{TabId, WindowId};
@@ -296,4 +296,109 @@ fn a_split_that_ends_keeps_its_page_and_the_one_its_tab_shows_in_the_list() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+fn after_split(other: &str, third: bool) -> (World, TabId, TabId) {
+    let mut w = World::new();
+    w.set_setting("shareTabsAcrossWindows", true);
+    let one = w.open();
+    let tab = w.open_tab(&one, OWN);
+    w.set_pin(&tab, Some(TabPin::TILE));
+    let two = w.open();
+    let copy = rows_of(&w, &two, tab.as_str()).remove(0);
+    if third {
+        w.open();
+    }
+    let beside = w.open_tab(&one, OTHER);
+    w.act(Action::SplitTabs {
+        tabs: vec![tab.clone(), beside],
+        orientation: Orientation::Horizontal,
+    });
+    w.set_pin(&copy, None);
+    w.act(Action::ActivateTab { tab: copy.clone() });
+    let split = w.state.split_of(tab.as_str()).unwrap().id.clone();
+    w.act(Action::Unsplit { split });
+    w.act(Action::SleepTabs {
+        tabs: vec![tab.clone()],
+    });
+    w.report_url(&copy, other);
+
+    assert_eq!(w.state.tabs[&tab].url, OWN);
+    assert_eq!(w.state.tabs[&copy].url, other);
+    assert_eq!(w.state.tabs[&tab].pin_key(), w.state.tabs[&copy].pin_key());
+    (w, tab, copy)
+}
+
+fn pin_actions(id: &TabId) -> [Action; 4] {
+    let tabs = vec![id.clone()];
+    [
+        Action::SetPin {
+            tab: id.clone(),
+            pin: Some(TabPin::TILE),
+        },
+        Action::PinTabs {
+            tabs: tabs.clone(),
+            pin: Some(TabPin::Row),
+        },
+        Action::DropPinnedRows {
+            tabs: tabs.clone(),
+            before: None,
+        },
+        Action::GroupTabs {
+            tabs,
+            name: "Docs".into(),
+            pinned: true,
+        },
+    ]
+}
+
+#[test]
+fn repinning_after_a_split_keeps_both_pages() {
+    for other in [
+        AWAY,
+        OTHER,
+        OWN,
+        "https://own.test",
+        "https://own.test/#notes",
+        "https://own.test/?q=2",
+    ] {
+        for third in [false, true] {
+            let (mut w, tab, copy) = after_split(other, third);
+            let before = w.state.clone();
+            for (id, displaced) in [(&tab, &copy), (&copy, &tab)] {
+                let kept = &before.tabs[id].url;
+                let left = &before.tabs[displaced];
+                for action in pin_actions(id) {
+                    let case = format!("{action:?}, {other}, third: {third}");
+                    w.state = before.clone();
+                    w.act(action.clone());
+                    check_invariants(&w.state);
+                    assert_eq!(&w.state.tabs[id].url, kept, "{case}");
+                    let lost = lost_for_good(&before, &action, &w.state, w.now);
+                    assert!(lost.is_empty(), "{lost:?} lost by {case}");
+                    if same_address(kept, &left.url) {
+                        assert!(w.state.closed.tabs.is_empty(), "{case}");
+                        continue;
+                    }
+                    assert_eq!(w.state.closed.tabs.len(), 1, "{case}");
+                    let entry = &w.state.closed.tabs[0];
+                    assert_eq!(entry.tab.url, left.url, "{case}");
+                    assert_eq!(entry.tab_id.as_ref(), Some(displaced), "{case}");
+                    let restore = Action::RestoreClosed {
+                        id: entry.id.clone(),
+                        window: None,
+                    };
+                    w.state = reloaded(&w.state, w.now);
+                    w.act(restore);
+                    check_invariants(&w.state);
+                    assert_eq!(&w.state.tabs[id].url, kept, "{case}");
+                    assert!(w.state.in_pinned_container(id.as_str()), "{case}");
+                    let back = w.state.active_tab(left.window_id.as_str()).expect(&case);
+                    assert_eq!(back.url, left.url, "{case}");
+                    assert_eq!(back.history_key(), left.history_key(), "{case}");
+                    assert!(!w.state.in_pinned_container(back.id.as_str()), "{case}");
+                }
+            }
+        }
+    }
 }

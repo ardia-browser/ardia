@@ -5,6 +5,7 @@ use gpui::{AppContext as _, TestAppContext};
 use super::support::{Browser, FRAME, SteppedClock};
 use crate::media::mini_player::now_ms;
 use crate::media::session::NowPlaying;
+use crate::window::page_overlays::PageOverlay;
 
 const TABS: usize = 120;
 const FRAMES: usize = 12;
@@ -234,6 +235,43 @@ fn a_loading_page_fills_its_address_field_without_redrawing_any_pane(cx: &mut Te
         0,
         "a load fill frame splices the browser window around it instead of rendering it"
     );
+}
+
+#[gpui::test]
+fn page_overlays_wait_undrawn_and_fade_without_redrawing_a_pane(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    let panes = |cx: &mut TestAppContext| browser.update(cx, |v, _, cx| v.pane_render_counts(cx));
+    let draws = |cx: &mut TestAppContext, frames| {
+        let (roots, before) = (root_renders(&browser, cx), panes(cx));
+        (0..frames).for_each(|_| step(&browser, cx, FRAME));
+        assert_eq!(panes(cx), before, "a pane was redrawn");
+        root_renders(&browser, cx) - roots
+    };
+    let show = |cx: &mut TestAppContext, link: Option<&str>, connected, frames| {
+        let host = &browser.host;
+        host.stage(|s| s.program_control.get_or_insert_default().connected = connected);
+        let overlay = PageOverlay {
+            status: link.map(Into::into),
+            ..Default::default()
+        };
+        host.set_page_overlay(browser.active(), overlay);
+        (0..frames).for_each(|_| step(&browser, cx, FRAME));
+    };
+    let link = Some("https://a.test/");
+    for (overlay, link, wait) in [("status-bubble", link, 10), ("control-pill", None, 175)] {
+        show(cx, link, true, SETTLE_FRAMES);
+        show(cx, None, false, 1);
+        assert_eq!(draws(cx, wait), 0, "{overlay} draws while it waits");
+        assert!(draws(cx, SETTLE_FRAMES) > 5, "{overlay} never fades");
+        assert!(browser.bounds(cx, overlay).is_none(), "{overlay} stays");
+    }
+    show(cx, link, false, SETTLE_FRAMES);
+    show(cx, None, false, 5);
+    show(cx, link, false, 1);
+    assert_eq!(draws(cx, 10), 0, "the old deadline still draws");
+    show(cx, None, false, SETTLE_FRAMES);
+    assert!(browser.bounds(cx, "status-bubble").is_none());
 }
 
 #[gpui::test]

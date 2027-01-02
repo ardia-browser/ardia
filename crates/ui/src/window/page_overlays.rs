@@ -676,9 +676,7 @@ impl StatusPresence {
             }
             None => {}
         }
-        self.hide_at.is_some()
-            || appear.running(now)
-            || (self.text.is_some() && appear.target() == 0.0)
+        appear.running(now) || (self.text.is_some() && appear.target() == 0.0)
     }
 
     fn opacity(&self, now: Instant) -> f32 {
@@ -812,10 +810,7 @@ impl ControlPresence {
             shown.connected = control.connected;
             shown.hidden = control.hidden;
         }
-        self.hide_at.is_some()
-            || appear.running(now)
-            || self.hide_button.running(now)
-            || (!self.live && self.shown.is_some())
+        appear.running(now) || self.hide_button.running(now) || (!self.live && self.shown.is_some())
     }
 
     fn dismissed(&mut self, now: Instant) {
@@ -881,6 +876,13 @@ impl PaneOverlays {
             .control
             .sync(&input.control, input.loading.reduce_motion, now);
         status || loading || control
+    }
+
+    pub fn hides_at(&self) -> Option<Instant> {
+        [self.status.hide_at, self.control.hide_at]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     pub fn first_time_over_empty_card(&mut self, tab: &TabId) -> bool {
@@ -2185,10 +2187,14 @@ mod tests {
         assert!(status.sync(None, Some("https://a.test/"), false, start));
         assert_eq!(status.opacity(start + STATUS_SHOW), 1.0);
         let gone = start + Duration::from_secs(1);
-        assert!(status.sync(None, None, false, gone));
-        assert_eq!(status.opacity(gone), 1.0);
         let fading = gone + STATUS_HIDE_DEBOUNCE;
-        status.sync(None, None, false, fading);
+        assert!(
+            !status.sync(None, None, false, gone),
+            "waiting draws nothing"
+        );
+        assert_eq!(status.hide_at, Some(fading));
+        assert_eq!(status.opacity(gone), 1.0);
+        assert!(status.sync(None, None, false, fading));
         assert!(status.opacity(fading + STATUS_HIDE / 2) < 1.0);
         let done = fading + STATUS_HIDE;
         status.sync(None, None, false, done);

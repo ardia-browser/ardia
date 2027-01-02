@@ -117,6 +117,7 @@ pub const PAGE_FOCUS_RESTORE_WINDOW: Duration = Duration::from_secs(1);
 pub const PAGE_FOCUS_RETRY: Duration = Duration::from_millis(50);
 const PAGE_DRAW_POLL: Duration = Duration::from_millis(16);
 const UNCOVER_POLL: Duration = Duration::from_millis(100);
+const COALESCED_TIMER_TIMEOUT: Duration = Duration::from_millis(100);
 const FULL_SCREEN_RESTORE_POLL: Duration = Duration::from_millis(250);
 const VIEWPORT_PROMPT_ROOM: f32 = 480.0;
 
@@ -199,6 +200,7 @@ pub struct BrowserWindowView {
     new_tab_linger: crate::window::new_tab_linger::NewTabLinger,
     ntp_reveal: crate::window::ntp_reveal::NtpReveal,
     glow_end_task: Option<(Instant, Task<()>)>,
+    overlay_hide_task: Option<(Instant, Task<()>)>,
     page_focus: Option<PageFocusWait>,
     commit_refocus_after_menu: Vec<TabId>,
     commit_refocus_in_flight: Vec<TabId>,
@@ -454,6 +456,7 @@ impl BrowserWindowView {
             cx.on_release(|this, cx| this.release(cx)),
             cx.on_focus_lost(window, Self::take_back_lost_focus),
             cx.observe_self(|this, cx| {
+                this.thumbnail_visible.set(false);
                 this.sidebar_pane.redraw_keeping_parts(cx);
                 this.strip_pane.redraw_keeping_parts(cx);
                 this.card_pane.redraw_keeping_parts(cx);
@@ -638,6 +641,7 @@ impl BrowserWindowView {
             new_tab_linger: Default::default(),
             ntp_reveal: Default::default(),
             glow_end_task: None,
+            overlay_hide_task: None,
             page_focus: None,
             commit_refocus_after_menu: Vec::new(),
             commit_refocus_in_flight: Vec::new(),
@@ -3806,6 +3810,28 @@ impl BrowserWindowView {
         self.glow_end_task = Some((ends_at, task));
     }
 
+    fn follow_overlay_hide(&mut self, cx: &mut Context<Self>) {
+        let hides_at = self.overlays.hides_at();
+        if self.overlay_hide_task.as_ref().map(|(at, _)| *at) == hides_at {
+            return;
+        }
+        self.overlay_hide_task = hides_at.map(|at| {
+            let task = cx.spawn(async move |this, cx| {
+                while motion_clock::now() < at {
+                    let left = at.saturating_duration_since(motion_clock::now());
+                    let loose = left >= COALESCED_TIMER_TIMEOUT;
+                    let step = if loose { left * 7 / 8 } else { left };
+                    cx.background_executor().timer(step).await;
+                }
+                let _ = this.update(cx, |view, cx| {
+                    view.overlay_hide_task = None;
+                    view.root_draw.update(cx, |_, cx| cx.notify());
+                });
+            });
+            (at, task)
+        });
+    }
+
     fn follow_new_tab_linger(&mut self, cx: &mut Context<Self>) {
         let active_tab = self.active_tab();
         if self
@@ -5310,7 +5336,6 @@ impl Render for BrowserWindowView {
         let _icons = crate::primitives::favicon::readers::begin(cx);
         #[cfg(test)]
         self.count_root_render();
-        self.thumbnail_visible.set(false);
         crate::sidebar::drag::note_frame();
         if !cx.has_active_drag() {
             crate::sidebar::drag::outside_drag_ended(&self.window_id);
@@ -5524,6 +5549,7 @@ impl BrowserWindowView {
             },
             now,
         );
+        self.follow_overlay_hide(cx);
         if let Some(tab) = active_id.as_ref() {
             let pane = self.active_pane(layout.page(), tab);
             self.swipe.note_pane(pane);
@@ -5588,7 +5614,6 @@ impl BrowserWindowView {
         } else if fading
             || toast_motion
             || swipe_motion
-            || overlay_motion
             || panel_motion.moving
             || share_moving
             || toolbar_moving
@@ -5597,8 +5622,10 @@ impl BrowserWindowView {
                 window.hold_interactive_motion();
             }
             window.request_animation_frame();
-        } else if dock_moving {
-            window.hold_interactive_motion();
+        } else if dock_moving || overlay_motion {
+            if dock_moving {
+                window.hold_interactive_motion();
+            }
             let root = self.root_draw.downgrade();
             window.on_next_frame(move |_, cx| {
                 let _ = root.update(cx, |_, cx| cx.notify());

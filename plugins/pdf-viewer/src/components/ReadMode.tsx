@@ -89,7 +89,12 @@ export function ReadMode(props: { doc: DocumentStore }) {
     return out;
   };
   return (
-    <ScrollView direction="vertical" class={`size-full bg-[${paper.ground}]`}>
+    <ScrollView
+      key="read-mode"
+      direction="vertical"
+      class={`size-full bg-[${paper.ground}]`}
+      onViewport={(event) => doc.noteShownHeight(event.viewportHeight)}
+    >
       <div class="flex flex-row justify-center w-full px-6 pt-20 pb-24">
         <div class="flex flex-col gap-4 w-full max-w-[680px]">
           {doc.info && doc.info.title ? <div class={`text-[${px(doc.readSize * 1.9)}] leading-tight font-bold text-[${paper.ink}]`}>{doc.info.title}</div> : null}

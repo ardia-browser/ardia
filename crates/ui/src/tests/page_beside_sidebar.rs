@@ -5,7 +5,7 @@ use state::settings::SettingsPatch;
 use state::{Action, TabId};
 use theme::RgbaColor;
 
-use super::support::{Browser, SteppedClock, handle_of, settle};
+use super::support::{Browser, FRAME, SteppedClock, handle_of, settle};
 use crate::host::UiHost;
 
 fn frameless(cx: &mut TestAppContext) -> Browser {
@@ -344,4 +344,198 @@ fn a_loading_placeholder_clips_the_progress_bar_at_the_page_corner(cx: &mut Test
                     })
         }));
     });
+}
+
+#[gpui::test]
+fn plugin_roots_clip_full_bleed_fills_to_the_exposed_page_corners(cx: &mut TestAppContext) {
+    use crate::chrome_slots::{self, Composition, Contribution, SlotId};
+    use gpui::{div, prelude::*};
+
+    let _clock = SteppedClock::start();
+    let browser = frameless(cx);
+    let fill = crate::primitives::theme_bridge::hsla(RgbaColor::hex(0x13579b));
+    for (slot, url) in [
+        (SlotId::ContentRoot, "file:///sample.pdf"),
+        (SlotId::NewTabRoot, "ardia://newtab"),
+        (SlotId::PageRoot, "ardia://plugin/reader/open"),
+    ] {
+        let tab = browser.new_tab(cx, url);
+        let key = if slot == SlotId::PageRoot {
+            "reader/open".to_owned()
+        } else {
+            tab.to_string()
+        };
+        let handle = cx.update(|cx| {
+            chrome_slots::register(
+                Contribution::new("reader", slot, Composition::Replace, move |_, _| {
+                    div().size_full().bg(fill).into_any_element()
+                })
+                .for_key(key),
+                cx,
+            )
+        });
+        for (side, address, expected) in [
+            ("left", "sidebar", [26., 0., 0., 26.]),
+            ("right", "toolbar", [0., 0., 26., 0.]),
+        ] {
+            browser.patch(
+                cx,
+                SettingsPatch::new()
+                    .set("roundedCorners", true)
+                    .set("sidebarSide", side)
+                    .set("addressBar", address),
+            );
+            settle(&browser, cx);
+            let page = browser.drawn(cx, "page");
+            browser.update(cx, |_, window, _| {
+                let scene = window.rendered_scene();
+                let scale = window.scale_factor();
+                let bounds = page.scale(scale);
+                assert!(
+                    scene.polychrome_sprites.iter().any(|sprite| {
+                        let r = sprite.corner_radii;
+                        sprite.bounds == bounds
+                            && [r.top_left, r.top_right, r.bottom_right, r.bottom_left]
+                                .map(|r| r.0 / scale)
+                                == expected
+                            && gpui::rounded_clip_group(scene, sprite.tile.texture_id)
+                                .and_then(|group| group.content.scene())
+                                .is_some_and(|clip| {
+                                    clip.quads.iter().any(|quad| {
+                                        quad.bounds == bounds
+                                            && quad.background.as_solid() == Some(fill)
+                                    })
+                                })
+                    }),
+                    "{slot:?} with the address bar in the {address}"
+                );
+            });
+        }
+        cx.update(|cx| assert!(handle.dispose(cx)));
+    }
+}
+
+#[gpui::test]
+fn a_viewport_takes_the_pane_corners_only_where_it_reaches_them(cx: &mut TestAppContext) {
+    use crate::chrome_slots::{self, Composition, Contribution, SlotId};
+    use crate::window::viewports::tab_viewport;
+    use gpui::{div, prelude::*, px};
+
+    let _clock = SteppedClock::start();
+    let browser = frameless(cx);
+    browser.patch(
+        cx,
+        SettingsPatch::new()
+            .set("roundedCorners", true)
+            .set("sidebarSide", "left")
+            .set("addressBar", "sidebar"),
+    );
+    let docked = browser.new_tab(cx, "https://docked.example/");
+    let host = browser.new_tab(cx, "https://host.example/");
+    mount(&browser, cx, &[&docked, &host]);
+    settle(&browser, cx);
+    for (name, insets, radius, expected) in [
+        ("edge to edge", [0., 0.], None, [26., 0., 0., 26.]),
+        ("inset", [40., 40.], Some(0.), [0., 0., 0., 0.]),
+        (
+            "inset with its own corners",
+            [40., 40.],
+            Some(8.),
+            [8., 8., 8., 8.],
+        ),
+        ("below a header", [40., 0.], Some(0.), [0., 0., 0., 26.]),
+    ] {
+        let shown = docked.clone();
+        let handle = cx.update(|cx| {
+            chrome_slots::register(
+                Contribution::new(
+                    "reader",
+                    SlotId::ContentRoot,
+                    Composition::Replace,
+                    move |_, _| {
+                        let page = tab_viewport(shown.clone());
+                        let page = match radius {
+                            Some(radius) => page.radius(radius),
+                            None => page,
+                        };
+                        div()
+                            .size_full()
+                            .pt(px(insets[0]))
+                            .pb(px(insets[1]))
+                            .px(px(insets[1]))
+                            .child(page)
+                            .into_any_element()
+                    },
+                )
+                .for_key(host.to_string()),
+                cx,
+            )
+        });
+        browser.redraw(cx);
+        for _ in 0..8 {
+            crate::tests::ambient_frames::step(&browser, cx, FRAME);
+        }
+        let report = browser.update(cx, |_, window, _| {
+            crate::window::viewports::report(window.window_handle().window_id())
+        });
+        assert_eq!(report.live, std::slice::from_ref(&docked), "{name}");
+        assert_eq!(page(&browser, cx, &docked), expected, "{name}");
+        cx.update(|cx| assert!(handle.dispose(cx)));
+        settle(&browser, cx);
+    }
+}
+
+#[gpui::test]
+fn a_mounted_viewport_gets_its_new_corners_without_another_reason_to_draw(cx: &mut TestAppContext) {
+    use crate::chrome_slots::{self, Composition, Contribution, SlotId};
+    use crate::window::viewports::tab_viewport;
+    use gpui::{div, prelude::*, px};
+
+    let _clock = SteppedClock::start();
+    let browser = frameless(cx);
+    browser.patch(
+        cx,
+        SettingsPatch::new()
+            .set("roundedCorners", true)
+            .set("sidebarSide", "left")
+            .set("addressBar", "sidebar"),
+    );
+    let docked = browser.new_tab(cx, "https://docked.example/");
+    let host = browser.new_tab(cx, "https://host.example/");
+    mount(&browser, cx, &[&docked, &host]);
+    let inset = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let (shown, drawn) = (docked.clone(), inset.clone());
+    let handle = cx.update(|cx| {
+        chrome_slots::register(
+            Contribution::new(
+                "reader",
+                SlotId::ContentRoot,
+                Composition::Replace,
+                move |_, _| {
+                    let inset = drawn.load(std::sync::atomic::Ordering::Relaxed);
+                    div()
+                        .size_full()
+                        .p(px(inset as f32))
+                        .child(tab_viewport(shown.clone()))
+                        .into_any_element()
+                },
+            )
+            .for_key(host.to_string()),
+            cx,
+        )
+    });
+    settle(&browser, cx);
+    for (width, expected) in [
+        (40, [0., 0., 0., 0.]),
+        (0, [26., 0., 0., 26.]),
+        (40, [0., 0., 0., 0.]),
+    ] {
+        inset.store(width, std::sync::atomic::Ordering::Relaxed);
+        browser.redraw(cx);
+        for _ in 0..8 {
+            crate::tests::ambient_frames::step(&browser, cx, FRAME);
+        }
+        assert_eq!(page(&browser, cx, &docked), expected, "inset by {width}");
+    }
+    cx.update(|cx| assert!(handle.dispose(cx)));
 }

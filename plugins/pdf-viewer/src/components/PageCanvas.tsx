@@ -241,8 +241,9 @@ export function PageCanvas(props: { doc: DocumentStore }) {
   const desk = PAPER[doc.paper].desk;
   return (
     <ScrollView
+      key="page-mode"
       direction="both"
-      class={`size-full bg-[${desk}]`}
+      class={`size-full ${desk}`}
       scrollTop={doc.target.top - base}
       scrollLeft={doc.target.left}
       scrollNonce={doc.target.nonce}

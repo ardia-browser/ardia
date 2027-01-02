@@ -1656,6 +1656,7 @@ pub fn shell_palette(p: &crate::look::Palette) -> shell::ThemePalette {
     let mut palette = shell::ThemePalette::empty();
     for (name, color) in [
         ("background", p.card),
+        ("window", p.theme_panel),
         ("surface", p.panel),
         ("surface-hover", p.row_hover),
         ("selected", p.row_selected),
@@ -1725,11 +1726,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn widget_selections_follow_the_host_palette() {
+    fn widget_colors_follow_the_host_palette() {
         let state = crate::mock::fresh_state();
         for appearance in [gpui::WindowAppearance::Dark, gpui::WindowAppearance::Light] {
             let p = crate::look::Look::new(&state, "missing", appearance).p;
             let palette = shell_palette(&p);
+            assert_eq!(palette.get("window"), Some(p.theme_panel));
+            assert_eq!(palette.get("window").unwrap().a, 1.0);
+            assert_eq!(palette.get("background"), Some(p.card));
             assert_eq!(palette.get("selection"), Some(p.selection));
             assert_eq!(palette.get("selected"), Some(p.row_selected));
             for name in shell::ThemePalette::TOKENS {

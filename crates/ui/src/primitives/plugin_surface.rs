@@ -11,8 +11,14 @@ use crate::scale::px;
 
 pub(crate) const HOST_BORDER: f32 = 1.0;
 
+#[derive(Clone, Copy)]
+struct Host {
+    corners: Corners<f32>,
+    pane: Option<Bounds<Pixels>>,
+}
+
 thread_local! {
-    static HOST_CORNERS: RefCell<Vec<Corners<f32>>> = const { RefCell::new(Vec::new()) };
+    static HOSTS: RefCell<Vec<Host>> = const { RefCell::new(Vec::new()) };
 }
 
 pub(crate) fn inner_radius(radius: f32) -> f32 {
@@ -38,7 +44,26 @@ pub(crate) fn bottom_corners(radius: f32) -> Corners<f32> {
 }
 
 pub(crate) fn current_host_corners() -> Option<Corners<f32>> {
-    HOST_CORNERS.with_borrow(|stack| stack.last().copied())
+    HOSTS.with_borrow(|stack| stack.last().map(|host| host.corners))
+}
+
+pub(crate) fn reached_pane_corners(inner: Bounds<Pixels>) -> Option<Corners<bool>> {
+    let pane = HOSTS.with_borrow(|stack| stack.last().and_then(|host| host.pane))?;
+    let near = |a: Pixels, b: Pixels| f32::from(a - b).abs() <= 0.5;
+    let (left, right) = (
+        near(inner.left(), pane.left()),
+        near(inner.right(), pane.right()),
+    );
+    let (top, bottom) = (
+        near(inner.top(), pane.top()),
+        near(inner.bottom(), pane.bottom()),
+    );
+    Some(Corners {
+        top_left: top && left,
+        top_right: top && right,
+        bottom_right: bottom && right,
+        bottom_left: bottom && left,
+    })
 }
 
 pub(crate) fn merge_corners(
@@ -65,12 +90,12 @@ pub(crate) fn merge_corners(
     }
 }
 
-fn with_host_corners<R>(corners: Corners<f32>, run: impl FnOnce() -> R) -> R {
-    HOST_CORNERS.with_borrow_mut(|stack| stack.push(corners));
+fn with_host<R>(host: Host, run: impl FnOnce() -> R) -> R {
+    HOSTS.with_borrow_mut(|stack| stack.push(host));
     struct Pop;
     impl Drop for Pop {
         fn drop(&mut self) {
-            HOST_CORNERS.with_borrow_mut(|stack| {
+            HOSTS.with_borrow_mut(|stack| {
                 stack.pop();
             });
         }
@@ -82,6 +107,16 @@ fn with_host_corners<R>(corners: Corners<f32>, run: impl FnOnce() -> R) -> R {
 struct RoundedClipFrame {
     corners: Corners<f32>,
     child: AnyElement,
+    is_pane: bool,
+}
+
+impl RoundedClipFrame {
+    fn host(&self, bounds: Option<Bounds<Pixels>>) -> Host {
+        Host {
+            corners: self.corners,
+            pane: bounds.filter(|_| self.is_pane),
+        }
+    }
 }
 
 impl Element for RoundedClipFrame {
@@ -95,7 +130,7 @@ impl Element for RoundedClipFrame {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        let layout = with_host_corners(self.corners, || self.child.request_layout(window, cx));
+        let layout = with_host(self.host(None), || self.child.request_layout(window, cx));
         (layout, ())
     }
 
@@ -108,7 +143,7 @@ impl Element for RoundedClipFrame {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        with_host_corners(self.corners, || {
+        with_host(self.host(Some(bounds)), || {
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
                 self.child.prepaint(window, cx);
             });
@@ -126,7 +161,7 @@ impl Element for RoundedClipFrame {
         cx: &mut App,
     ) {
         let radii = self.corners.map(|r| px(*r));
-        with_host_corners(self.corners, || {
+        with_host(self.host(Some(bounds)), || {
             window.with_rounded_clip(bounds, radii, |window| {
                 self.child.paint(window, cx);
             });
@@ -135,6 +170,14 @@ impl Element for RoundedClipFrame {
 }
 
 pub(crate) fn rounded_clip_frame(corners: Corners<f32>, child: AnyElement) -> AnyElement {
+    clip_frame(corners, child, false)
+}
+
+pub(crate) fn pane_clip_frame(corners: Corners<f32>, child: AnyElement) -> AnyElement {
+    clip_frame(corners, child, true)
+}
+
+fn clip_frame(corners: Corners<f32>, child: AnyElement, is_pane: bool) -> AnyElement {
     let wrapped = div()
         .size_full()
         .min_h_0()
@@ -149,6 +192,7 @@ pub(crate) fn rounded_clip_frame(corners: Corners<f32>, child: AnyElement) -> An
     RoundedClipFrame {
         corners,
         child: wrapped,
+        is_pane,
     }
     .into_any_element()
 }

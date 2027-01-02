@@ -4,6 +4,7 @@ import type { Point, Rect, Size } from "./layout.ts";
 export type Tool = "select" | "highlight" | "underline" | "strikeout" | "note" | "ink" | "text" | "signature" | "redact";
 export type MarkupTool = "highlight" | "underline" | "strikeout" | "squiggly" | "redact";
 export type Paper = "light" | "sepia" | "dark";
+export type PageColor = "theme" | Paper;
 export type Mode = "page" | "read";
 export type ZoomMode = "auto" | "fitWidth" | "fitPage" | "custom";
 export type RowSetting = 1 | 2 | 4 | 8 | "auto";
@@ -64,7 +65,7 @@ export type Viewport = { width: number; height: number; scale: number };
 export type ScrollTarget = { top: number; left: number; nonce: number };
 
 export type Prefs = {
-  paper: Paper;
+  paper: PageColor;
   perRow: RowSetting;
   zoomMode: ZoomMode;
   readPaper: Paper;

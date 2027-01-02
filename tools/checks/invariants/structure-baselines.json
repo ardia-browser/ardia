@@ -366,7 +366,7 @@
     "productionLines": 1440
   },
   "crates/shell/src/style.rs": {
-    "productionLines": 1221
+    "productionLines": 1137
   },
   "crates/shell/src/ui_runtime.rs": {
     "productionLines": 779

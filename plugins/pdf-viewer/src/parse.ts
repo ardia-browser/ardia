@@ -1,4 +1,4 @@
-import type { Annot, Attachment, DocInfo, EditResult, FieldKind, FindMatch, FlowBlock, FormField, Layer, Link, OutlineItem, Paper, Point, Rect, Size, Thumb } from "./types.ts";
+import type { Annot, Attachment, DocInfo, EditResult, FieldKind, FindMatch, FlowBlock, FormField, Layer, Link, OutlineItem, PageColor, Point, Rect, Size, Thumb } from "./types.ts";
 
 type Bag = Record<string, unknown>;
 
@@ -29,12 +29,13 @@ export function parsePoint(value: unknown): Point | null {
   return { x: raw.x, y: raw.y };
 }
 
-export function engineTheme(paper: Paper): string {
-  return paper === "light" ? "paper" : paper;
+export function engineTheme(paper: PageColor): string {
+  return paper === "theme" || paper === "light" ? "paper" : paper;
 }
 
-export function sameTheme(engine: unknown, paper: Paper): boolean {
-  return engine === paper || engine === engineTheme(paper);
+export function sameTheme(engine: unknown, paper: PageColor): boolean {
+  const expected = engineTheme(paper);
+  return engine === expected || (engine === "light" && expected === "paper");
 }
 
 const channel = (value: unknown): number => {

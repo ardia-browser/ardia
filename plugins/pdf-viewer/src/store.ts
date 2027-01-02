@@ -41,6 +41,7 @@ import type {
   Mode,
   Notice,
   OutlineItem,
+  PageColor,
   Paper,
   Point,
   Prefs,
@@ -87,7 +88,7 @@ export type Services = {
 };
 
 export const DEFAULT_PREFS: Prefs = {
-  paper: "light",
+  paper: "theme",
   perRow: 1,
   zoomMode: "auto",
   readPaper: "light",
@@ -158,6 +159,7 @@ export class DocumentStore {
   sizes: Size[] = [];
   docId: string | null = null;
   viewport: Viewport = { width: 0, height: 0, scale: 2 };
+  shownHeight = 0;
   inset = TOP_INSET;
   scroll: Point = { x: 0, y: 0 };
   scrollBase = 0;
@@ -168,7 +170,7 @@ export class DocumentStore {
   cover: boolean;
   r2l: boolean;
   page = 0;
-  paper: Paper;
+  paper: PageColor;
   tiles = new Map<string, Tile>();
   thumbs = new Map<number, Thumb>();
   plan: Plan | null = null;
@@ -533,6 +535,7 @@ export class DocumentStore {
     const resized = width !== this.viewport.width || height !== this.viewport.height || scale !== this.viewport.scale;
     const first = this.viewport.width === 0 && width > 0;
     this.viewport = { width, height, scale };
+    this.shownHeight = height;
     this.scroll = { x: Math.max(0, event.scrollLeft), y: Math.max(0, event.scrollTop) + this.scrollBase - this.inset };
     if (this.status !== "ready") return;
     if (first) {
@@ -549,6 +552,13 @@ export class DocumentStore {
     this.keepWindow();
     this.updatePage();
     this.schedulePlan();
+    this.changed();
+  }
+
+  noteShownHeight(height: number): void {
+    const shown = Math.max(0, height);
+    if (shown === this.shownHeight) return;
+    this.shownHeight = shown;
     this.changed();
   }
 
@@ -796,7 +806,7 @@ export class DocumentStore {
       pages.map(async (page) => {
         try {
           const thumb = parseThumb(await this.services.engine.request("renderThumbnail", { docId, page, maxPx: THUMB_WIDTH, theme: engineTheme(paper) }));
-          if (docId === this.docId && paper === this.paper && thumb) {
+          if (docId === this.docId && engineTheme(paper) === engineTheme(this.paper) && thumb) {
             this.thumbs.set(page, thumb);
             this.changed();
           }
@@ -809,12 +819,15 @@ export class DocumentStore {
     );
   }
 
-  setPaper(paper: Paper): void {
+  setPaper(paper: PageColor): void {
     if (paper === this.paper) return;
+    const redraw = engineTheme(paper) !== engineTheme(this.paper);
     this.paper = paper;
-    this.clearRenders();
+    if (redraw) {
+      this.clearRenders();
+      this.schedulePlan();
+    }
     this.registry.savePrefs({ paper });
-    this.schedulePlan();
     this.changed();
   }
 
@@ -1743,7 +1756,7 @@ export function mergePrefs(stored: unknown): Prefs {
   const rows: RowSetting[] = [1, 2, 4, 8, "auto"];
   const modes: ZoomMode[] = ["auto", "fitWidth", "fitPage"];
   return {
-    paper: papers.includes(raw.paper as Paper) ? (raw.paper as Paper) : DEFAULT_PREFS.paper,
+    paper: raw.paper === "theme" || papers.includes(raw.paper as Paper) ? (raw.paper as PageColor) : DEFAULT_PREFS.paper,
     perRow: rows.includes(raw.perRow as RowSetting) ? (raw.perRow as RowSetting) : DEFAULT_PREFS.perRow,
     zoomMode: modes.includes(raw.zoomMode as ZoomMode) ? (raw.zoomMode as ZoomMode) : DEFAULT_PREFS.zoomMode,
     readPaper: papers.includes(raw.readPaper as Paper) ? (raw.readPaper as Paper) : DEFAULT_PREFS.readPaper,

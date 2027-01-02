@@ -490,8 +490,14 @@ fn incognito_heading(c: &Chrome, bar: Rect) -> AnyElement {
         .into_any_element()
 }
 
-pub fn new_tab_page(c: &Chrome, page: Rect, tab: &Tab, panel: Option<&CommandPanel>) -> AnyElement {
-    crate::chrome_slots::compose(
+pub fn new_tab_page(
+    c: &Chrome,
+    pane: Rect,
+    tab: &Tab,
+    panel: Option<&CommandPanel>,
+    in_viewport: bool,
+) -> AnyElement {
+    crate::chrome_slots::compose_covered(
         crate::chrome_slots::SlotId::NewTabRoot,
         c.window.id.as_str(),
         Some(tab.id.as_str()),
@@ -499,9 +505,19 @@ pub fn new_tab_page(c: &Chrome, page: Rect, tab: &Tab, panel: Option<&CommandPan
             if crate::window::page_overlays::shows_empty_card(c.state, tab) {
                 div().size_full().into_any_element()
             } else {
-                stock_new_tab_page(c, page, tab, panel)
+                stock_new_tab_page(c, Rect::new(0.0, 0.0, pane.w, pane.h), tab, panel)
             }
         },
+        Some(&|element| {
+            if in_viewport {
+                element
+            } else {
+                crate::primitives::plugin_surface::pane_clip_frame(
+                    c.layout.corners_under_toolbar(pane),
+                    element,
+                )
+            }
+        }),
     )
 }
 

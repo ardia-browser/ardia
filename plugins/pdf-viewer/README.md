@@ -11,6 +11,7 @@ offline engine and drawn with Ardia's GPUI widgets.
   redaction, signatures, form filling and page operations, with undo and redo.
 - Find with case, whole word and pattern options; outline (or a generated one), notes, layers,
   attachments and document info in the sidebar.
+- Under **More → Page color**, Theme surrounds normal paper with the window’s color. It’s the default for new preferences. Paper, Sepia and Dark keep their own backgrounds.
 - Read Mode reflows the text into a reading column with Paper, Sepia and Dark looks.
 - `ardia://plugin/pdf-viewer/open` is an empty workspace with **Open PDF…**.
 

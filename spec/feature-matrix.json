@@ -268,6 +268,15 @@
         "op:profile.unloadIdleProfile"
       ]
     },
+    "split-selected-tabs": {
+      "title": "Open selected sidebar tabs in Split View",
+      "core": "state, ui",
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-windowing-and-splits",
+      "android": "desktop-only:desktop-windowing-and-splits"
+    },
     "tab-groups-and-tidy": {
       "title": "Tab groups and Tidy Tabs",
       "core": "mobile-store",

@@ -2,11 +2,8 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { extname, join } from "node:path";
 import { test } from "node:test";
-import { read, root } from "../../../scripts/lib/gpui-source.mjs";
+import { root } from "../../../scripts/lib/gpui-source.mjs";
 
-const PATCH_NAME = "chromium-web-request-auth-headers.patch";
-const HELPERS_PATH = "extensions/browser/api/web_request/web_request_api_helpers.cc";
-const UNITTEST_PATH = "chrome/browser/extensions/api/web_request/web_request_api_unittest.cc";
 const ENGINE_SOURCE_ROOTS = [
   "engine/chromium/src",
   "engine/core/src",
@@ -417,57 +414,6 @@ function findUnguardedResponseHeaderDerefs(source, label) {
   }
   return violations;
 }
-
-function parsePatchFiles(text) {
-  const files = new Map();
-  let current = null;
-  let hunk = null;
-  for (const line of text.split("\n")) {
-    if (line.startsWith("+++ b/")) {
-      current = [];
-      hunk = null;
-      files.set(line.slice(6), current);
-    } else if (line.startsWith("@@ ") && current) {
-      hunk = { header: line, added: [], all: [] };
-      current.push(hunk);
-    } else if (hunk) {
-      hunk.all.push(line);
-      if (line.startsWith("+") && !line.startsWith("+++ ")) {
-        hunk.added.push(line.slice(1));
-      }
-    }
-  }
-  return files;
-}
-
-function normalize(lines) {
-  return lines.join("\n").replace(/\s+/g, " ").trim();
-}
-
-test("webRequest auth header patch guards all three response-header helpers (#20229)", () => {
-  assert.match(read("engine/patches/series"), new RegExp(`^chromium ${PATCH_NAME}$`, "m"));
-  assert.ok(read("engine/windows/accepted-patches.txt").split("\n").includes(PATCH_NAME));
-
-  const patchFiles = parsePatchFiles(read(`engine/patches/${PATCH_NAME}`));
-  const helperHunks = patchFiles.get(HELPERS_PATH) ?? [];
-  assert.equal(helperHunks.length, 3);
-  assert.match(normalize(helperHunks[0].added), /if \(!old_response_headers \|\| !new_response_headers\)/);
-  assert.match(normalize(helperHunks[1].added), /if \(!original_response_headers\) \{ return; \}/);
-  assert.match(normalize(helperHunks[1].all), /override_response_headers->get\(\) == nullptr/);
-  assert.match(normalize(helperHunks[2].added), /if \(!original_response_headers\) \{ return; \}/);
-  assert.match(normalize(helperHunks[2].all), /DCHECK\(matched_dnr_actions\);/);
-
-  const testHunks = patchFiles.get(UNITTEST_PATH) ?? [];
-  const testAdded = testHunks.flatMap((hunk) => hunk.added).join("\n");
-  for (const name of [
-    "HeaderlessChallengeSkipsHeaderDelta",
-    "HeaderlessChallengeSkipsHeaderRules",
-    "HeaderlessChallengeSkipsHeaderMerge",
-    "HeaderlessChallengeSkipsCookieMerge",
-  ]) {
-    assert.match(testAdded, new RegExp(`TEST\\(ExtensionWebRequestHelpersTest,\\s*${name}\\)`));
-  }
-});
 
 test("findUnguardedResponseHeaderDerefs rejects bypasses and accepts guarded accesses (#20229)", () => {
   const rejected = [

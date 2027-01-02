@@ -11,7 +11,8 @@ test("the app listens for the next Wayland page notice before it returns to the 
   assert.match(functionBody(notices, "take") ?? "", /!matches!\(notice, NativeViewNotice::PointerLock\(\.\.\)\)\s*&& \(/, "only a pointer lock never waits behind held notices");
   const patch = read("engine/patches/chromium-linux-wayland-hosted-pointer-lock.patch");
   const told = patch.indexOf("+      g_ardia_wayland_hosted_pointer_lock(surface->surface(), true);");
-  const asked = patch.indexOf("+  locked_pointer_.reset(zwp_pointer_constraints_v1_lock_pointer(");
-  assert.ok(told >= 0 && asked >= 0, "the engine's notice or its lock request moved: update this check");
-  assert.ok(told < asked, "the engine tells the app before it asks the compositor");
+  const asked = patch.search(/^[ +] {2}locked_pointer_\.reset\(zwp_pointer_constraints_v1_lock_pointer\($/m);
+  const askedOnHost = patch.search(/^[ +] {6}LockHost\(host_surface\);$/m);
+  assert.ok(told >= 0 && asked >= 0 && askedOnHost >= 0, "the engine's notice or its lock request moved: update this check");
+  assert.ok(told < asked && asked < askedOnHost, "the engine tells the app before it asks the compositor");
 });

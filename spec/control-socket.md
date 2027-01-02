@@ -403,8 +403,9 @@ Each area is its own file in `control_ops`: `pins.rs`, `favicons.rs`, `shared_fo
   folder while its deletion question is open, confirming answers `refused` and cancelling answers `{"deleted": false}`.
 
   A command the window runs later is tried before it is handed over (`run_by_window`), so the answer is right, and is
-  checked again when the window runs it (`guarding_shared_folders`), in case another request changed the front tab. A
-  task a method spawned is outside the check, so it needs its own `check_tab`. Deleting the group itself, from anywhere, still asks the person first (`guard_shared_removal` in `shared_folders/actions.rs`).
+  checked again when the window runs it (`checked_again_by_window`), in case another request changed the front tab. A
+  task a method spawned is outside the check, so it needs its own `check_tab`. Deleting the group itself, from
+  anywhere, still asks the person first (`guard_shared_removal` in `shared_folders/actions.rs`).
 - **Live folders** (`control_ops/live.rs`, `live/`). `create` refuses a source that isn't connected (connecting asks for tokens and a
   browser sign-in, so it stays in Settings › Automations); `remove` is Delete Live Folder and closes its tabs, as the
   menu does. Account tokens are never read. `create` checks the name and sources before saving anything, and with no

@@ -273,6 +273,10 @@ fn a_command_the_window_runs_later_is_checked_again_when_it_runs() {
         .answer_control("run", &json!({ "command": "newTabInGroup" }))
         .unwrap();
     assert_eq!(handed(), popover("command:cli/newTabInGroup"));
+    mac.app
+        .answer_control("run", &json!({ "command": "findInPage" }))
+        .unwrap();
+    assert_eq!(handed(), popover("command:findInPage"));
     show(&mac, &mac.members[0]);
     let before = folder(&mac);
     let add = || {

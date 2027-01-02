@@ -42,8 +42,16 @@ pub(crate) fn guarding<T, E: From<ControlError>>(
     }
 }
 
-pub(crate) fn guarded() -> bool {
+fn guarded() -> bool {
     COMMAND.with_borrow(Option::is_some)
+}
+
+pub(crate) fn checked_again_by_window(command: &str) -> bool {
+    guarded()
+        && matches!(
+            Command::from_key(command),
+            Some(Command::CloseDuplicateTabs | Command::TidyPins | Command::NewTabInGroup)
+        )
 }
 
 #[derive(PartialEq)]

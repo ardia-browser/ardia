@@ -271,7 +271,7 @@ impl AppCoordinator {
         let window = window.ok_or("there's no window to show it in")?;
         self.finish_switch_before_command(&window, command);
         self.refuse_shared_change_by_window(command, &window)?;
-        let origin = if crate::control_ops::shared_folders::guarded() {
+        let origin = if crate::control_ops::shared_folders::checked_again_by_window(command) {
             ui::window::commands::FROM_CLI
         } else {
             ""

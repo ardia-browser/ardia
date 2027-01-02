@@ -1,5 +1,6 @@
 import ArdiaDesign
 import CoreGraphics
+import Foundation
 import SwiftUI
 import Testing
 @testable import ArdiaStart
@@ -63,5 +64,19 @@ struct StartGeometryTests {
     #expect(outward < 0 && inward > 0 && abs(outward + inward) < 1e-9)
     #expect(abs(across) < 1e-9)
     #expect(StartIconToy.returnVelocity(offset: .zero, translation: .zero, velocity: CGSize(width: 900, height: 0)) == 0)
+  }
+
+  @Test func `start search triggers always anchor to the plus capsule`() throws {
+    let source = try String(
+      contentsOf: URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .appendingPathComponent("Sources/ArdiaStart/StartRoot.swift"),
+      encoding: .utf8
+    )
+    #expect(!source.contains("openSearch(anchor: nil)"))
+    #expect(source.contains("private func openSearch(anchor: SearchAnchorID)"))
+    #expect(source.contains("StartAppIcon(incognito: incognito, previewName: model.appIconPreviewName) { openSearch(anchor: .startPlus) }"))
   }
 }

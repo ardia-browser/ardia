@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import { functionBody, maskLiterals, matches, production, read, root, withoutComments } from "../../../scripts/lib/gpui-source.mjs";
-import { closingBrace, topLevelArgs } from "../../../scripts/lib/rust-structure.mjs";
+import { closingBrace } from "../../../scripts/lib/rust-structure.mjs";
 
 const SHARED = ["engine/desktop/src", "engine/chromium/src"];
 const ENGINES = {
@@ -26,6 +26,13 @@ function asked(source) {
   });
 }
 
+const TYPE_GENERIC = /(?:(?::|->|\bas\b)\s*(?:&(?:'\w+\s+)?(?:mut\s+)?|dyn\s+|impl\s+)?(?:\w+::)*\w+|\b[A-Z]\w*[a-z]\w*)$/;
+
+function genericOpen(code, at) {
+  return code[at] === "<" && code[at + 1] !== "<" && code[at + 1] !== "=" && code[at - 1] !== "<"
+    && (/::\s*$/.test(code.slice(0, at)) || TYPE_GENERIC.test(code.slice(0, at)));
+}
+
 function* topLevel(code, start = 0) {
   let depth = 0;
   let angles = 0;
@@ -33,12 +40,25 @@ function* topLevel(code, start = 0) {
     const ch = code[at];
     if (")]}".includes(ch)) depth--;
     if (!depth) {
-      if (ch === "<" && (angles || /::\s*$/.test(code.slice(start, at)))) angles++;
-      if (ch === ">" && angles && code[at - 1] !== "-") angles--;
+      if (ch === "<" && ((angles && code[at + 1] !== "<" && code[at + 1] !== "=") || genericOpen(code, at))) angles++;
+      if (ch === ">" && angles && code[at - 1] !== "-" && code[at - 1] !== "=") angles--;
       if (!angles) yield at;
     }
     if ("([{".includes(ch)) depth++;
   }
+}
+
+function callArgs(call) {
+  const inner = call.slice(1, -1);
+  const args = [];
+  let from = 0;
+  for (const at of topLevel(inner)) {
+    if (inner[at] !== ",") continue;
+    args.push(inner.slice(from, at).trim());
+    from = at + 1;
+  }
+  args.push(inner.slice(from).trim());
+  return args;
 }
 
 function findTopLevel(code, token, start = 0) {
@@ -54,7 +74,22 @@ function insidePattern(code) {
 function inHeader(code, open) {
   const header = code.slice(0, open);
   const next = /^\s*(&&|\|\||[=!<>]=|\{)/.exec(code.slice(closingBrace(code, open) + 1))?.[1];
-  return insidePattern(header) || (next === "{" ? !/^(?:if|match)\s*$/.test(header) : next !== undefined);
+  return insidePattern(header) || (next === "{" ? !/^(?:if|match|while)\s*$/.test(header) : next !== undefined);
+}
+
+function branchHeader(code, from = 0) {
+  const part = code.slice(from);
+  let open = findTopLevel(part, "{");
+  while (open >= 0 && inHeader(part, open)) open = findTopLevel(part, "{", closingBrace(part, open) + 1);
+  if (open < 0) return null;
+  const condition = part.slice(0, open).replace(/^(?:match|if|while|for)\s*/, "").trimEnd();
+  if (!condition) {
+    const end = closingBrace(part, open) + 1;
+    const body = findTopLevel(part, "{", end);
+    if (body < 0) return null;
+    return { scrutinee: [from + open, from + end], open: from + body, condition: "" };
+  }
+  return { scrutinee: null, open: from + open, condition };
 }
 
 function splitTopLevel(source, separator, endsWithBlock = () => true) {
@@ -89,38 +124,99 @@ function arms(body) {
   });
 }
 
-const HANDLES_NONE = /^\.\s*(?:or|or_else|xor|unwrap_or\w*|map_or\w*|is_\w+)\b/;
+const POSTFIX_CALL = /^\.\s*(or|or_else|xor|and|and_then|unwrap_or\w*|map_or\w*|is_\w+|filter)\b/;
 
-const KEEPS_NONE = /^\.\s*(?:and|and_then)\b/;
-
-function givesNone(suffix, at, position = 0) {
+function argState(suffix, at, position = 0) {
   const open = suffix.indexOf("(", at);
-  const fallback = topLevelArgs(suffix.slice(open, findTopLevel(suffix, ")", open) + 1))[position] ?? "";
-  return outcomes(fallback.replace(/^(?:move\s+)?\|[^|]*\|\s*(?:->[^{]*)?/, "")).every((path) => path.refuses);
+  const close = open >= 0 ? findTopLevel(suffix, ")", open) : -1;
+  if (close < 0) return { some: true, none: true };
+  const fallback = callArgs(suffix.slice(open, close + 1))[position] ?? "";
+  const paths = outcomes(fallback.replace(/^(?:async\s+)?(?:move\s+)?\|[^|]*\|\s*(?:->[^{]*)?/, "").trim());
+  return { some: paths.some((path) => path.some), none: paths.some((path) => path.none) };
 }
 
 function withPostfix(paths, suffix) {
   for (const at of topLevel(suffix)) {
-    if (suffix[at] === "?") paths = paths.map((path) => path.refuses ? { ...path, exits: true } : path);
+    if (suffix[at] === "?") paths = paths.map((path) => !path.some ? { ...path, exits: true } : { ...path, none: true });
     if (suffix[at] !== ".") continue;
-    const call = suffix.slice(at);
-    const keeps = KEEPS_NONE.test(call);
-    if (!keeps && !HANDLES_NONE.test(call)) continue;
-    const none = givesNone(suffix, at);
-    const otherwise = keeps ? none : /^\.\s*map_or/.test(call) && givesNone(suffix, at, 1);
-    paths = paths.map((path) => path.exits ? path : { ...path, refuses: path.refuses ? keeps || none : otherwise });
+    const method = POSTFIX_CALL.exec(suffix.slice(at))?.[1];
+    if (!method) continue;
+    if (method.startsWith("is_")) {
+      paths = paths.map((path) => path.exits ? path : { ...path, some: true, none: false });
+      continue;
+    }
+    if (method === "filter") {
+      paths = paths.map((path) => path.exits ? path : { ...path, none: true });
+      continue;
+    }
+    const b = argState(suffix, at);
+    const f = method.startsWith("map_or") ? argState(suffix, at, 1) : null;
+    paths = paths.map((path) => {
+      if (path.exits) return path;
+      if (method === "xor") return { ...path, some: (path.some && b.none) || (path.none && b.some), none: (path.some && b.some) || (path.none && b.none) };
+      if (method === "and" || method === "and_then") return { ...path, some: path.some && b.some, none: path.none || (path.some && b.none) };
+      if (f) return { ...path, some: (path.none && b.some) || (path.some && f.some), none: (path.none && b.none) || (path.some && f.none) };
+      return { ...path, some: path.some || (path.none && b.some), none: path.none && b.none };
+    });
   }
   return paths;
 }
 
 function outcomes(expr) {
-  expr = expr.replace(/^let\b[^=]*=\s*(?=return\b)/, "");
+  expr = expr.trim();
+  if (/^let\b/.test(expr)) {
+    const code = maskLiterals(expr);
+    let eq = -1;
+    for (const at of topLevel(code)) {
+      if (code[at] === "=" && code[at + 1] !== "=" && code[at + 1] !== ">" && !/[=!<>]/.test(code[at - 1] ?? "")) {
+        eq = at;
+        break;
+      }
+    }
+    if (eq < 0) return [{ exits: false, some: true, none: true }];
+    const rhs = expr.slice(eq + 1).trim();
+    const rhsCode = maskLiterals(rhs);
+    let init = rhs;
+    let diverge = "";
+    if (!/^if\b/.test(rhs)) {
+      for (const at of topLevel(rhsCode)) {
+        if (/^else\b/.test(rhsCode.slice(at)) && !/[\w$]/.test(rhsCode[at - 1] ?? "")) {
+          init = rhs.slice(0, at).trim();
+          diverge = rhs.slice(at + 4).trim();
+          break;
+        }
+      }
+    }
+    const initPaths = outcomes(init);
+    if (initPaths.every((path) => path.exits)) return initPaths;
+    const exits = initPaths.filter((path) => path.exits);
+    if (diverge) exits.push(...outcomes(diverge).filter((path) => path.exits));
+    return [...exits, { exits: false, some: true, none: true }];
+  }
   if (/^return\b/.test(expr)) {
     return outcomes(expr.slice(6).trim()).map((path) => ({ ...path, exits: true }));
   }
   const none = /^(?:Option(?:::<[^>]*>)?::)?None\b/.exec(expr);
-  if (none) return withPostfix([{ exits: false, refuses: true }], maskLiterals(expr.slice(none[0].length)));
-  if (!/^(?:\{|match\b|if\b)/.test(expr)) return [{ exits: false, refuses: false }];
+  if (none) return withPostfix([{ exits: false, some: false, none: true }], maskLiterals(expr.slice(none[0].length)));
+  const some = /^(?:Option(?:::<[^>]*>)?::)?Some\s*\(/.exec(expr);
+  if (some) {
+    const code = maskLiterals(expr);
+    const close = findTopLevel(code, ")", some[0].length - 1);
+    if (close >= 0) {
+      const inner = outcomes(expr.slice(some[0].length, close));
+      if (inner.every((path) => path.exits)) return inner;
+      return [...inner.filter((path) => path.exits), ...withPostfix([{ exits: false, some: true, none: false }], code.slice(close + 1))];
+    }
+  }
+  const label = /^'\w+\s*:\s*/.exec(expr);
+  if (label) {
+    const rest = expr.slice(label[0].length);
+    const paths = outcomes(rest);
+    if (rest.startsWith("{") && /\bbreak\b/.test(maskLiterals(rest))) return [...paths, { exits: false, some: true, none: true }];
+    return paths;
+  }
+  if (/^(?:unsafe|const)\s*(?=\{)/.test(expr)) return outcomes(expr.replace(/^(?:unsafe|const)\s*/, ""));
+  if (!/^(?:\{|match\b|if\b|loop\b|for\b|while\b)/.test(expr)) return [{ exits: false, some: true, none: true }];
   const code = maskLiterals(expr);
   let end = 0;
   for (const at of topLevel(code)) if (code[at] === "}") end = at + 1;
@@ -137,23 +233,30 @@ function branchOutcomes(expr) {
       if (i === statements.length - 1 || paths.every((path) => path.exits)) return exits.concat(paths);
       exits.push(...paths.filter((path) => path.exits));
     }
+  } else if (/^loop\b/.test(expr)) {
+    const code = maskLiterals(expr);
+    const open = findTopLevel(code, "{");
+    assert.ok(open >= 0, `cannot read branches: ${expr}`);
+    const body = expr.slice(open, closingBrace(code, open) + 1);
+    const paths = outcomes(body);
+    return /\bbreak\b/.test(maskLiterals(body)) ? [...paths, { exits: false, some: true, none: true }] : paths;
   } else {
     const code = maskLiterals(expr);
-    let open = findTopLevel(code, "{");
-    while (open >= 0 && inHeader(code, open)) open = findTopLevel(code, "{", closingBrace(code, open) + 1);
-    assert.ok(open >= 0, `cannot read branches: ${expr}`);
-    const condition = expr.slice(0, open).replace(/^(?:match|if)\s*/, "").trimEnd();
-    if (/^\(\s*return\b/.test(condition)) return outcomes(condition.slice(1, -1).trim());
+    const header = branchHeader(code);
+    assert.ok(header, `cannot read branches: ${expr}`);
+    let { open } = header;
+    if (/^\(\s*return\b/.test(header.condition)) return outcomes(header.condition.slice(1, -1).trim());
     const exits = [];
-    if (!condition) {
-      const end = closingBrace(code, open) + 1;
-      const paths = outcomes(expr.slice(open, end));
+    if (header.scrutinee) {
+      const paths = outcomes(expr.slice(...header.scrutinee));
       if (paths.every((path) => path.exits)) return paths;
       exits.push(...paths.filter((path) => path.exits));
-      open = findTopLevel(code, "{", end);
-      assert.ok(open >= 0, `cannot read branches: ${expr}`);
     }
     const close = closingBrace(code, open);
+    if (/^(?:for|while)\b/.test(expr)) {
+      exits.push(...outcomes(expr.slice(open, close + 1)).filter((path) => path.exits));
+      return [...exits, { exits: false, some: true, none: true }];
+    }
     if (expr.startsWith("if")) {
       const otherwise = expr.slice(close + 1).trim().replace(/^else\s*/, "");
       return exits.concat(outcomes(expr.slice(open, close + 1)), outcomes(otherwise));
@@ -166,7 +269,7 @@ function branchOutcomes(expr) {
     }
     return exits;
   }
-  return [{ exits: false, refuses: false }];
+  return [{ exits: false, some: true, none: true }];
 }
 
 const STATE_LOCK = /\bself\s*\.\s*state\s*\.\s*(?:try_)?lock\s*\(/;
@@ -177,23 +280,29 @@ function handlers(body) {
   let locked = false;
   for (const [i, statement] of statements.entries()) {
     const code = maskLiterals(statement);
-    const head = /^(?:return\s+)?(?:Some\s*\(\s*)?match\b/.exec(code);
-    const open = head ? findTopLevel(code, "{", head[0].length) : -1;
+    const head = /^(?:let\b[^=]*=\s*|return\s+)?(?:Some\s*\(\s*)?match\b/.exec(code);
+    const header = head ? branchHeader(code, head[0].length - 5) : null;
+    const open = header?.open ?? -1;
     const lock = code.search(STATE_LOCK);
     const beforeLock = !locked && (lock < 0 || lock > open);
     locked ||= lock >= 0;
     if (open < 0) continue;
     const close = closingBrace(code, open);
     const tail = i === statements.length - 1 && !/;\s*}$/.test(body);
-    const returned = (tail || code.startsWith("return")) && !STATE_LOCK.test(code.slice(close + 1));
+    const returned = !code.startsWith("let") && (tail || code.startsWith("return")) && !STATE_LOCK.test(code.slice(close + 1));
+    let guardLocked = false;
     for (const { pattern, value } of arms(statement.slice(open + 1, close))) {
-      if (/\bif\b/.test(maskLiterals(pattern))) continue;
+      const maskedPattern = maskLiterals(pattern);
+      if (/\bif\b/.test(maskedPattern)) {
+        guardLocked ||= STATE_LOCK.test(maskedPattern);
+        continue;
+      }
       const names = matches(pattern, /"(\w+)"/g);
       if (!names.length) continue;
       const paths = outcomes(value);
-      const refuses = paths.every((path) => path.refuses);
+      const refuses = paths.every((path) => !path.some);
       const exits = returned || paths.every((path) => path.exits);
-      const early = beforeLock && exits && !STATE_LOCK.test(maskLiterals(value));
+      const early = beforeLock && !guardLocked && exits && !STATE_LOCK.test(maskLiterals(value));
       for (const name of names) found.push({ name, refuses, early });
     }
   }
@@ -257,6 +366,10 @@ test("the question check notices one that is refused or unknown, wherever it wou
   const policy = code.policy.replace("Some(match question", "return Some(match question");
   assert.notEqual(policy, code.policy);
   assert.deepEqual(unanswered(["handleKey", "preHandleKey", "swipeBack"], { ...code, policy }), []);
+  const decideFn = functionBody(code.policy, "decide");
+  const localDecide = decideFn.replace("Some(match question", "let decision = match question").replace(/\n    \}\)\n\}$/, "\n    };\n    Some(decision)\n}");
+  assert.notEqual(localDecide, decideFn);
+  assert.deepEqual(unanswered(["handleKey", "preHandleKey", "swipeBack"], { ...code, policy: code.policy.replace(decideFn, localDecide) }), []);
 });
 
 test("a question is refused only when every match arm refuses, including braced arms (#18793)", () => {
@@ -268,6 +381,18 @@ test("a question is refused only when every match arm refuses, including braced 
     "match listening() { true => None, false => None }.or(None)?",
     "match listening() { true => None, false => None }.or_else(|| { None })?",
     "{ None }.xor(Option::None)?",
+    "None.xor(Some(false)).xor(Some(true))?",
+    "None.or(Some(false)).xor(Some(true))?",
+    "None.or(Some(Ok::<bool, ()>(false))).map_or(Some(true), |_: Result<bool, ()>| None)?",
+    "None.or(Some(Ok::<bool, ()>(false))).map_or(Some(true), |_| None)?",
+    "None.or(Some(false)).map_or(a < b, |_| None)?",
+    "unsafe { return None; }",
+    "match kind { _ => unsafe { return None; } }",
+    "{ loop { return None; } }",
+    "{ 'a: loop { return None; } }",
+    "{ let Some(x) = foo() else { return None; }; return None; }",
+    "{ for x in xs { return None; } None }",
+    "{ while ready() { return None; } None }",
     "{ None }.map_or(None, |held| Some(held))?",
     "match listening() { true => None, false => None }.map(|_: ()| false)?",
     "{ None }.and_then(|x| x.or(Some(false)))?",
@@ -290,6 +415,15 @@ test("a question is refused only when every match arm refuses, including braced 
     "match listening() { true => None, false => None }.or_else(|| { Some(false) })?",
     "{ None }.or(None).unwrap_or(false)",
     "None.or(Some(false))?",
+    "None.or(Some(false)).xor(None)?",
+    "None.xor(Some(false))?",
+    "None.map_or(a < b, |_| c > d)",
+    "None.or(Some(Ok::<bool, ()>(false))).map_or(None, |_: Result<bool, ()>| Some(true))?",
+    "{ let Some(x) = foo() else { return Some(false); }; return None; }",
+    "{ for x in xs { if x { return Some(true); } } None }",
+    "{ while ready() { if done() { return Some(true); } } None }",
+    "{ loop { if ready { break Some(true); } return None; } }",
+    "unsafe { None }.unwrap_or(false)",
     "None.or(Some(false)).and(Some(true))?",
     "None.or(Some(false)).and(None).or(Some(true))?",
     "{ None }.or(Some(false)).and_then(|held| Some(held))?",
@@ -303,6 +437,7 @@ test("a question is refused only when every match arm refuses, including braced 
     "match { if ready { return Some(true); } kind } { _ => { return None; } }",
     "{ match kind { A => { if ready { return Some(true); } return None; }, _ => None } }",
   ]) assert.deepEqual(check(answer), [], answer);
+  assert.deepEqual(unanswered(["handleKey"], { policy: 'fn decide() { match { audit(); name } { "handleKey" => Some(false), _ => None } }', desktop: "" }), []);
 });
 
 test("braces in a pattern, a guard or a condition don't end a match arm (#18793)", () => {
@@ -343,12 +478,22 @@ test("holdsTerminate must return before the desktop tries to lock state (#18793)
   assert.deepEqual(check(wrapped), []);
   assert.deepEqual(check(`return ${wrapped};`), []);
   const mapped = 'match name { Some("holdsTerminate") => Some(held()), _ => None }.map(Value::Bool)';
-  for (const early of [mapped, `return ${mapped};`, wrapped.replace(" })", " }).map(Value::Bool)"), `${mapped.replace("Some(held())", "return Some(held())")}.or_else(|| self.state.try_lock())`]) assert.deepEqual(check(early), [], early);
+  for (const early of [
+    mapped,
+    `return ${mapped};`,
+    wrapped.replace(" })", " }).map(Value::Bool)"),
+    `${mapped.replace("Some(held())", "return Some(held())")}.or_else(|| self.state.try_lock())`,
+    'match { name } { Some("holdsTerminate") => return Some(held()), _ => None }',
+    'match name { Some("holdsTerminate") => return Some(held()), _ if self.state.try_lock().is_none() => return None, _ => {} }',
+  ]) assert.deepEqual(check(early), [], early);
   for (const late of [
     `${wrapped}; ${lock}`,
     `${mapped}; ${lock}`,
     `${mapped}.and_then(|_| self.state.try_lock())`,
     `return ${mapped}.and_then(|_| self.state.try_lock());`,
+    'let decision = match name { Some("holdsTerminate") => Some(held()), _ => None }; let state = self.state.try_lock()?; decision',
+    'match { let _s = self.state.try_lock()?; name } { Some("holdsTerminate") => return Some(held()), _ => None }',
+    'match name { _ if self.state.try_lock().is_none() => return None, Some("holdsTerminate") => return Some(held()), _ => {} }',
     `${lock} ${dispatch(answer)}`,
     `${dispatch(answer).replace("=>", "if ready =>")} ${lock}`,
     dispatch(`${lock} ${answer}`),

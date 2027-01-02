@@ -27,6 +27,9 @@ bun_only=${ARDIA_BUN_ONLY:-}
 case $bun_only in ''|0) bun_only= ;; *) bun_only=1 ;; esac
 while [ $# -gt 0 ]; do
   case $1 in
+    --version|--target|--out|--node-headers) [ $# -ge 2 ] || { echo "build.sh: $1 needs a value" >&2; exit 64; } ;;
+  esac
+  case $1 in
     -h|--help) awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"; exit 0 ;;
     --version) version=$2; shift 2 ;;
     --target) target=$2; shift 2 ;;

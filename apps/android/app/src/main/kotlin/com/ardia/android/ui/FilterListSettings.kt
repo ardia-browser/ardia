@@ -166,6 +166,13 @@ internal fun FilterListsRow(blocking: AndroidBlocking, open: () -> Unit) {
 }
 
 @Composable
+internal fun filterListsStatus(blocking: AndroidBlocking): String {
+    val state by blocking.lists.state.collectAsState()
+    val now = remember(state) { System.currentTimeMillis() }
+    return FilterListWords.listsStatus(state, state.isUpdating, now, relativeTime)
+}
+
+@Composable
 internal fun FilterListsPane(blocking: AndroidBlocking, openList: (String) -> Unit, openMyFilters: () -> Unit) {
     val state by blocking.lists.state.collectAsState()
     val scope = rememberCoroutineScope()

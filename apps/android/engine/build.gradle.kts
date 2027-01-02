@@ -59,6 +59,11 @@ val sharePageEngine = tasks.register<SharePageEngine>("sharePageEngine") {
             "com/ardia/phone/FullscreenGestures.kt",
             "com/ardia/phone/FullscreenPlayerControls.kt",
             "com/ardia/phone/InsetHold.kt",
+            "com/ardia/phone/PageScrollCallback.java",
+            "com/ardia/phone/PageScrollCapture.kt",
+            "com/ardia/phone/PageScrollScripts.kt",
+            "com/ardia/phone/ScrollCapturePlan.kt",
+            "com/ardia/phone/WebViewCapturePage.kt",
             "com/google/re2j/**",
         ),
     )

@@ -1,0 +1,11 @@
+id: browse-command-counts-only-missing-words
+valid:
+  - 'if (args.length !== 2) throw new Usage("Usage: ardia browse auth show <name>");'
+  - 'need(args, 1, "auth show <name>", 1);'
+  - 'if (positional.length === 0 || positional.length > 2) throw new Usage(USAGE);'
+  - 'if (args.length === 0) throw new Usage(OPEN_HERE_WITHOUT_URL);'
+  - 'if (urls.length === 0) throw new Usage("Usage: ardia browse read <url>...");'
+  - 'if (rows.length === 0) return none();'
+invalid:
+  - 'if (args.length < 2) throw new Usage("Usage: ardia browse auth show <name>");'
+  - 'if (positional.length === 0) throw new Usage("Usage: ardia browse flow show <name> [--site s]");'

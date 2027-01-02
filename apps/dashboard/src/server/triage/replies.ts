@@ -132,7 +132,7 @@ export async function requestRecheck(ids: number[], actor: string, signal?: Abor
   const known = await triageRows(`SELECT id FROM ${db}.ardia_replies FINAL WHERE id IN (${unique.join(", ")})`, signal);
   const found = new Set(known.map((r) => count(r.id)));
   const missing = unique.filter((id) => !found.has(id));
-  if (missing.length) throw new Error(`Repl${missing.length === 1 ? "y" : "ies"} ${missing.join(", ")} don't exist`);
+  if (missing.length) throw new Error(missing.length === 1 ? `Reply ${missing[0]} doesn't exist` : `Replies ${missing.join(", ")} don't exist`);
   const stamp = await triageRows(`SELECT toString(now64(3, 'UTC')) AS at`, signal);
   const at = sqlString(String(stamp[0]?.at));
   const values = unique.map((id) => `(${id}, '${RECHECK_ACTION}', ${at}, ${sqlString(actor)})`).join(", ");

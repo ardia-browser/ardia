@@ -13,7 +13,7 @@ SOURCE = ROOT / 'src'
 DESKTOP = SOURCE / 'ardia' / 'desktop'
 LINUX = REPO / 'engine/linux/src/ardia/linux'
 WIN = REPO / 'engine/windows/src/ardia/win'
-CHROMIUM_HEADERS = ('ac_desktop_clipboard.h', 'ac_desktop_crash.h', 'ac_desktop_document_reducer.h',
+CHROMIUM_HEADERS = ('ac_desktop_app_links.h', 'ac_desktop_clipboard.h', 'ac_desktop_crash.h', 'ac_desktop_document_reducer.h',
                     'ac_desktop_engine_api.h', 'ac_desktop_engine_ops.h', 'ac_desktop_extension_requests.h',
                     'ac_desktop_extension_view.h',
                     'ac_desktop_extension_windows.h', 'ac_desktop_host_core.h', 'ac_desktop_link_to_copy.h',
@@ -52,8 +52,6 @@ class AppHostHookTests(unittest.TestCase):
             'g_ardia_linux_window_tab_count': 'Only a companion family aggregates close warnings across tab strips.',
             'g_ardia_linux_shell_passes_point': 'Only the transparent WebUI surface passes hits through to pages.',
         }
-        if not (DESKTOP / 'ac_desktop_private_links.cc').exists():
-            common['g_ardia_linux_off_the_record_navigation'] = 'Private link routing awaits #19346 for #18841.'
         linux_only = {
             'g_ardia_linux_auto_pip_allowed': 'FindPresenter requires an in-shell player. App PiP uses Chromium settings.',
             'g_ardia_linux_auto_pip_requested': 'Records intent for the in-shell player.',
@@ -132,6 +130,17 @@ class DesktopLayerTests(unittest.TestCase):
                                           rf'hosted_, extension_view_browsers_, {window}, profile, source,')
                 self.assertNotIn('ShownBrowserIn(', opening)
                 self.assertNotIn('.shown.empty()', opening)
+
+    def test_both_hosts_look_for_an_extension_view_before_a_tab(self):
+        for path, start, find in (
+            (LINUX / 'ac_linux_app_host.cc', '  void DispatchTabCall(', 'FindTab('),
+            (LINUX / 'ac_linux_app_host.cc', '  void DispatchTabOp(', 'FindTab('),
+            (WIN / 'host.cc', '  if (verb == "tab.call") {', ' Find('),
+            (WIN / 'host.cc', 'void Host::DispatchTabOp(', ' Find('),
+        ):
+            with self.subTest(host=path.name, handler=start.strip()):
+                handler = path.read_text().split(start, 1)[1]
+                self.assertIn('extension_views_.find(key)', handler[:handler.index(find)])
 
     def test_devtools_lifetime_reaches_both_desktop_hosts(self):
         patches = REPO / 'engine/patches'
@@ -229,6 +238,19 @@ def run_with_real_code(name, parts):
 
 @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
 class StandaloneHeaderTests(unittest.TestCase):
+    def test_extension_page_focus_requires_the_windows_keyboard(self):
+        def before_tab_lookup(path, start):
+            handler = path.read_text().split(start, 1)[1]
+            return handler[handler.index('{') + 1:handler.index('content::WebContents* contents = Find')]
+
+        calls = (DESKTOP / 'ac_desktop_tab_calls.cc').read_text()
+        start = calls.index('base::DictValue CallDesktopExtensionView(')
+        run_with_real_code('extension_view_focus_test.cc', {
+            'CALL': calls[start:calls.index('\n}', start) + 2],
+            'LINUX': before_tab_lookup(LINUX / 'ac_linux_app_host.cc', 'void DispatchTabCall('),
+            'WINDOWS': before_tab_lookup(WIN / 'host.cc', 'if (verb == "tab.call")'),
+        })
+
     def test_extension_view_ownership_for_integer_and_pointer_windows(self):
         compiler = os.environ.get('CXX', 'c++')
         with tempfile.TemporaryDirectory(prefix='ardia-extension-view-') as scratch:
@@ -1657,6 +1679,46 @@ int main() {
       tab.ResolveUnresponsive(false);
       assert(early_restarts == 2 && !tab.RendererResponsive(early));
     }
+  }
+}
+""")
+
+    @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
+    def test_a_window_keeps_its_loading_timer_only_while_shown_with_another_tab_loading(self):
+        core = (DESKTOP / 'ac_desktop_host_core.cc').read_text()
+        self.compile_and_run(r"""
+#include <algorithm>
+#include <cassert>
+#include <memory>
+#include <vector>
+namespace base {
+struct OnceClosure { explicit operator bool() const { return false; } void Run() {} };
+template <typename T> struct AutoReset { AutoReset(T*, T) {} ~AutoReset() {} };
+}
+namespace content { struct WebContents { bool loading; }; }
+namespace tabs { struct TabModel { content::WebContents* contents; }; }
+enum AddTabTypes { ADD_NONE };
+struct TabStripModel : std::vector<content::WebContents*> {
+  static constexpr int kNoTab = -1;
+  int count() { return size(); }
+  int GetIndexOfWebContents(content::WebContents* tab) { return std::ranges::find(*this, tab) - begin(); }
+  auto DetachTabAtForInsertion(int i) { auto tab = std::make_unique<tabs::TabModel>(at(i)); erase(begin() + i); return tab; }
+  void InsertDetachedTabAt(int, std::unique_ptr<tabs::TabModel> tab, AddTabTypes) { push_back(tab->contents); }
+};
+struct Browser { TabStripModel strip; bool shown, minimized, timer = true; TabStripModel* GetTabStripModel() { return &strip; } };
+struct BrowserWindow : Browser {
+  static BrowserWindow* FromBrowser(Browser* browser) { return static_cast<BrowserWindow*>(browser); }
+  bool IsVisible() { return shown; }
+  bool IsMinimized() { return minimized; }
+  void UpdateLoadingAnimations(bool visible) { timer = visible && std::ranges::any_of(strip, &content::WebContents::loading); }
+};
+struct DesktopHostCore { bool moving_tab_; bool MoveTab(content::WebContents*, Browser*, Browser*, base::OnceClosure); };
+""" + re.search(r'^bool DesktopHostCore::MoveTab\(.*?^}\n', core, re.M | re.S)[0] + r"""
+int main() {
+  for (int state = 0; state < 8; ++state) {
+    content::WebContents link{true}, other{bool(state & 1)};
+    BrowserWindow from{{{{&other, &link}}, bool(state & 2), bool(state & 4)}}, to{};
+    assert(DesktopHostCore().MoveTab(&link, &from, &to, {}) && from.timer == (other.loading && from.shown && !from.minimized));
   }
 }
 """)
@@ -3895,6 +3957,27 @@ class ExtensionWindowsWiringTests(unittest.TestCase):
     app_host = (LINUX / 'ac_linux_app_host.cc').read_text()
 
     @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
+    def test_windows_remembers_the_last_activation_before_another_app_takes_focus(self):
+        host = (WIN / 'host.cc').read_text()
+
+        def methods(source, owner, names):
+            blocks = []
+            for name in names:
+                start = source.index(f'{owner}::{name}(')
+                block = source[source.rindex('\n', 0, start):source.index('\n}', start) + 2]
+                blocks.append(block.replace(f'{owner}::', '', 1))
+            return '\n'.join(blocks)
+
+        start = self.patch.index('+  void RememberActivation(')
+        record = self.patch[start:self.patch.index('\n+  }', start) + 5]
+        run_with_real_code('windows_extension_activation_test.cc', {
+            'HOST': methods(host, 'Host', ['ParentOfBrowser', 'IsUsersParent', 'RememberActivation', 'ParentActivated',
+                                           'PageActivationChanged']),
+            'DESKTOP': methods(self.host, 'DesktopExtensionWindows', ['ClearOtherFocus', 'WindowActivated']),
+            'RECORD': re.sub(r'(?m)^\+', '', record),
+        })
+
+    @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
     def test_group_objects_use_the_member_window_and_the_host_after_removal(self):
         start = self.patch.index(' int GetWindowIdOfGroup(')
         end = self.patch.index('\n }\n', start)
@@ -3938,6 +4021,20 @@ class ExtensionWindowsWiringTests(unittest.TestCase):
         self.assertIn('args.FindInt("pinned")', self.host)
         self.assertIn('found->second.state, active, pinned,', self.host)
 
+    def test_a_window_without_a_web_tab_is_listed_for_its_shown_profile(self):
+        start = self.patch.index('+  void SetAppWindow(')
+        record = self.patch[start:self.patch.index('\n+  }\n', start)]
+        self.assertIn('membership_.SetHome(app_window,', record)
+        self.assertIn('reserved_profiles_[*window.home] = home->GetWeakPtr();', record)
+        build = self.patch[self.patch.index('+  Model Build() {'):]
+        focus = build[:build.index('+    return model;\n')].rsplit('for (const auto& [app_window, window] : app_windows_)', 1)[1]
+        self.assertLess(focus.index('policy::HomeHasFocus('), focus.index('policy::PreferredTabs('))
+        self.assertIn('args.FindString("profile")', self.host)
+        self.assertIn('delegate_->LoadedProfileNamed(*found->second.profile)', self.host)
+        self.assertIn('std::move(done), home);', self.host)
+        self.assertIn('return ardia::desktop::FindLoadedDesktopProfile(name);', self.app_host)
+        self.assertIn('return FindLoadedProfile(name);', (WIN / 'host.cc').read_text())
+
     def test_a_popup_is_never_opened_in_a_window_that_was_not_asked_for(self):
         start = self.patch.index('ActionOpenPopupFunction::Run() {')
         popup = self.patch[start:self.patch.index('\ndiff --git ', start)]
@@ -3950,7 +4047,7 @@ class ExtensionWindowsWiringTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
     def test_the_window_checks_know_the_current_window_and_other_profiles(self):
         checks = ('bool CanSee(', 'std::optional<int> SeenWindowId(', 'std::vector<content::WebContents*> TabsOf(',
-                  'bool HasNoWebTab(')
+                  'bool HasNoWebTab(', 'std::optional<int> SeenWindowOfTab(', 'WindowController* AnchorOf(')
         code = '\n'.join(patch_function(self.patch, f'+{check}') + '\n+}' for check in checks)
         run_with_real_code('extension_window_checks_test.cc', {'CHECKS': re.sub(r'(?m)^\+', '', code)})
 
@@ -3965,8 +4062,28 @@ class ExtensionWindowsWiringTests(unittest.TestCase):
         lacks = r'\+ +if \(ardia_app_windows::HasNoWebTab\(this, window_id\)\) \{\n'
         self.assertRegex(self.patch, guard + lacks + r'\+    \*error = "[^"]+";\n\+    return nullptr;\n\+  \}\n\+#endif\n'
                                      r'   WindowController\* window_controller =\n[^\n]+chrome_details_, window_id,')
-        self.assertRegex(self.patch, guard + lacks + r'\+      return RespondNow\(Error\("[^"]+"\)\);\n\+    \}\n\+#endif\n'
-                                     r'     target_window = ExtensionTabUtil::GetControllerFromWindowID\(')
+        self.assertRegex(self.patch, guard + lacks + r'\+      if \(params->options\.create_properties &&\n'
+                                     r'\+          params->options\.create_properties->window_id\) \{\n'
+                                     r'\+        return RespondNow\(Error\("[^"]+"\)\);\n')
+
+    def test_the_current_app_window_decides_even_without_a_page(self):
+        details = self.patch[self.patch.index('+++ b/chrome/browser/extensions/chrome_extension_function_details.cc'):]
+        self.assertRegex(details, r'ardia_app_windows::CurrentWindowId\(function_\)\) \{\n'
+                                  r'\+    return ardia_app_windows::AnchorOf\(\*current\);')
+        self.assertIn('+  if (!window_controller && !app_window) {', self.patch)
+        self.assertIn('+  if (!current_browser && !app_window) {', self.patch)
+
+    def test_a_new_tab_is_placed_only_in_a_window_of_its_own_profile(self):
+        bind = self.patch[self.patch.index('+  std::optional<Placement> BindPlacement('):]
+        self.assertIn('if (placement.profile != profile) {', bind[:bind.index('\n+  }\n+\n')])
+        self.assertIn('placement.profile = ProfileKey(window->profile.get());',
+                      patch_function(self.patch, '+void PlaceNextTab('))
+
+    def test_a_move_treats_what_the_extension_cannot_see_as_missing(self):
+        move = patch_function(self.patch, 'TabsMoveFunction::MoveArdiaTabs(')
+        self.assertIn('ardia_app_windows::SeenWindowOfTab(this, tab_id)', move)
+        self.assertIn('return ardia_app_windows::CanSee(this, id);', move)
+        self.assertNotIn('IsAppWindowId', move)
 
     def test_the_first_tab_of_an_empty_window_gets_its_own_page(self):
         create = patch_function(self.patch, 'ExtensionFunction::ResponseAction TabsCreateFunction::Run() {')

@@ -13,10 +13,12 @@ import {
   expectedAssetNames,
   fetchReleasesPaginated,
   formatSummaryMarkdown,
+  parseArgs,
   parseNextLink,
   pickLatestRelease,
   readCurrentPinnedState,
   sha256Hex,
+  VALUE_OPTIONS,
   verifyLinuxArchive,
   verifyMacArchive,
   verifySkillsArchive,
@@ -105,6 +107,33 @@ function infoPlist(bundleId: string, version: string): string {
 </plist>
 `;
 }
+
+describe("update-cua-driver options", () => {
+  test.each([...VALUE_OPTIONS])("refuses %s without a value", (option) => {
+    for (const argv of [[option], ["--check", option], [option, "--check"], [option, ""]]) {
+      expect(() => parseArgs(argv)).toThrow(new Error(`${option} needs a value`));
+    }
+  });
+
+  test("the script reports a missing value on stderr and exits 1", () => {
+    const script = path.join(REPO_ROOT, "plugins/cli/ts/scripts/update-cua-driver.ts");
+    const ran = Bun.spawnSync([process.execPath, script, "--check", "--version"], { stdout: "pipe", stderr: "pipe", timeout: 30_000 });
+    expect(ran.stderr.toString()).toBe("--version needs a value\n");
+    expect(ran.stdout.toString()).toBe("");
+    expect(ran.exitCode).toBe(1);
+  });
+
+  test("keeps the values it is given and the defaults for the rest", () => {
+    expect(parseArgs([])).toEqual({ check: false, version: null, summaryOut: null, repoRoot: REPO_ROOT });
+    expect(parseArgs(["--version", "1.2.3", "--summary-out", "out.md", "--check", "--repo-root", "/tmp/repo"])).toEqual({
+      check: true,
+      version: "1.2.3",
+      summaryOut: "out.md",
+      repoRoot: path.resolve("/tmp/repo"),
+    });
+    expect(() => parseArgs(["--nope"])).toThrow(new Error("Unknown option: --nope"));
+  });
+});
 
 describe("update-cua-driver release discovery", () => {
   test("selects exact X.Y.Z driver releases including upstream prerelease-flagged tags, skipping drafts, suffixed prereleases, and incomplete assets", () => {
@@ -304,6 +333,36 @@ describe("update-cua-driver archive verification", () => {
     const data = await downloadBounded("https://api.github.com/test", 1024, { fetchImpl: fakeFetch, token: "secret-token" });
     expect(data.toString("utf8")).toBe("payload");
     expect(seenAuth).toEqual(["Bearer secret-token", null]);
+  });
+
+  test("downloadBounded aborts immediately when options.signal is aborted", async () => {
+    let calls = 0;
+    const neverCalled = (async () => {
+      calls += 1;
+      return new Response("payload", { status: 200 });
+    }) as unknown as typeof fetch;
+    const preAborted = new AbortController();
+    preAborted.abort(new Error("already stopped"));
+    await expect(downloadBounded("https://api.github.com/test", 1024, { fetchImpl: neverCalled, signal: preAborted.signal })).rejects.toThrow("already stopped");
+    expect(calls).toBe(0);
+
+    const inFlight = new AbortController();
+    let seenAborted = false;
+    const hangingFetch = (async (_input: string | URL | Request, init?: RequestInit) =>
+      await new Promise<Response>((_resolve, reject) => {
+        const signal = init?.signal;
+        if (!signal) return;
+        const onAbort = () => {
+          seenAborted = true;
+          reject(signal.reason ?? new Error("aborted"));
+        };
+        if (signal.aborted) onAbort();
+        else signal.addEventListener("abort", onAbort, { once: true });
+      })) as unknown as typeof fetch;
+    const pending = downloadBounded("https://api.github.com/test", 1024, { fetchImpl: hangingFetch, signal: inFlight.signal });
+    inFlight.abort(new Error("sibling failed"));
+    await expect(pending).rejects.toThrow("sibling failed");
+    expect(seenAborted).toBe(true);
   });
 });
 

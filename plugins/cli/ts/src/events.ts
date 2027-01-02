@@ -33,8 +33,17 @@ export const EVENTS = [
   "user.idle",
   "user.active",
   "page.error",
+  "bookmarks.changed",
+  "history.removed",
+  "download.changed",
+  "profile.changed",
+  "permission.prompted",
+  "password.prompted",
+  "menu.opened",
+  "challenge.shown",
+  "challenge.cleared",
 ] as const;
-export const NAMED_ONLY_EVENTS: readonly string[] = ["notification.shown", "app.activated", "app.deactivated", "system.sleep", "system.wake", "user.idle", "user.active"];
+export const NAMED_ONLY_EVENTS: readonly string[] = ["notification.shown", "app.activated", "app.deactivated", "system.sleep", "system.wake", "user.idle", "user.active", "password.prompted", "challenge.shown", "challenge.cleared"];
 export const TAB_IDLE_EVENTS: readonly string[] = ["tab.idle", "tab.resumed"];
 export const USER_IDLE_EVENTS: readonly string[] = ["user.idle", "user.active"];
 export const DECIDE_EVENTS: readonly string[] = ["tab.opening", "link.opening", "download.deciding", "permission.requested"];

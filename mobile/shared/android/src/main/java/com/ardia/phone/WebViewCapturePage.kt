@@ -12,7 +12,7 @@ import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 
-internal class WebViewCapturePage(private val web: WebView) : CapturePage {
+internal class WebViewCapturePage(private val web: WebView, private val onHoldLook: (Boolean) -> Unit = {}) : CapturePage {
     override val width: Int get() = web.width
     override val height: Int get() = web.height
     override val scrollY: Int get() = web.scrollY
@@ -29,6 +29,8 @@ internal class WebViewCapturePage(private val web: WebView) : CapturePage {
         set(value) {
             web.isVerticalScrollBarEnabled = value
         }
+
+    override fun holdLook(held: Boolean) = onHoldLook(held)
 
     override suspend fun evaluate(script: String, waitMillis: Long): Int? = withTimeoutOrNull(waitMillis) {
         suspendCancellableCoroutine { continuation ->

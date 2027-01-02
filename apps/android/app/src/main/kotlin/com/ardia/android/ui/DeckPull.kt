@@ -119,6 +119,6 @@ internal fun rememberDeckPull(browser: Browser, transition: DeckTransitionContro
     val density = LocalDensity.current.density
     val haptics = LocalHapticFeedback.current
     return remember(browser, transition, density, haptics) {
-        DeckPull(transition, density, haptics, browser::pictureShownPage, browser::showDeck)
+        DeckPull(transition, density, haptics, browser::pictureShownPage, browser::showTabs)
     }
 }

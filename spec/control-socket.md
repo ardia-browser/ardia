@@ -17,7 +17,15 @@ the owner: the methods below don't vary by client. `usage_counts.cli_socket_door
 `unsaved`) count the doorbells a window really showed and how every ask ended; one that closed unanswered has no count of its own. A program the socket admitted can ask it for the engine's DevTools
 token (`control.devtoolsEndpoint`, › The DevTools token) instead of reading `ArdiaControl.json`.
 
-GPUI on Windows uses the same wire format on the local named pipe
+On macOS and Linux a connection refused due to capacity reads the same line with the message that too many programs
+are connected. A second launch with links retries that refusal, or a write the closed socket turned away, within the
+15 s handoff deadline; a request already sent still has 10 s for its answer. If Ardia stays full it says every control
+connection is in use and queues nothing, because the running app reads the queue only when asked or restarted. If Ardia
+stops listening during the retries, the launch handles it as an Ardia it couldn't reach. On macOS `--new-window` and
+`--incognito` retry only the refusal of their first request. macOS refuses to set a timeout on a socket the app has
+already closed (`EINVAL`), so the launcher carries on and reads the refusal.
+
+GPUI on Windows uses the same wire format and the same doorbell (`spec/automation.md`) on the local named pipe
 `\\.\pipe\ardia-control-<user SID>-<data-folder key>`. Its profile's `ardia.pipes` file lists up to eight
 additional 32-character IDs, one per line. Append `-` and an ID to the primary pipe name to try another slot
 when the primary is busy. Each name has a kernel limit of one server instance.
@@ -110,6 +118,15 @@ UI update still happens.
   The reply lists zero-based `accepted` positions in that batch after opening decisions, without promising
   that pages finished loading. With `more: true`, pass the returned `continuation` in the next request on
   the same connection with the same private flag. This single-use token appends to the original window.
+  If the window switches profiles, the reply includes `stopped: "profile_changed"` and the positions
+  already accepted in that batch. If the window closes between batches or during a batch,
+  the reply includes `stopped: "window_closed"` and the positions accepted in the current batch.
+  That list can be empty. Neither reply has a continuation.
+  The launcher stops without retrying and reports skipped positions across the whole launch,
+  including links it has yet to send.
+  Older launchers can read the accepted positions but may report a missing continuation on a
+  nonfinal batch. Use matching builds for the stop reason and skipped positions.
+  Legacy requests without `more` keep the count of links already opened when the destination changes.
   If every link so far was skipped or opened Settings, the first accepted page creates the window.
   Disconnecting invalidates the token and leaves the window open. The original form without `more`
   keeps its `{opened, links}` reply and waits for decisions before reporting the count. Regular links
@@ -247,7 +264,7 @@ changes it today, 🔍 read only, 🗺️ designed below, ⛔ deliberately not e
 | Settings | the 109 keys of `SETTING_SPECS` (every switch and choice in Settings) | `session.json` (`settings`, `settingsMeta`), sync for the synced ones, `config.json` (read only) | ✅ `settings.*`; 🔍 `extensionSearchEngines` |
 | Search engines | default, custom engines, extension engines | `settings` | ✅ `search.*` |
 | Site settings and permissions | per-origin content settings (camera, location, notifications, popups, JavaScript, sound, …), zoom per host, preload | Chrome prefs per profile | ✅ `sites.*` |
-| Extensions | installed, enabled, pinned, toolbar order, options | Chrome's extension prefs, `sync-extensions.json` | ✅ `extensions.list`, `extensions.install` (the user confirms), `extensions.configure`, `extensions.setEnabled`, `extensions.setPinned`, `extensions.reload`, `extensions.uninstall` |
+| Extensions | installed, enabled, pinned, toolbar order, site access, options | Chrome's extension prefs, `sync-extensions.json` | ✅ `extensions.list`, `extensions.install` (the user confirms), `extensions.configure`, `extensions.setEnabled`, `extensions.setPinned`, `extensions.reload`, `extensions.uninstall` |
 | Plugins | installed, enabled, consent, tools | `plugins.json`, `Plugins/` | not on the socket yet; `run` runs a plugin's own commands |
 | Media sessions | now playing per tab, PiP, shares | memory (`media.rs`) | ✅ `media.list`, `media.control` |
 | Sync | folder, devices, synced types and profiles, remote tabs | `sync.json`, sealed `sync-*.nns` | ✅ `sync.status`, `sync.now`, `sync.setType`, `sync.setProfile`, `sync.setOpenTabs`, `sync.addRemoteProfile`, `sync.removeRemoteProfile`, `sync.devices`, `sync.sendTab`; ⛔ turning sync on or off, the recovery phrase |
@@ -308,7 +325,7 @@ changes it today, 🔍 read only, 🗺️ designed below, ⛔ deliberately not e
 | settings | `settings.get {keys?}`, `settings.schema` | `settings.set {values}`, `settings.reset {keys}` |
 | search | `search.engines` (the engines of the profile last in use; `default` is the engine its searches use, an extension's when one controls it, with `controlledBy`) | `search.setDefault {id}` (`refused` while an extension controls it in that profile, as Settings disables the picker; so is `settings.set {searchEngine}`; both take only engines that `search.engines` lists), `search.add`, `search.update`, `search.remove` |
 | sites | `sites.origins {profile?}`, `sites.get {origin, profile?}` → `{type: {value, isDefault, autoBlocked?}}` (`value` is the saved setting; `autoBlocked` is true while Chromium refuses an `ask` by itself, after several unanswered or dismissed questions, and `sites.set` to `ask`, `allow` or `default` ends that; `popups`, `sound`, `autoplay`, `javascript`, `images` and `cookies` can't be `ask`, so `sites.set` refuses it), `sites.zoomLevels {profile?}`, `sites.adBlocker` → `{enabled, allowedSites}` | `sites.set {origin, type, value}`, `sites.reset {origin}`, `sites.setZoom {host, zoom}`, `sites.clearData {site}`, `sites.allowAds {site}` → `{site, trusted, covers, enabled, allowedSites}` and `sites.blockAds {site}` → `{site, removed, trusted, coveredBy?, enabled, allowedSites}`: the built-in uBlock Origin's trusted sites, the list Site Controls' Block Ads & Trackers switch edits (shared by every profile, from the next load). `allowAds` trusts the site and its subdomains, as the switch does (`covers` says so); the site can't be a public suffix (Chromium's list, private section included) or an IP address, so `co.uk`, `github.io` and `s3.amazonaws.com` are refused, while a name under a top-level domain the list doesn't know, like `wiki.intranet.corp`, counts as one site, as Chromium counts it. `blockAds` takes out exactly that entry (`contentBlocker.removeAllowed`): never a broader entry or one uBlock ships with; it answers `removed`, and `trusted` with `coveredBy` when a broader entry still lets the site through, and is refused naming the broader entry when the site itself isn't listed. An Ardia whose host lacks these calls refuses both with `refused` |
-| extensions | `extensions.list {profile?}` | `extensions.install {profile?, webStore}` (the user adds it on the store page; `folder` is refused), `extensions.configure {id, siteAccess \| incognito \| userScripts}` (exactly one; `specificSites` is refused), `extensions.setEnabled {id, enabled}`, `extensions.setPinned`, `extensions.reload`, `extensions.uninstall` (Ardia asks the user first) |
+| extensions | `extensions.list {profile?}` (each row includes `siteAccess`: `ON_ALL_SITES`, `ON_SPECIFIC_SITES`, `ON_CLICK`, or `null` when it asks for no host permissions) | `extensions.install {profile?, webStore}` (the user adds it on the store page; `folder` is refused), `extensions.configure {id, siteAccess \| grantSite \| revokeSite \| incognito \| userScripts}` (one setting per call; `siteAccess: "specificSites"` requires `grantSite`), `extensions.setEnabled {id, enabled}`, `extensions.setPinned`, `extensions.reload {id, profile?}` → `{ok, id, name, enabled, state}` (verifies post-reload state), `extensions.uninstall` (Ardia asks the user first) |
 | media | `media.list` | `media.control {tab, action, seconds?}` |
 | sync | `sync.status`, `sync.devices {profile?}` | `sync.now`, `sync.setType {type, on}`, `sync.setProfile {profile, on}`, `sync.setOpenTabs {profile, on}`, `sync.addRemoteProfile {syncId}`, `sync.removeRemoteProfile {syncId}`, `sync.sendTab {tab, device}` |
 | passwords, autofill | `passwords.list {profile?}`, `autofill.list {profile?}` | `passwords.remove {origin, username}` |
@@ -403,8 +420,8 @@ Each area is its own file in `control_ops`: `pins.rs`, `favicons.rs`, `shared_fo
 `subscribe` sends tab, window, split, peek, pin, profile and settings events (`EVENTS` in `control_events.rs`). Writes
 here change the store, so those events fire for them as for a click. `bookmarks.changed` (`control_events/bookmarks.rs`),
 `download.changed` and `profile.changed` compare the store before and after a change, and only while a connection asks for
-them; their fields are in `spec/automation.md` › Events. `subscribe` accepts `history.removed`, but nothing in the app
-sends it. No protocol change: an older command never names them.
+them; their fields are in `spec/automation.md` › Events. `history.removed` (`control_events/history.rs`) passes on what
+the engine reports deleted. No protocol change: an older command never names them.
 
 Every URL an event carries is cut to origin and path for a socket connection without `fullUrls` (`redacted` in
 `control_events.rs`). The 1 MiB line limit, the output queue and the `dropped` marker are the socket's own, the same for
@@ -440,6 +457,10 @@ folder and show or ask for the phrase, which is the user's to see.
 
 ### Extensions
 
+`extensions.list` returns each extension row (the same shape returned by `extensions.setEnabled` and
+`extensions.setPinned`), including `siteAccess` as Chromium reports it (`ON_ALL_SITES`, `ON_SPECIFIC_SITES`, or
+`ON_CLICK`), or `null` when the extension requests no host permissions, alongside `sites` (the granted host patterns).
+
 `extensions.install` takes a Chrome Web Store link or id (`webStore`, checked as Add from a Link checks it) and
 opens the extension's store page in a window of that profile, where the user adds it; it answers `{waiting: true, id}`,
 or `{installed: true, extensions}` when the profile already has it. Each step after an await re-checks that control
@@ -472,11 +493,23 @@ read from Chromium for the call, never the cached row, makes its one write, and 
 from it, or the setting isn't exactly what was asked, the call answers `failed` and nothing else was touched. There is no rollback, so a refused or
 silently declined change can't take a user's site grants or later changes with it.
 
-`siteAccess` takes `allSites` or `onClick`. `specificSites` is `refused` ("changing to specific sites needs engine
-support") before anything is written: turning site access to specific sites makes Chromium withhold host
-permissions, and withholding removes every revocable host grant, so even a request naming exactly the sites already
-granted would lose them, and the engine's configure call can't grant sites back. The follow-up is an `engine/`
-change: `ac_extensions_configure` taking the hosts to grant.
+`siteAccess` takes `allSites`, `onClick`, or `specificSites` paired with `grantSite`, and returns Chromium's
+`siteAccess` state (`ON_ALL_SITES`, `ON_SPECIFIC_SITES`, `ON_CLICK`, or `null` when absent) alongside `sites`,
+matching `extensions.list`. Passing `grantSite` on its own also switches to `specificSites` and grants that site,
+matching Settings. Passing `siteAccess: "specificSites"` without `grantSite` is `bad_request` because withholding
+without a grant drops existing revocable host grants and leaves Chromium on `ON_CLICK`. `revokeSite` removes a granted site while `siteAccess` is `ON_SPECIFIC_SITES` (and is `refused` in other modes).
+If an existing grant in `sites` overlaps the requested pattern and covers sites beyond it (for example revoking
+`foo.example.com` while `https://*.example.com/*` is granted, or revoking `https://*.example.com/*` while
+`*://sub.example.com/*` is also granted), `revokeSite` is `refused`, names that grant, and makes no engine call
+so a revoke neither silently wipes an unrelated grant nor leaves overlapping access in place. Revoking the last site
+transitions Chromium back to `ON_CLICK` with `sites: []`, and readback verifies no remaining grant overlaps the
+revoked pattern. Both `grantSite` and `revokeSite` validate and normalize the site before calling the engine
+(`extension_site_arg` and `extension_site_pattern`: http, https or `*` scheme, no path beyond `/` or `/*`, no
+query or fragment, no wildcards over all sites or public TLDs, max 2,048 bytes). The engine's `SiteProblem` checks
+run before any change, so refused requests (`refused` or `failed` with the engine's reason) leave site access
+unchanged. `grantSite` readback checks one-way coverage (a listed grant covers the requested scheme, host or
+wildcard, and port: a listed portless pattern covers a port-specific grant, while a listed port-specific or narrower
+subdomain pattern never satisfies a broader grant).
 
 Allow in Incognito is checked first for eligibility: when `incognitoAllowed` is missing (Linux and Windows rows don't
 carry it) or `null` (macOS couldn't read the manifest), any Incognito change is `refused` ("can't confirm incognito
@@ -485,6 +518,15 @@ readable manifest is then `refused` ("needs engine support"): its manifest on di
 loaded, and Chromium's own eligibility flag (`incognito_access.is_enabled`) isn't exported by `ac_extensions_list`.
 A packed or Web Store extension whose manifest says `"incognito": "not_allowed"` can't turn it on. Otherwise the
 Incognito write is read back, so a change Chromium declines without an error answers `failed`.
+
+`extensions.reload` reads the extension before reloading, calls the engine reload, refreshes extension settings, and
+reads the profile's extensions back from Chromium. It answers `{ok: true, id, name, enabled, state}` when the reload
+succeeds; keeping `ok: true` preserves backwards compatibility with callers that only check `ok`. If the reload call
+fails (including any refusal message the engine returned), the post-reload read fails, or the extension is missing from
+the readback list, `extensions.reload` answers `failed`. If the extension was enabled before the reload and ends up
+disabled or non-enabled afterwards, it answers `failed` naming the reason (`blockedByPolicy`, an unpacked extension
+where Developer Mode may be off, or a non-`DISABLED` state). An extension that was already disabled before the reload
+and remains disabled answers `{ok: true, id, name, enabled: false, state}`.
 
 ### Tab diagnostics and trusted input
 
@@ -708,6 +750,10 @@ Option, or double-clicking the title bar) and maximizing elsewhere. Where the de
 zoom a window (Wayland, tiling window managers), the call is `refused` and says so. `setFrame` and `setMaximized` are
 `refused` while the window is full screen.
 
+On Windows, `display` is the device name of the monitor with the largest overlap with the window (for example,
+`\\.\DISPLAY1`). For a minimized window, Windows uses its position before minimization. If the host can't identify
+a monitor, `display` is `null` and the other geometry fields are still available.
+
 `windows.setFullScreen` answers once the window got there, not when the change starts: it runs the menu's own command
 (`std:toggleFullScreen:`) if the window isn't already there, then watches the window's real state. It is `refused` for a
 hidden or minimized window, while a page is full screen in the window, and while an earlier `windows.setFullScreen` for
@@ -791,7 +837,11 @@ generation it was given and asks again when a connection is refused.
   passing, or the control connection closing revokes that token (`ac_cli_token_revoke {grant}`): the engine refuses it
   from then on, checks liveness synchronously on every CDP command and event, and closes every DevTools connection
   opened with it. A granted connection never falls back to `ArdiaControl.json`. The file still holds the server token
-  until #3928 moves it off disk, so a program that reads the file isn't held by this.
+  until #3928 moves it off disk, so a program that reads the file isn't held by this. The control connection takes one
+  of the socket's connection slots (32 on macOS and Linux) for as long as the token is wanted, so a client that is done
+  with its DevTools connection can close this one too and ask again for a fresh token when it reconnects. The
+  `ardia browse` daemon does so when it idles out its DevTools link (Command Line releases after 0.12.1);
+  earlier daemons keep the connection until they exit.
 - **Control off** answers `failed` "Control is off.", when the request arrives and again when the read comes back.
   Turning it off hangs up every program's connection and revokes the tokens those connections were given
   (`retire_control_programs` in `control_doorbell/coordinator.rs`). If the client leaves first, it's `failed` too and

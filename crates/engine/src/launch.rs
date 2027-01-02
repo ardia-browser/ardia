@@ -21,7 +21,7 @@ PartitionAllocLargeEmptySlotSpanRing,PartitionAllocLargeThreadCacheSize,Partitio
 const ENABLED_FEATURES: &str = "WebContentsDiscard,BrowserInitiatedAutomaticPictureInPicture,MacOcclusionForceShutoff,HoldCompositorWhileOccluded:hold_for/120s,V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,\
 ImprovedStartupBestEffortDelay:StartupDelayStopOnLoadingTimedOut/true,CPUMeasurementInFreezingPolicy:freezing_visible_protection_time/0s,\
 LazyKeyedServiceInstantiation,DeferSpellcheckInitialization,\
-UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust";
+UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust,OriginKeyedProcessesByDefault";
 pub const UNFOCUSED_FULL_SCREEN_REFUSAL: &str = "SuppressFullscreenFromUnfocusedView";
 pub const NATIVE_SHARE_PICKER: &str = "UseSCContentSharingPicker";
 pub const MIDDLE_CLICK_AUTOSCROLL: &str = "HeliumMiddleClickAutoscroll";
@@ -1103,6 +1103,7 @@ mod tests {
 
     mod freezing;
     mod middle_click_autoscroll;
+    mod origin_processes;
     mod renderer;
     mod rust_parsers;
 }

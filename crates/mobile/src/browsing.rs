@@ -2,6 +2,8 @@ use std::sync::Arc;
 
 use browsing::adaptive_dark::SiteChoice;
 use browsing::air_traffic::LinkCondition;
+use browsing::settings::stored_entries;
+use browsing::tab_sort::{TabSort, TabSortKey};
 use mobile_store::hidden_elements::HiddenElement;
 use mobile_store::now_ms;
 use mobile_store::reading_list::ReadingItem;
@@ -93,6 +95,19 @@ pub fn link_rule_problem(condition: LinkRuleCondition) -> Option<String> {
 }
 
 #[uniffi::export]
+#[must_use]
+pub fn stored_list_entries(text: String) -> Vec<String> {
+    if text.trim().is_empty() {
+        return Vec::new();
+    }
+    stored_entries(&text)
+        .unwrap_or_default()
+        .iter()
+        .map(|entry| entry.get().to_owned())
+        .collect()
+}
+
+#[uniffi::export]
 impl Tabs {
     pub fn reopen_closed_tab(&self, id: String, now_ms: i64) -> CoreResult<TabsChange> {
         Ok(self.inner.store.reopen_closed_tab(&id, now_ms)?.into())
@@ -117,6 +132,16 @@ impl Tabs {
     #[must_use]
     pub fn duplicate_tab_ids(&self, in_use: Vec<String>) -> Vec<String> {
         self.inner.store.duplicate_tab_ids(&in_use)
+    }
+
+    #[must_use]
+    pub fn sort_plan(&self, tab_ids: Vec<String>, by: TabSortKey) -> Option<TabSort> {
+        self.inner.store.sort_plan(&tab_ids, by)
+    }
+
+    #[must_use]
+    pub fn sort_undo(&self, sort: TabSort) -> Option<Vec<String>> {
+        self.inner.store.sort_undo(&sort)
     }
 }
 

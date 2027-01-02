@@ -7,6 +7,7 @@ import { envelopeGone } from "../cdp/raw.ts";
 import { Result } from "../daemon/render.ts";
 import { neutralize, stripLoneSurrogates } from "../untrusted.ts";
 import { flag } from "../metrics.ts";
+import { SESSION_USAGE } from "../session.ts";
 import { detachedError, type Page, quiet } from "../state/page.ts";
 import { appTabError, appTabTarget, closeAppTab, isErrorPageUrl, openProfileTab } from "../state/apptabs.ts";
 import { type State, targetScope } from "../state/state.ts";
@@ -655,6 +656,7 @@ function hasScopedSetup(ctx: Ctx, options: Parsed): boolean {
 
 export async function cmdOpen(ctx: Ctx, argv: string[]): Promise<Result> {
   const [options, args] = parse(argv, OPEN_FLAGS);
+  need(args, 0, "open [url]", 1);
   const scoped = targetScope.getStore() ?? null;
   if (options["profile"] === "") throw new Usage(PROFILE_NEEDS_NAME);
   if (options["profile"] && options["here"]) throw new Usage("open --here navigates the tab you picked with `tab active`, so it can't take --profile");
@@ -945,6 +947,7 @@ export function globMatch(pattern: string, url: string): boolean {
 
 export async function cmdSession(ctx: Ctx, argv: string[]): Promise<Result> {
   const [, args] = parse(argv, { "--json": "bool" });
+  if (args.length > 1 || !["info", "list", "id"].includes(args[0] ?? "info")) throw new Usage(SESSION_USAGE);
   const state = ctx.state;
   if (args[0] === "info") {
     return new Result({

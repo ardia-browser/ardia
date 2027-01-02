@@ -453,7 +453,11 @@ fn hide(_: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
 fn unhide(_: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
     let hub = hub()?;
     let f = folder_of(&hub.snapshot(), p.get("folder"))?;
-    hub.update(true, |s| s.unhide(&f.id));
+    hub.update_if(
+        true,
+        |s| s.hidden.get(&f.id).is_some_and(|h| !h.is_empty()),
+        |s| s.unhide(&f.id),
+    );
     row_now(&f.id)
 }
 

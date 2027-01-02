@@ -816,3 +816,15 @@ fn transfer_install_when_ready_moves_only_matching_session_request() {
     assert!(take_install_when_ready_for(Some(2)));
     assert!(!install_when_ready());
 }
+
+#[test]
+fn a_quit_installs_the_build_being_installed_or_else_the_downloaded_one() {
+    let _clean = CleanState;
+    assert_eq!(installs_at_quit(), None);
+    stage("142", N1, Some("nightly"));
+    assert_eq!(installs_at_quit().as_deref(), Some("142"));
+    note_installing_build("143".into());
+    assert_eq!(installs_at_quit().as_deref(), Some("143"));
+    note_installing_build(String::new());
+    assert_eq!(installs_at_quit().as_deref(), Some("142"));
+}

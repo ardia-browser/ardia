@@ -5,6 +5,7 @@ use state::sync_engine::scope::start_rebase;
 use state::{BrowserState, ProfileId};
 
 use super::commits::Writer;
+use super::host::SyncHost;
 use super::store::Scopes;
 
 const SESSION_MARK: &str = "sessionMark";
@@ -62,6 +63,29 @@ pub fn retire_deleted_profile(doc: &mut SyncDoc, profile: &str) -> bool {
     true
 }
 
+pub(super) fn prepare_cycle(
+    inner: &mut super::Inner,
+    host: &SyncHost,
+    state: &BrowserState,
+    note_spaces: impl FnOnce(&mut SyncDoc, &BrowserState),
+) {
+    let mut meta = inner.doc.lock();
+    let retired = settle_retired(&mut meta, state);
+    if !retired.superseded.is_empty() {
+        host.post_action(Action::ForgetSyncRetired {
+            profiles: retired.superseded,
+        });
+    }
+    inner.writer.owe_acks(retired.unlinked);
+    note_spaces(&mut meta, state);
+    super::links::app_scope_of(
+        &mut meta,
+        &mut inner.scopes,
+        inner.writer.outside().clocks(),
+    );
+    super::links::freeze_removals(&mut meta, &inner.scopes, state);
+}
+
 pub fn owe_rebase(doc: &mut SyncDoc, scopes: &mut Scopes, names: &[String]) {
     let recovery = new_id("rb");
     for name in names {
@@ -117,7 +141,10 @@ pub fn settle_retired(doc: &mut SyncDoc, state: &BrowserState) -> Retired {
         let here = state.profiles.contains_key(&ProfileId::new(id.as_str()));
         match doc.profiles.get(&id) {
             _ if here => out.superseded.push(id),
-            None => out.unlinked.push(id),
+            None => {
+                out.changed |= super::profile_sync::note_deleted(doc, &id);
+                out.unlinked.push(id);
+            }
             Some(_) => out.changed |= retire_deleted_profile(doc, &id),
         }
     }

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::DirEntry;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -11,6 +11,26 @@ const MAX_TRIED_ENTRIES: usize = 4 * MAX_WATCHED_ENTRIES;
 
 type Stamp = (u64, Option<SystemTime>, Option<FileId>);
 type Entries = BTreeMap<PathBuf, Stamp>;
+
+#[derive(Default)]
+pub(super) struct Written {
+    paths: BTreeSet<PathBuf>,
+    overflowed: bool,
+}
+
+impl Written {
+    pub(super) fn note(&mut self, path: PathBuf) {
+        if self.overflowed || self.paths.contains(&path) {
+            return;
+        }
+        if self.paths.len() < MAX_TRIED_ENTRIES {
+            self.paths.insert(path);
+        } else {
+            self.paths.clear();
+            self.overflowed = true;
+        }
+    }
+}
 
 pub(super) struct Seen {
     entries: Entries,
@@ -69,6 +89,7 @@ impl Seen {
 pub(super) struct Watched {
     entries: Entries,
     whole: bool,
+    pub(super) written: Written,
 }
 
 impl Watched {
@@ -76,6 +97,7 @@ impl Watched {
         Self {
             entries: seen.entries,
             whole: seen.whole,
+            written: Written::default(),
         }
     }
 
@@ -110,7 +132,20 @@ impl Watched {
         now.extend(seen.entries.into_iter().take(room));
         let changed = changes(&self.entries, &now);
         self.entries = now;
-        changed
+        let written = std::mem::take(&mut self.written);
+        let mut rewritten = if written.overflowed {
+            self.entries.keys().cloned().collect()
+        } else {
+            written.paths
+        };
+        for (path, _) in &changed {
+            rewritten.remove(path);
+        }
+        if !written.overflowed {
+            rewritten.retain(|path| self.entries.contains_key(path));
+        }
+        let rewritten = rewritten.into_iter().map(|path| (path, "modified"));
+        rewritten.chain(changed).collect()
     }
 }
 
@@ -143,8 +178,6 @@ fn changes(before: &Entries, after: &Entries) -> Vec<(PathBuf, &'static str)> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
     use super::*;
 
     fn whole(root: &Path) -> Seen {
@@ -208,6 +241,28 @@ mod tests {
             let changed = watched.update(whole(root), stamp);
             assert!(changed.contains(&(file.clone(), "modified")));
         }
+    }
+
+    #[test]
+    fn a_write_can_be_two_changes_but_a_replacement_is_always_one() {
+        use std::io::Write as _;
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir_in(dir.path().parent().unwrap()).unwrap();
+        let [file, other] = [&dir, &outside].map(|at| at.path().join("x"));
+        std::fs::write(&file, "first").unwrap();
+        std::fs::write(&other, "second").unwrap();
+        let mut watched = Watched::starting_at(whole(dir.path()));
+        let mut next = || named(watched.update(whole(dir.path()), stamp), dir.path());
+        let modified = [("x".to_owned(), "modified")];
+        std::fs::rename(&other, &file).unwrap();
+        assert_eq!(next(), modified);
+        assert_eq!(next(), []);
+        let mut writing = std::fs::File::create(&file).unwrap();
+        assert_eq!(next(), modified, "emptied");
+        writing.write_all(b"longer").unwrap();
+        drop(writing);
+        assert_eq!(next(), modified, "written");
+        assert_eq!(next(), []);
     }
 
     #[test]
@@ -422,6 +477,63 @@ mod tests {
             removed,
             [(root.clone(), "removed"), (root.join("x"), "removed")]
         );
+    }
+
+    #[test]
+    fn noted_writes_report_same_stamp_rewrites_and_recover_from_overflow() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let (file_a, file_b, file_c) = (root.join("a"), root.join("b"), root.join("c"));
+        std::fs::write(&file_a, "0").unwrap();
+        std::fs::write(&file_b, "0").unwrap();
+        let mut watched = Watched::starting_at(whole(root));
+        watched.written.note(file_a.clone());
+        watched.written.note(root.join("untracked"));
+        assert_eq!(
+            named(watched.update(whole(root), stamp), root),
+            [("a".to_owned(), "modified")]
+        );
+        assert_eq!(named(watched.update(whole(root), stamp), root), []);
+
+        watched.written.note(file_a.clone());
+        watched.written.note(file_b.clone());
+        std::fs::write(&file_a, "longer").unwrap();
+        std::fs::remove_file(&file_b).unwrap();
+        watched.written.note(file_a.clone());
+        assert_eq!(
+            named(watched.update(whole(root), stamp), root),
+            [("a".to_owned(), "modified"), ("b".to_owned(), "removed")]
+        );
+
+        for n in 0..MAX_TRIED_ENTRIES {
+            watched.written.note(root.join(format!("other-{n}")));
+        }
+        watched.written.note(root.join("other-0"));
+        assert!(!watched.written.overflowed);
+        assert_eq!(watched.written.paths.len(), MAX_TRIED_ENTRIES);
+        assert_eq!(named(watched.update(whole(root), stamp), root), []);
+
+        std::fs::write(&file_b, "0").unwrap();
+        assert_eq!(
+            named(watched.update(whole(root), stamp), root),
+            [("b".to_owned(), "created")]
+        );
+        for n in 0..MAX_TRIED_ENTRIES {
+            watched.written.note(root.join(format!("noisy-{n}")));
+        }
+        watched.written.note(file_a);
+        assert!(watched.written.overflowed);
+        assert!(watched.written.paths.is_empty());
+        std::fs::write(&file_c, "0").unwrap();
+        std::fs::remove_file(&file_b).unwrap();
+        let changed = named(watched.update(whole(root), stamp), root);
+        assert!(changed.contains(&("a".to_owned(), "modified")));
+        assert!(changed.contains(&("c".to_owned(), "created")));
+        assert!(!changed.contains(&("c".to_owned(), "modified")));
+        assert!(changed.contains(&("b".to_owned(), "removed")));
+        assert!(!changed.contains(&("b".to_owned(), "modified")));
+        assert!(!watched.written.overflowed);
+        assert_eq!(named(watched.update(whole(root), stamp), root), []);
     }
 
     #[test]

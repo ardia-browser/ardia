@@ -8,7 +8,7 @@ use mobile_store::navigation::NavigationCommit;
 use mobile_store::outbox::{self, OutboxAction};
 use mobile_store::{
     DATABASE_FILE, IncomingTab, OpenRequest, SettingKey, SettingValue, SharedTab, Store,
-    StoreError, StoreEvent, TabAction, TabOrigin, TabPatch, TabSpaces,
+    StoreError, StoreEvent, TabAction, TabOrigin, TabPatch, TabSpaces, ThemeColorPatch,
 };
 use parking_lot::Mutex;
 use rusqlite::Connection;
@@ -311,6 +311,28 @@ fn the_expo_database_imports_once_and_is_never_deleted() {
 }
 
 #[test]
+fn legacy_import_strips_bidi_overrides_from_visit_titles() {
+    let dir = tempfile::tempdir().unwrap();
+    let legacy = tempfile::tempdir().unwrap();
+    let source = legacy.path().join("browser.db");
+    expo_db(&source);
+    let conn = Connection::open(&source).unwrap();
+    conn.execute(
+        "INSERT INTO visits VALUES (3, 'https://invoice.example/', 'Invoice ' || char(8238) || '1234', 50, NULL, 'typed')",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    let store = open_store(dir.path());
+    let ImportOutcome::Imported(_) = store.import_legacy(&source, 100).unwrap() else {
+        panic!("expected an import");
+    };
+    let page = store.history_page(None, "", 10).unwrap();
+    assert_eq!(page[0].url, "https://invoice.example/");
+    assert_eq!(page[0].title, "Invoice 1234");
+}
+
+#[test]
 fn a_partial_expo_database_imports_what_it_has() {
     let dir = tempfile::tempdir().unwrap();
     let legacy = tempfile::tempdir().unwrap();
@@ -320,6 +342,8 @@ fn a_partial_expo_database_imports_what_it_has() {
         .execute_batch(
             "CREATE TABLE preferences (key TEXT, value TEXT);
              INSERT INTO preferences VALUES ('browsing.swipeNavigation', 'off');
+             INSERT INTO preferences VALUES ('blocking.exemptHosts', '[\"a.example\",\"\"]');
+             INSERT INTO preferences VALUES ('filters.selection', 'not a list');
              PRAGMA user_version = 1;",
         )
         .unwrap();
@@ -331,6 +355,35 @@ fn a_partial_expo_database_imports_what_it_has() {
     assert_eq!(
         store.setting(SettingKey::SwipeNavigation),
         SettingValue::Text("disabled".into())
+    );
+    assert_eq!(
+        store.setting(SettingKey::BlockingExemptHosts),
+        SettingValue::Text(r#"["a.example"]"#.into())
+    );
+    let stored = || -> String {
+        store.flush().unwrap();
+        Connection::open(dir.path().join(mobile_store::DATABASE_FILE))
+            .unwrap()
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'blocking.exemptHosts'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(stored(), r#"["a.example",""]"#);
+    let key = SettingKey::BlockingExemptHosts;
+    store
+        .import_setting(key, r#"["b.example",null,"c.example"]"#)
+        .unwrap();
+    assert!(store.import_setting(key, "not a list").is_err());
+    store
+        .set_setting(key, &SettingValue::Text(r#"["c.example"]"#.into()))
+        .unwrap();
+    assert_eq!(stored(), r#"["c.example",null]"#);
+    assert_eq!(
+        store.setting(SettingKey::FilterSelection),
+        SettingValue::Unset
     );
 }
 
@@ -539,6 +592,48 @@ fn a_commit_updates_the_tab_and_records_one_visit_however_often_it_repeats() {
 }
 
 #[test]
+fn typing_another_address_ends_a_run_of_links_and_following_a_link_does_not() {
+    for (shown_before, transition, expected) in [
+        (true, Transition::Link, ["page", "first", "second"]),
+        (true, Transition::Typed, ["page", "second", "first"]),
+        (false, Transition::Typed, ["page", "first", "second"]),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open_store(dir.path());
+        let page = open_tab(&store, "https://start.example/", false);
+        let open_link = |url: &str| {
+            let request = OpenRequest {
+                after: Some(page.clone()),
+                selecting: false,
+                ..OpenRequest::new(url, TabOrigin::Link)
+            };
+            store.apply(TabAction::Open { request }, 2).unwrap();
+        };
+        if shown_before {
+            store
+                .commit_navigation(commit(&page, 1, "https://start.example/", ""))
+                .unwrap();
+        }
+        open_link("https://first.example/");
+        let first = store.deck_order().into_iter().nth(1).unwrap().id;
+        let id = Some(first);
+        store.apply(TabAction::Select { id }, 3).unwrap();
+        store
+            .commit_navigation(NavigationCommit {
+                transition,
+                ..commit(&page, 2, "https://page.example/", "")
+            })
+            .unwrap();
+        open_link("https://second.example/");
+        let order: Vec<String> = store.deck_order().into_iter().map(|t| t.url).collect();
+        assert_eq!(
+            order,
+            expected.map(|name| format!("https://{name}.example/"))
+        );
+    }
+}
+
+#[test]
 fn a_tab_keeps_its_title_only_while_it_stays_on_the_same_page() {
     let dir = tempfile::tempdir().unwrap();
     let store = open_store(dir.path());
@@ -579,11 +674,11 @@ fn a_tab_keeps_its_icon_and_color_only_while_it_stays_on_the_same_page() {
     let store = open_store(dir.path());
     for private in [false, true] {
         let tab = open_tab(&store, "https://start.example/", private);
-        let look = |icon: Option<&str>, color: Option<&str>| TabAction::Update {
+        let look = |icon: Option<&str>, theme_color| TabAction::Update {
             id: tab.clone(),
             patch: TabPatch {
                 favicon_url: icon.map(str::to_owned),
-                theme_color: color.map(str::to_owned),
+                theme_color,
                 ..TabPatch::default()
             },
         };
@@ -609,7 +704,29 @@ fn a_tab_keeps_its_icon_and_color_only_while_it_stays_on_the_same_page() {
             let look_now = (now.favicon_url.as_deref(), now.theme_color.as_deref());
             assert_eq!(look_now, shown, "{url}");
             if url.starts_with("https://a.example/") {
-                store.apply(look(ICON, RED), 3_000).unwrap();
+                let shown = || {
+                    let now = store.snapshot();
+                    let mut tabs = now.open.into_iter().chain(now.privates);
+                    let now = tabs.find(|t| t.id == tab).unwrap();
+                    (now.favicon_url, now.theme_color)
+                };
+                let (icon, red) = (ICON.map(str::to_owned), RED.map(str::to_owned));
+                let set = |color: &str| {
+                    Some(ThemeColorPatch::Set {
+                        color: color.into(),
+                    })
+                };
+                store.apply(look(ICON, set("#FF0000")), 3_000).unwrap();
+                store.apply(look(None, None), 3_001).unwrap();
+                assert_eq!(shown(), (icon.clone(), red.clone()));
+                store
+                    .apply(look(None, Some(ThemeColorPatch::Clear)), 3_002)
+                    .unwrap();
+                assert_eq!(shown(), (icon.clone(), None));
+                assert!(store.apply(look(None, set("")), 3_003).is_err());
+                assert_eq!(shown(), (icon.clone(), None));
+                store.apply(look(None, set("#FF0000")), 3_004).unwrap();
+                assert_eq!(shown(), (icon, red));
             }
         }
         store

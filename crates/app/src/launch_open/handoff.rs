@@ -100,7 +100,67 @@ pub(super) async fn allows_link(app: &AppCoordinator, url: &str) -> Result<bool,
         .map_err(|_| ControlError::new("failed", "The link decision was interrupted."))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DestinationStop {
+    WindowClosed,
+    ProfileChanged,
+}
+
+pub(super) fn destination_stop(
+    private: bool,
+    remembered_profile: Option<&ProfileId>,
+    window: Option<(WindowKind, &ProfileId)>,
+) -> Option<DestinationStop> {
+    let expected = if private {
+        WindowKind::Incognito
+    } else {
+        WindowKind::Main
+    };
+    let Some((kind, current_profile)) = window else {
+        return Some(DestinationStop::WindowClosed);
+    };
+    if kind != expected {
+        return Some(DestinationStop::WindowClosed);
+    }
+    if !private && remembered_profile != Some(current_profile) {
+        return Some(DestinationStop::ProfileChanged);
+    }
+    None
+}
+
+impl LaunchProgress {
+    pub(super) fn check_destination(
+        &self,
+        app: &AppCoordinator,
+        private: bool,
+    ) -> Result<(), ControlError> {
+        let Some(id) = &self.window else {
+            return Ok(());
+        };
+        let state = app.store().snapshot();
+        let current = state.window(id.as_str()).map(|w| (w.kind, &w.profile_id));
+        match destination_stop(private, self.profile.as_ref(), current) {
+            None => Ok(()),
+            Some(DestinationStop::WindowClosed) => {
+                Err(ControlError::new("no_window", "The launch window closed."))
+            }
+            Some(DestinationStop::ProfileChanged) => {
+                Err(ControlError::new(PROFILE_CHANGED, NewTab::PROFILE_MOVED))
+            }
+        }
+    }
+}
+
 impl Destination {
+    fn stopped(&self, error: ControlError, accepted: Vec<usize>) -> Result<Value, ControlError> {
+        let reason = match error.code {
+            PROFILE_CHANGED => PROFILE_CHANGED,
+            "no_window" if self.progress.window.is_some() => WINDOW_CLOSED,
+            _ => return Err(error),
+        };
+        Ok(json!({"accepted": accepted, "stopped": reason}))
+    }
+
     async fn deliver(
         mut self,
         app: &AppCoordinator,
@@ -108,15 +168,21 @@ impl Destination {
         urls: Vec<String>,
         more: bool,
     ) -> Result<Value, ControlError> {
-        let state = app.store().snapshot();
-        let search = state
-            .default_search_engine(&state.last_active_profile())
-            .url;
         let mut accepted = Vec::new();
         if app.is_shutting_down() {
             return Err(ControlError::new("failed", QUITTING));
         }
         app.control_admits(connection, OPEN_WINDOW)?;
+        if let Err(error) = self.progress.check_destination(app, self.private) {
+            return self.stopped(error, accepted);
+        }
+        let state = app.store().snapshot();
+        let profile = self
+            .progress
+            .profile
+            .clone()
+            .unwrap_or_else(|| state.last_active_profile());
+        let search = state.default_search_engine(&profile).url;
         if urls.is_empty() {
             if self.private {
                 self.progress
@@ -130,7 +196,8 @@ impl Destination {
                 continue;
             };
             let before = self.progress.links;
-            self.progress
+            if let Err(error) = self
+                .progress
                 .decide_link(
                     &app.weak(),
                     self.private,
@@ -138,7 +205,10 @@ impl Destination {
                     &[WINDOWS_OPENED],
                     connection,
                 )
-                .await?;
+                .await
+            {
+                return self.stopped(error, accepted);
+            }
             if self.progress.links > before {
                 accepted.push(index);
             }

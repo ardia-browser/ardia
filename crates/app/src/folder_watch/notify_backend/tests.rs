@@ -24,6 +24,18 @@ impl Drop for OpenWatch {
 }
 
 impl FolderWatcher {
+    #[cfg(not(windows))]
+    pub(crate) fn assert_watches_entries(&self, folder: &Path) {
+        let writes = (inotify::WatchMask::MODIFY | inotify::WatchMask::CLOSE_WRITE).bits();
+        let masks = inotify_masks(folder);
+        assert_eq!(masks.len(), 1);
+        assert_eq!(masks[0] & writes, writes);
+        for entry in fs::read_dir(folder).unwrap() {
+            let child = entry.unwrap().path();
+            assert!(inotify_masks(&child).is_empty(), "{child:?}");
+        }
+    }
+
     pub(crate) fn open_watches(&self) -> Arc<std::sync::atomic::AtomicUsize> {
         Arc::clone(&self.shared.open)
     }
@@ -91,6 +103,7 @@ fn state_after(steps: &[Step], folders: &[String; 2]) -> State {
     let (tx, rx) = mpsc::channel();
     let watcher = FolderWatcher::not_started(
         false,
+        None,
         Box::new(move |hits| {
             let _ = tx.send(hits);
         }),
@@ -157,6 +170,7 @@ fn state_after(steps: &[Step], folders: &[String; 2]) -> State {
 
 #[test]
 fn no_order_of_refusals_watches_and_drops_leaves_a_watcher_silent_or_running() {
+    let _guard = WATCH_REBUILD_STRESS.lock();
     let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let folders = [to_s(one.path()), to_s(two.path())];
     let mut seen = std::collections::HashSet::from([state_after(&[], &folders)]);
@@ -293,6 +307,22 @@ fn rescan_and_partial_registration_retry() {
 }
 
 #[test]
+fn a_folder_created_after_the_watch_plan_waits_for_the_next_refresh() {
+    let (_dir, base) = tmp_sub("config");
+    let parent = base.join("google-chrome");
+    let folder = parent.join("NativeMessagingHosts");
+    let initial = Root::new(&folder);
+    mkdir(&parent);
+    let intermediate = initial.again();
+    mkdir(&folder);
+    let inside = intermediate.again();
+    assert!(!intermediate.appeared_since(&initial));
+    assert!(inside.appeared_since(&intermediate));
+    assert!(inside.appeared_since(&initial));
+    assert!(!inside.appeared_since(&inside));
+}
+
+#[test]
 fn a_missing_folder_watches_its_parent_alone_until_it_appears() {
     let (dir, sibling) = tmp_sub("config/other-app/Default/Extensions");
     let config = fs::canonicalize(dir.path().join("config")).unwrap();
@@ -302,7 +332,7 @@ fn a_missing_folder_watches_its_parent_alone_until_it_appears() {
     assert_eq!(root.stream, config);
     assert_eq!(
         streams::stream_mode(std::slice::from_ref(&root), &root.stream),
-        WatchMode::NonRecursive
+        WatchMode::Names
     );
     let (watcher, rx, roots) = watch_channel(std::slice::from_ref(&missing));
     {
@@ -345,7 +375,7 @@ fn a_missing_folder_watches_its_parent_alone_until_it_appears() {
         assert_ne!(root.stream, root.real);
         assert_eq!(
             streams::stream_mode(std::slice::from_ref(&root), &root.stream),
-            WatchMode::NonRecursive
+            WatchMode::Names
         );
     }
 
@@ -401,6 +431,7 @@ fn no_change_reports_a_folder_that_is_not_watched_inside_yet() {
             let teller = Arc::clone(&told_by);
             let watcher = FolderWatcher::not_started(
                 by_path,
+                None,
                 Box::new(move |hits| {
                     let Some(shared) = teller.get().and_then(Weak::upgrade) else {
                         return;
@@ -738,7 +769,7 @@ fn an_ancestor_relay_stops_at_startup_and_while_events_keep_coming() {
     let top = dir.path().to_path_buf();
     let quiet = |path: PathBuf| streams::StreamWatch {
         path,
-        mode: WatchMode::NonRecursive,
+        mode: WatchMode::Names,
         is_root: false,
     };
     let missing = quiet(top.join("missing"));

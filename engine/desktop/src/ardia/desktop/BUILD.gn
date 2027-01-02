@@ -72,6 +72,8 @@ source_set("platform") {
 
 source_set("host") {
   sources = [
+    "ac_desktop_app_links.cc",
+    "ac_desktop_app_links.h",
     "ac_desktop_crash.h",
     "ac_desktop_engine_api.cc",
     "ac_desktop_engine_api.h",
@@ -134,6 +136,7 @@ source_set("host") {
     "//chrome/browser/profiles:profile",
     "//chrome/browser/resource_coordinator",
     "//chrome/browser/search_engines",
+    "//chrome/browser/ui:browser_window_header",
     "//chrome/browser/ui:recently_audible_helper",
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/browser_window:create_browser_window",

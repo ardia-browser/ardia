@@ -310,7 +310,8 @@ class FilterListsTest {
             lists.updateIfNeeded(fixture.clock.now)
             assertEquals(2, downloads.calls.get())
             assertFalse(downloads.requests.last().allowExpensive)
-            assertEquals(FilterListState.Offline, lists.list("weekly")!!.state)
+            assertFalse(lists.state.value.isOffline)
+            assertEquals(FilterListState.Ready, lists.list("weekly")!!.state)
 
             downloads.expensive = false
             lists.updateIfNeeded(fixture.clock.now)
@@ -382,5 +383,103 @@ class FilterListsTest {
         assertTrue(FilterLists.looksLikeFilterList("0.0.0.0 ads.example\n"))
         assertFalse(FilterLists.looksLikeFilterList("<html><body>404</body></html>"))
         assertEquals("Neighbourhood", FilterLists.title("[Adblock Plus 2.0]\n! Title: Neighbourhood\n"))
+    }
+
+    private fun Fixture.storedLists(): String? = store.string(FilterLists.KEY_CUSTOM)
+
+    private fun FilterLists.customIds(): List<String> = state.value.lists.filter { it.isCustom }.map { it.id }
+
+    @Test
+    fun anUnreadableStoredListHidesOnlyItselfAndKeepsItsPlaceThroughEveryEdit() = runBlocking {
+        Fixture().use { fixture ->
+            val future = """{"id":"future-1","ratio":0.10,"big":1e999,"source":{"kind":"ipfs"}}"""
+            val wrongType = """{"id":42,"url":"https://lists.test/number.txt","title":"Number"}"""
+            val wrongScheme = """{"id":"custom-future","url":"ipfs://lists.test/future.txt","title":"Future"}"""
+            val first = """{"id":"custom-111111111111","url":"https://lists.test/first.txt","title":"First","extra":true}"""
+            val second = """{"id":"custom-222222222222","url":"https://lists.test/second.txt","title":"Second"}"""
+            fixture.store.setString(FilterLists.KEY_CUSTOM, "[$future, $first,42,$wrongType,$second,$wrongScheme,$first]")
+            fixture.downloader.serve("https://lists.test/added.txt", "||added.example^")
+
+            val lists = fixture.lists()
+            assertEquals(listOf("custom-111111111111", "custom-222222222222"), lists.customIds())
+            val added = lists.addCustomList("https://lists.test/added.txt").id
+            assertEquals(listOf("custom-111111111111", "custom-222222222222", added), fixture.lists().customIds())
+            assertTrue(fixture.storedLists()!!.startsWith("[$future,$first,42,$wrongType,$second,$wrongScheme,{"))
+
+            for (id in lists.customIds()) lists.removeList(id).join()
+            assertEquals("[$future,42,$wrongType,$wrongScheme]", fixture.storedLists())
+        }
+    }
+
+    @Test
+    fun storedTextThatIsNotAListIsKeptWhenAListIsAddedAndRemoved() = runBlocking {
+        for (raw in listOf("nope", "{broken", """{"id":"a"}""", "\"text\"")) Fixture().use { fixture ->
+            fixture.store.setString(FilterLists.KEY_CUSTOM, raw)
+            fixture.downloader.serve("https://lists.test/a.txt", "||a.example^")
+            val lists = fixture.lists()
+            assertEquals(0, lists.state.value.customListCount)
+            val added = lists.addCustomList("https://lists.test/a.txt").id
+            assertEquals(listOf(added), fixture.lists().customIds())
+            lists.removeList(added).join()
+            assertEquals(listOf(raw), fixture.store.strings(FilterLists.KEY_CUSTOM))
+        }
+    }
+
+    @Test
+    fun addingOrRemovingAListTakesItsUnreadableCopyAlongAndRestoringDefaultsLeavesNothing() = runBlocking {
+        Fixture().use { fixture ->
+            val address = "https://lists.test/a.txt"
+            val id = "custom-" + FilterLists.hash(address).take(12)
+            val damaged = """{"id":"$id","url":"$address","title":{}}"""
+            val other = """{"id":"custom-222222222222","format":2}"""
+            val outside = """{"id":"../kept","format":2}"""
+            fixture.store.setString(FilterLists.KEY_CUSTOM, "[$damaged,$other,$outside]")
+            fixture.downloader.serve(address, "||a.example^")
+            assertEquals(id, fixture.lists().addCustomList(address).id)
+            assertTrue(fixture.storedLists()!!.startsWith("[$other,$outside,{"))
+
+            fixture.store.setString(FilterLists.KEY_CUSTOM, """[{"id":"$id","url":"$address","title":"A"},$damaged,$other,$outside]""")
+            val lists = fixture.lists()
+            lists.removeList(id).join()
+            assertEquals("[$other,$outside]", fixture.storedLists())
+
+            val kept = File(fixture.directory.file, "kept.txt").apply { writeText("kept") }
+            val left = lists.sourceFile("custom-222222222222").apply { writeText("||b.example^") }
+            lists.resetToDefaults()
+            assertEquals("[]", fixture.storedLists())
+            assertFalse(left.exists())
+            assertTrue(kept.exists())
+        }
+    }
+
+    @Test
+    fun aStoredEntryWithABuiltInIdNeverCostsTheBuiltInListItsRules() = runBlocking {
+        for (entry in listOf("""{"id":"base","format":2}""", """{"id":"base","url":"https://lists.test/other.txt","title":"Other"}""")) {
+            Fixture(FilterListCatalog("test", listOf(Fixture.entry("base")))).use { fixture ->
+                fixture.downloader.serve("https://lists.test/base.txt", "||base.example^")
+                fixture.store.setString(FilterLists.KEY_CUSTOM, "[$entry]")
+                val lists = fixture.lists()
+                lists.updateNow()
+                assertEquals(0, lists.state.value.customListCount)
+                lists.resetToDefaults()
+                assertEquals("[]", fixture.storedLists())
+                assertTrue(lists.sourceFile("base").isFile)
+                assertEquals(listOf("base"), lists.compiled.value!!.sources.map { it.list.id })
+            }
+        }
+    }
+
+    @Test
+    fun theSameListAddedTwiceAtOnceIsStoredOnce() = runBlocking {
+        Fixture().use { fixture ->
+            val address = "https://lists.test/a.txt"
+            fixture.downloader.serve(address, "||a.example^")
+            val lists = fixture.lists()
+            var first: String? = "not added"
+            fixture.downloader.beforeReply = { first = lists.addList(address) }
+            assertEquals(FilterListError.AlreadyAdded.message, lists.addList(address))
+            assertNull(first)
+            assertEquals(1, fixture.lists().state.value.customListCount)
+        }
     }
 }

@@ -6,7 +6,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use state::actions::{Action, NewTab};
+use state::actions::Action;
 use state::ids::IdGen;
 use state::model::TabPin;
 use state::persistence::session::{LoadOptions, SessionData, SessionSource};
@@ -23,7 +23,9 @@ use super::keys::FileKeyStore;
 use super::session_marks::session_mark;
 use super::store::codec::LOCK;
 use super::store::{Durable, RealFs, store_root};
-use super::tests::{Mac, counted, mac, mac_with_fs, open_engine, open_win, tmp};
+use super::tests::{
+    Mac, counted, edit as act, mac, mac_with_fs, open_engine, open_page, open_win, tmp,
+};
 use super::vault::PlainFolders;
 use super::{APP_SCOPE, SyncEngine, profile_scope};
 
@@ -120,11 +122,9 @@ pub(super) fn insert_ghost_pin(engine: &SyncEngine, scope: &str, with_base: bool
         v: serde_json::json!({"u": "https://ghost.example/"}),
         o: ("ghost".into(), 1),
     };
-    stale.records.insert(key.clone(), rec);
+    stale.put_record(&key, rec);
     if with_base {
-        stale
-            .base
-            .insert(key, "{\"u\":\"https://ghost.example/\"}".into());
+        stale.put_base(&key, "{\"u\":\"https://ghost.example/\"}".into());
     }
 }
 
@@ -734,22 +734,6 @@ fn stale_share_cleanup_only_targets_the_confirmed_version() {
     assert!(!super::links::removed_record_keys(&doc, &scopes, &state).contains(&share));
 }
 
-fn act(m: &Mac, action: Action) {
-    let before = m.store.snapshot();
-    m.store.dispatch(action).unwrap();
-    m.engine.note_pin_choices(&before, &m.store.snapshot());
-}
-
-fn open_page(m: &Mac, window: &WindowId, url: &str) -> TabId {
-    let tab = NewTab {
-        url: Some(url.to_owned()),
-        ..NewTab::default()
-    };
-    let window = window.clone();
-    let made = m.store.dispatch(Action::NewTab { window, tab });
-    made.unwrap().tab.unwrap()
-}
-
 fn make_folder(m: &Mac, window: &WindowId, name: &str) {
     let tab = open_page(m, window, &format!("https://in-{name}.example/"));
     act(
@@ -899,5 +883,125 @@ fn a_start_from_yesterdays_copy_changes_nothing_on_the_other_computer() {
         assert_eq!(open_pages(&b), pages_there, "{change}: the other computer");
         assert_eq!(pins_and_folders(&a), there, "{change}: this computer");
         assert!(has_remote(&b, "Work"), "{change}: Work is still there");
+    }
+}
+
+fn offers_of(m: &Mac, name: &str) -> BTreeSet<String> {
+    let offered = m.engine.published().view.remote_profiles;
+    let named = offered.into_iter().filter(|p| p.name == name);
+    named.map(|p| p.sync_id).collect()
+}
+
+fn shown_as_synced(m: &Mac, profile: &ProfileId) -> Option<bool> {
+    let shown = m.engine.published().profiles;
+    shown
+        .iter()
+        .find(|(id, _)| id == profile)
+        .map(|(_, on)| *on)
+}
+
+#[test]
+fn restoring_an_older_session_does_not_publish_deleted_profiles_again() {
+    for remove_from_sync in [false, true] {
+        let (_folder, mut a, work, original, path) = work_mac("restore-a");
+        let b = mac("restore-b");
+        join(&b, &path, &a.words());
+        let mut expected = BTreeSet::from([original.clone()]);
+        assert_eq!(offers_of(&b, "Work"), expected);
+        let older = session(&a);
+        del_profile(&a.store, &work);
+        a.cycles(3);
+        if remove_from_sync {
+            assert!(a.engine.remove_remote_profile(&original));
+            expected.clear();
+            a.cycles(3);
+        }
+        let latest = session(&a);
+
+        for (start, launch) in [(older, "restore-old"), (latest, "restore-latest")] {
+            relaunch(&mut a, start, launch);
+            a.cycles(3);
+            b.cycles(2);
+            assert_eq!(offers_of(&b, "Work"), expected, "{launch}");
+        }
+
+        let replacement = create_profile(&a.store, "Work");
+        a.cycles(3);
+        b.cycles(2);
+        expected.insert(sync_id(&a, &replacement).unwrap());
+        assert_eq!(offers_of(&b, "Work"), expected);
+    }
+}
+
+#[test]
+fn a_profile_deleted_right_before_a_quit_stays_local_when_an_older_session_opens() {
+    for synced_before in [false, true] {
+        let (_folder, mut a, work, original, path) = work_mac("quit-a");
+        let b = mac("quit-b");
+        join(&b, &path, &a.words());
+        let (deleted, name) = if synced_before {
+            (work, "Work")
+        } else {
+            (create_profile(&a.store, "Draft"), "Draft")
+        };
+        let older = session(&a);
+        del_profile(&a.store, &deleted);
+        relaunch(&mut a, older, "quit-old");
+        a.cycles(3);
+        b.cycles(2);
+        let expected = synced_before.then_some(original).into_iter().collect();
+        assert_eq!(offers_of(&b, name), expected);
+        assert_eq!(sync_id(&a, &deleted), None, "{name}");
+        assert_eq!(shown_as_synced(&a, &deleted), Some(false), "{name}");
+    }
+}
+
+#[test]
+fn a_restored_profile_stays_local_until_explicitly_enabled() {
+    let (_folder, mut a, work, original, _) = work_mac("local-a");
+    let older = session(&a);
+    del_profile(&a.store, &work);
+    a.cycles(3);
+    relaunch(&mut a, older, "local-restored");
+    let replacement = create_profile(&a.store, "Work");
+    a.cycles(3);
+    assert!(sync_id(&a, &replacement).is_some());
+    let saved = session(&a);
+    relaunch(&mut a, saved, "local-saved");
+    for on in [false, true, false] {
+        if on {
+            assert!(a.engine.set_profile_synced(&work, true));
+            assert!(a.engine.set_open_tabs_synced(&work, true));
+            assert_eq!(shown_as_synced(&a, &work), Some(true));
+        }
+        assert!(a.engine.set_profile_synced(&work, false));
+        a.cycles(3);
+        assert_eq!(sync_id(&a, &work), None);
+        assert_eq!(shown_as_synced(&a, &work), Some(false));
+    }
+    assert!(a.engine.set_profile_synced(&work, true));
+    a.cycles(3);
+    let enabled = sync_id(&a, &work).unwrap();
+    assert_ne!(enabled, original);
+    assert_ne!(Some(enabled), sync_id(&a, &replacement));
+    assert_eq!(shown_as_synced(&a, &work), Some(true));
+}
+
+#[test]
+fn deleting_a_restored_profile_cancels_its_pending_link() {
+    for cycles in [0, 1] {
+        let (_folder, mut a, work, _, _) = work_mac("delete-again");
+        let older = session(&a);
+        del_profile(&a.store, &work);
+        a.cycles(3);
+        relaunch(&mut a, older.clone(), "first-restore");
+        a.cycles(3);
+        assert!(a.engine.set_profile_synced(&work, true));
+        del_profile(&a.store, &work);
+        a.cycles(cycles);
+        relaunch(&mut a, older, "second-restore");
+        a.cycles(3);
+        assert_eq!(sync_id(&a, &work), None, "after {cycles} cycles");
+        assert_eq!(shown_as_synced(&a, &work), Some(false));
     }
 }

@@ -208,11 +208,140 @@ struct CustomFilterListsTests {
     scratch.remove()
   }
 
-  @Test("Tampered stored entries are dropped")
+  @Test("Tampered stored entries are not used")
   func tamperedEntries() throws {
     let entries = [CustomListEntry(id: "custom-000000000000", url: try #require(URL(string: "https://a.example/x")), title: "x")]
     defaults.set(try JSONEncoder().encode(entries), forKey: CustomFilterLists.defaultsKey)
     #expect(lists(ListServer(answers: [:])).ids.isEmpty)
+    scratch.remove()
+  }
+
+  func stored() -> String? { defaults.data(forKey: CustomFilterLists.defaultsKey).map { String(decoding: $0, as: UTF8.self) } }
+
+  func entry(_ address: String) throws -> (id: String, text: String) {
+    let url = try #require(URL(string: address))
+    let entry = CustomListEntry(id: CustomFilterList.id(for: url), url: url, title: url.lastPathComponent)
+    return (entry.id, String(decoding: try JSONEncoder().encode(entry), as: UTF8.self))
+  }
+
+  @Test("An unreadable stored list hides only itself and keeps its text and place through every edit")
+  func unreadableEntriesStay() async throws {
+    let future = #"{ "id" : "future-1", "ratio" : 0.10, "big" : 1e999, "source" : {"kind":"ipfs"} }"#
+    let wrongScheme = #"{"id":"custom-111111111111","url":"ipfs://lists.example.com/future.txt","title":"Future"}"#
+    let tampered = #"{"id":"custom-000000000000","url":"https://lists.example.com/tampered.txt","title":"Tampered"}"#
+    let first = try entry("https://lists.example.com/first.txt")
+    let second = try entry("https://lists.example.com/second.txt")
+    let added = try entry("https://lists.example.com/added.txt")
+    defaults.set(Data("[\(future), \(first.text),42,\(wrongScheme),\(second.text),\(tampered),\(first.text)]".utf8), forKey: CustomFilterLists.defaultsKey)
+
+    let rules = Result<Data, URLError>.success(Data("||ads.example^\n".utf8))
+    let server = ListServer(answers: ["first", "second", "added"].reduce(into: [:]) { $0["https://lists.example.com/\($1).txt"] = rules })
+    let store = lists(server)
+    #expect(store.ids == [first.id, second.id])
+    await store.refresh()
+    #expect(store.ruleTexts.count == 2)
+    #expect(await store.add("https://lists.example.com/added.txt", known: []) == .success(added.id))
+    #expect(lists(server).ids == [first.id, second.id, added.id])
+    store.remove(first.id)
+    #expect(try #require(stored()).hasPrefix("[\(future),42,\(wrongScheme),\(second.text),\(tampered),"))
+    store.remove(second.id)
+    store.remove(added.id)
+    #expect(stored() == "[\(future),42,\(wrongScheme),\(tampered)]")
+    await store.lastRemoval?.value
+    scratch.remove()
+  }
+
+  @Test("Stored text that is not a list is kept when a list is added and removed", arguments: ["nope", "{broken", #"{"id":"a"}"#, #""text""#])
+  func textThatIsNotAListStays(raw: String) async throws {
+    let address = "https://lists.example.com/a.txt"
+    let server = ListServer(answers: [address: .success(Data("||a.example^\n".utf8))])
+    defaults.set(Data(raw.utf8), forKey: CustomFilterLists.defaultsKey)
+    let store = lists(server)
+    #expect(store.ids.isEmpty)
+    let id = try await store.add(address, known: []).get()
+    #expect(lists(server).ids == [id])
+    store.remove(id)
+    await store.lastRemoval?.value
+    #expect(try JSONDecoder().decode([String].self, from: Data(try #require(stored()).utf8)) == [raw])
+    scratch.remove()
+  }
+
+  @Test("Adding or removing a list takes its unreadable copy along, and restoring defaults leaves no entry or file")
+  func removalIsFinal() async throws {
+    let address = "https://lists.example.com/a.txt"
+    let id = try entry(address).id
+    let damaged = #"{"id":"\#(id)","url":"\#(address)","title":7}"#
+    let other = #"{"id":"custom-222222222222","format":2}"#
+    let outside = #"{"id":"custom-/../../kept"}"#
+    let server = ListServer(answers: [address: .success(Data("||a.example^\n".utf8))])
+    defaults.set(Data("[\(damaged),\(other),\(outside)]".utf8), forKey: CustomFilterLists.defaultsKey)
+    let store = lists(server)
+    #expect(store.ids.isEmpty)
+    #expect(await store.add(address, known: []) == .success(id))
+    #expect(try #require(stored()).hasPrefix("[\(other),\(outside),{"))
+
+    defaults.set(Data("[\(try entry(address).text),\(damaged),\(other),\(outside)]".utf8), forKey: CustomFilterLists.defaultsKey)
+    let reopened = lists(server)
+    reopened.remove(id)
+    await reopened.lastRemoval?.value
+    #expect(stored() == "[\(other),\(outside)]")
+
+    let kept = scratch.root.appending(path: "kept.txt")
+    try Data("kept".utf8).write(to: kept)
+    try Data("||b.example^\n".utf8).write(to: file("custom-222222222222"))
+    reopened.removeAll()
+    await reopened.lastRemoval?.value
+    #expect(stored() == "[]")
+    #expect(!exists("custom-222222222222"))
+    #expect(FileManager.default.fileExists(atPath: kept.path(percentEncoded: false)))
+    scratch.remove()
+  }
+
+  @Test("Lists past the limit stay stored, and removing one brings in the next with its rules")
+  func listsPastTheLimitStay() async throws {
+    let most = CustomFilterList.mostLists
+    let all = try (0..<most + 2).map { try entry("https://lists.example.com/\($0).txt") }
+    defaults.set(Data("[\(all.map(\.text).joined(separator: ","))]".utf8), forKey: CustomFilterLists.defaultsKey)
+    let files = FilterListFiles(directory: scratch.root.appending(path: "Lists"))
+    for list in all { #expect(files.apply(.write("||\(list.id).example^\n"), at: files.take(list.id))) }
+    let store = lists(ListServer(answers: [:]))
+    await store.load()
+    #expect(store.ids == all.prefix(most).map(\.id))
+    #expect(Set(store.ruleTexts.keys) == Set(store.ids))
+    #expect(await store.add("https://lists.example.com/new.txt", known: []) == .failure(.tooMany))
+    store.remove(all[0].id)
+    await store.load()
+    #expect(store.ids == all[1...most].map(\.id))
+    #expect(store.ruleTexts[all[most].id] == "||\(all[most].id).example^\n")
+    #expect(stored() == "[\(all.dropFirst().map(\.text).joined(separator: ","))]")
+    store.removeAll()
+    await store.lastRemoval?.value
+    #expect(stored() == "[]")
+    #expect(all.allSatisfy { !exists($0.id) })
+    scratch.remove()
+  }
+
+  @Test("Two lists added at once never pass the limit")
+  func addingAtOnceKeepsTheLimit() async throws {
+    let most = CustomFilterList.mostLists
+    let all = try (1..<most).map { try entry("https://lists.example.com/\($0).txt") }
+    defaults.set(Data("[\(all.map(\.text).joined(separator: ","))]".utf8), forKey: CustomFilterLists.defaultsKey)
+    let rules = Result<Data, URLError>.success(Data("||ads.example^\n".utf8))
+    let server = ListServer(answers: ["https://lists.example.com/a": rules, "https://lists.example.com/b": rules])
+    let meanwhile = Meanwhile()
+    let store = lists(server, meanwhile)
+    var second: Result<String, FilterListRefusal>?
+    meanwhile.beforeAnswer = {
+      meanwhile.beforeAnswer = {}
+      second = await store.add("https://lists.example.com/b", known: [])
+    }
+    let first = try await store.add("https://lists.example.com/a", known: []).get()
+    #expect(second == .failure(.tooMany))
+    #expect(store.ids == all.map(\.id) + [first])
+    store.remove(first)
+    await store.lastRemoval?.value
+    _ = try await store.add("https://lists.example.com/b", known: []).get()
+    #expect(store.ids.count == most)
     scratch.remove()
   }
 }

@@ -1,6 +1,7 @@
 import type { Option, Parsed, Spec } from "./argv.ts";
 import { BROKE, CLOSED } from "./connection.ts";
 import { NOT_REACHABLE, withSession } from "./control.ts";
+import { checkEvents, EventNameError, isIdleEvent } from "./events.ts";
 import { dumps, type JsonObject, object, type Value } from "./json.ts";
 import { shown } from "./printable.ts";
 import { HookValueError, parseDurationExact } from "./hooks/model.ts";
@@ -14,40 +15,6 @@ import { codePoints } from "./util/codepoints.ts";
 
 export const EVENTS_CLOSED = "Ardia closed the connection. It quit, or this command was paused for too long. Run it again.";
 
-export const EVENTS = [
-  "window.opened",
-  "window.closed",
-  "window.focused",
-  "tab.opened",
-  "tab.closed",
-  "tab.activated",
-  "tab.navigated",
-  "settings.changed",
-  "app.launched",
-  "app.quitting",
-  "app.activated",
-  "app.deactivated",
-  "tab.idle",
-  "tab.resumed",
-  "media.started",
-  "media.stopped",
-  "tab.crashed",
-  "notification.shown",
-  "peek.opened",
-  "peek.closed",
-  "littleArdia.opened",
-  "split.created",
-  "split.closed",
-  "pin.added",
-  "pin.removed",
-  "tab.moved",
-  "profile.switched",
-  "system.sleep",
-  "system.wake",
-  "user.idle",
-  "user.active",
-  "page.error",
-];
 const MIN_IDLE = 60;
 
 const DATA_DIR: Option = { names: ["--data-dir"], dest: "data_dir", kind: "value" };
@@ -161,15 +128,6 @@ export async function runRun(context: Context, parsed: Parsed): Promise<number> 
 
 class EventsRefused extends Error {}
 
-function checkEvents(names: string[]): string[] {
-  for (const name of names) {
-    if (name !== "*" && !EVENTS.includes(name)) {
-      throw new EventsRefused(`unknown event ${name}${didYouMean(name, EVENTS)}; events: ${EVENTS.join(", ")}`);
-    }
-  }
-  return names;
-}
-
 function idleSeconds(text: string | undefined): bigint | undefined {
   if (text === undefined) return undefined;
   let seconds: bigint | null;
@@ -246,8 +204,10 @@ export async function runEvents(context: Context, parsed: Parsed): Promise<numbe
     const given = checkEvents(parsed.lists.get("events") ?? []);
     names = given.length > 0 ? given : ["*"];
     idle = idleSeconds(parsed.values.get("idle"));
+    const waits = names.find(isIdleEvent);
+    if (waits !== undefined && idle === undefined) throw new EventsRefused(`${waits} needs an idle threshold, like --idle 30m`);
   } catch (error) {
-    if (!(error instanceof EventsRefused)) throw error;
+    if (!(error instanceof EventsRefused || error instanceof EventNameError)) throw error;
     context.complain(`ardia events: ${error.message}`);
     return 1;
   }

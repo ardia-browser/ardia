@@ -11,7 +11,16 @@ const defaultScriptPath = new NativeURL("../src/page_script.js", import.meta.url
 
 const LATE_SECURE_OBJECTS = ["MediaKeySystemAccess", "MediaKeys", "MediaKeySession", "MediaKeyStatusMap", "Notification", "ServiceWorkerRegistration"];
 
-function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultScriptPath, top = true, idle = false, hidden = false, viewport = { width: 1280, height: 800 }, overrides = {}, prepare = () => {} } = {}) {
+const heldBy = (frame, above) =>
+  Object.defineProperty(frame, "frameElement", {
+    get() {
+      const holder = above(this);
+      return holder ? { ownerDocument: { defaultView: holder } } : null;
+    },
+    configurable: true,
+  });
+
+function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultScriptPath, top = true, idle = false, hidden = false, viewport = { width: 1280, height: 800 }, overrides = {}, prepare = () => {}, linkFrames = (sandbox) => heldBy(sandbox, () => sandbox.top) } = {}) {
   const source = readFileSync(scriptPath, "utf8");
   const messages = [];
   const frames = [];
@@ -624,6 +633,7 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
   sandbox.navigation = new EventTarget();
   sandbox.top = top ? sandbox : { document: {} };
   sandbox.parent = sandbox.top;
+  if (!top) linkFrames(sandbox);
   sandbox.self = sandbox;
 
   const readTooEarly = new Set();
@@ -2807,6 +2817,53 @@ test("a picture whose crop moves in a transition is reported again once the tran
   assert.equal(page.themes().length, sent + 1);
 });
 
+test("a picture is reported again when it or an ancestor fades", () => {
+  for (const platform of ["Mac", "Linux"]) {
+    for (const tag of ["img", "div"]) {
+      const page = bandPage({ scriptPath: scriptOf(platform) });
+      const wrap = page.band({ height: 500 });
+      const hero = page.band({ height: 500, tag, parent: wrap, front: true, image: tag === "img" ? "none" : "url(hero.webp)" });
+      if (tag === "img") hero.currentSrc = "https://cdn.example/hero.webp";
+      assert.deepEqual(page.fresh(), { color: "#FFFFFF", source: "background", picture: true });
+      page.settle();
+      const sent = page.themes().length;
+      const endFade = (target, opacity, reports) => {
+        target._style.opacity = opacity;
+        page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("transitionend", { target, propertyName: "opacity" }));
+        assert.deepEqual(page.settle(), { color: "#FFFFFF", source: "background", picture: true });
+        assert.equal(page.themes().length, sent + reports, `${platform} ${tag}: ${target === hero ? "picture" : "ancestor"} at ${opacity}`);
+      };
+
+      endFade(hero, "0.5", 1);
+      endFade(wrap, "0.5", 2);
+      endFade(wrap, "0.5", 2);
+      hero._style.opacity = "0.25";
+      endFade(wrap, "1", 2);
+    }
+  }
+});
+
+scrollTest("a transparent picture or ancestor stops the opacity walk", (scriptPath) => {
+  const page = bandPage({ scriptPath });
+  const outer = page.band({});
+  const wrap = page.band({ parent: outer });
+  const hero = page.band({ tag: "img", parent: wrap, opacity: "0" });
+  page.env.document.elementsFromPoint = () => [hero];
+  const styleOf = page.env.sandbox.getComputedStyle;
+  const reads = [];
+  page.env.sandbox.getComputedStyle = (el) => {
+    if (el === wrap || el === outer) reads.push(el);
+    return styleOf(el);
+  };
+  assert.deepEqual(page.fresh(), { color: "#FFFFFF", source: "background" });
+  assert.equal(reads.length, 0);
+  hero._style.opacity = "1";
+  wrap._style.opacity = "0";
+  assert.deepEqual(page.resample(), { color: "#FFFFFF", source: "background" });
+  assert.equal(reads.length, 1);
+  assert.equal(reads[0], wrap);
+});
+
 test("a band that grows to full width in a transition colours the toolbar once the transition ends", () => {
   const page = bandPage();
   let width = 256;
@@ -3799,6 +3856,70 @@ for (const scriptPath of [defaultScriptPath, linuxScriptPath]) {
     assert.equal(env.layoutReads(), 0);
   });
 
+  const reportsInput = (env) => {
+    env.sandbox.dispatchEvent(new env.sandbox.Event("mousedown", { isTrusted: true }));
+    return env.messages.some((m) => m.kind === "trustedInput");
+  };
+
+  test(`${platform} a frame finds the top window when it and the frame above name themselves as their parent`, () => {
+    const load = (sameOriginTop) =>
+      loadPageScript({
+        scriptPath,
+        top: false,
+        linkFrames: (sandbox) => {
+          let reads = 0;
+          const above = { document: {} };
+          for (const frame of [sandbox, above])
+            Object.defineProperty(frame, "parent", {
+              get() {
+                if (++reads > 1000) throw new Error("the walk never ended");
+                return frame;
+              },
+            });
+          heldBy(sandbox, (w) => (w !== above ? above : sameOriginTop ? sandbox.top : null));
+        },
+      });
+    assert.equal(reportsInput(load(true)), false);
+    assert.equal(reportsInput(load(false)), true);
+  });
+
+  for (const [frames, back] of [[1, 0], [2, 0], [2, 1], [3, 0]]) {
+    test(`${platform} a frame still loads when the frameElement of window ${frames} in its chain leads back to window ${back + 1}`, () => {
+      let reads = 0;
+      const env = loadPageScript({
+        scriptPath,
+        top: false,
+        linkFrames: (sandbox) => {
+          const chain = [sandbox, ...Array.from({ length: frames - 1 }, () => ({ document: {} }))];
+          heldBy(sandbox, (w) => {
+            if (!reads++) chain[0] = w;
+            if (reads > 1000) throw new Error("the walk never ended");
+            return chain[chain.indexOf(w) + 1] ?? chain[back];
+          });
+        },
+      });
+      assert.equal(env.messages[0].kind, "hello");
+      assert.equal(reportsInput(env), true);
+      assert.equal(reads, frames);
+    });
+  }
+
+  test(`${platform} a frame still loads when its frameElement leads to a new window every time`, () => {
+    let reads = 0;
+    const env = loadPageScript({
+      scriptPath,
+      top: false,
+      linkFrames: (sandbox) =>
+        heldBy(sandbox, () => {
+          if (++reads > 5000) throw new Error("the walk never ended");
+          return { document: {} };
+        }),
+    });
+    assert.equal(env.messages[0].kind, "hello");
+    assert.equal(reportsInput(env), true);
+    assert.equal(reads, 1000);
+  });
+
   test(`${platform} a frame that took pointer lock still releases its hold on trusted teardown`, () => {
     const env = loadPageScript({ scriptPath, top: false });
     const { Event } = env.sandbox;
@@ -3930,6 +4051,7 @@ test("the Linux page script keeps password-eye listeners lazy, defers theme chec
 
 const displayMediaPage = ({ active, everActive }) => {
   const state = { active, everActive };
+  const captures = [];
   class UserActivation {
     get isActive() {
       return state.active;
@@ -3942,14 +4064,15 @@ const displayMediaPage = ({ active, everActive }) => {
     getDisplayMedia() {
       return Promise.reject(new Error("the native picker must not open"));
     }
-    getUserMedia() {
+    getUserMedia({ video }) {
+      captures.push(video.mandatory);
       return Promise.resolve({ native: true });
     }
   }
   const mediaDevices = new MediaDevices();
   const env = loadPageScript({ overrides: { navigator: { userActivation: new UserActivation(), mediaDevices } } });
   const asks = () => env.messages.filter((m) => m.kind === "displayMedia").map((m) => m.data);
-  return { env, mediaDevices, asks };
+  return { env, mediaDevices, asks, captures };
 };
 
 test("a page clicked before still reaches Ardia's picker after its click's activation lapsed", async () => {
@@ -3972,6 +4095,39 @@ test("a click's live activation still asks for the screen", () => {
   mediaDevices.getDisplayMedia({ video: true });
   assert.equal(asks().length, 1);
   assert.equal(asks()[0].clicked, true);
+});
+
+test("a share is captured no larger than the page's maximum size, and never above 4K", async () => {
+  const { env, mediaDevices, asks, captures } = displayMediaPage({ active: true, everActive: true });
+  const throwing = {
+    get max() {
+      throw new Error("page trick");
+    },
+  };
+  const bad = [0, 1, -1280, NaN, Infinity, "1280", { valueOf: () => 1280 }];
+  for (const [video, width, height] of [
+    [true, 3840, 2160],
+    [{ width: 1280, height: { ideal: 720 } }, 3840, 2160],
+    [{ width: { max: 1280 }, height: { max: 720 } }, 1280, 720],
+    [{ width: { max: 1280 } }, 1280, 2160],
+    [{ height: { max: 720 } }, 3840, 720],
+    [{ width: { max: 7680 }, height: { max: 4320 } }, 3840, 2160],
+    [{ width: throwing, height: { max: 720 } }, 3840, 720],
+    ...bad.map((max) => [{ width: { max }, height: { max } }, 3840, 2160]),
+  ]) {
+    let reads = 0;
+    const share = mediaDevices.getDisplayMedia({
+      get video() {
+        if (reads++) throw new Error("read twice");
+        return video;
+      },
+    });
+    Object.assign(video, { width: { max: 640 }, height: { max: 360 } });
+    env.receive("displayMedia", JSON.stringify({ id: asks().at(-1).id, sourceId: "screen:1:0", audio: false }));
+    const { maxWidth, maxHeight } = captures.pop();
+    assert.deepEqual([maxWidth, maxHeight], [width, height]);
+    assert.deepEqual(await share, { native: true });
+  }
 });
 
 test("the Linux password eye keeps the document input listener off on plain text fields and tracks type flips", async () => {
@@ -4059,26 +4215,36 @@ test("a scripted click cancels a pending Linux site peek at window capture ahead
   assert.deepEqual(peeks, []);
 });
 
-test("iCloud Passwords manual popovers disable page CSS transitions and animations before opening", () => {
-  const env = loadPageScript({ top: true });
-  const { Node, HTMLElement, ToggleEvent } = env.sandbox;
-  for (const id of ["pejdijmoenmkgeppbflobdenhhabjlaj", "mfbcdcnpokpoajjciilocoachedjkima"]) {
-    const iframe = new HTMLElement({
-      localName: "iframe",
-      attrs: { src: `chrome-extension://${id}/completion_list.html?username=&isDark=true` },
-    });
-    const shadowRoot = new Node({ nodeType: 11, children: [iframe] });
-    const host = new HTMLElement({
-      localName: "div",
-      attrs: { popover: "manual" },
-      shadowRoot,
-    });
-    const event = new ToggleEvent("beforetoggle", { target: host, newState: "open", isTrusted: true });
-    env.dispatchAlong([env.sandbox, env.document, host], event);
-    assert.equal(host.style.getPropertyValue("transition"), "none");
-    assert.equal(host.style.getPropertyPriority("transition"), "important");
-    assert.equal(host.style.getPropertyValue("animation"), "none");
-    assert.equal(host.style.getPropertyPriority("animation"), "important");
+test("iCloud Passwords keeps its size and opens without page animations in regular and compact windows", () => {
+  for (const options of [{}, { viewport: { width: 420, height: 480 }, overrides: { opener: {} } }]) {
+    const env = loadPageScript(options);
+    const { Node, HTMLElement, ToggleEvent } = env.sandbox;
+    for (const id of ["pejdijmoenmkgeppbflobdenhhabjlaj", "mfbcdcnpokpoajjciilocoachedjkima"]) {
+      const iframe = new HTMLElement({
+        localName: "iframe",
+        attrs: { src: `chrome-extension://${id}/completion_list.html?username=&isDark=true` },
+      });
+      const shadowRoot = new Node({ nodeType: 11, children: [iframe] });
+      const host = new HTMLElement({
+        localName: "div",
+        attrs: { popover: "manual" },
+        shadowRoot,
+      });
+      host.style.setProperty("width", "320px", "important");
+      host.style.setProperty("height", "112px", "important");
+      const event = new ToggleEvent("beforetoggle", { target: host, newState: "open", isTrusted: true });
+      env.dispatchAlong([env.sandbox, env.document, host], event);
+      for (const property of ["transition", "animation", "max-width", "max-height"]) {
+        assert.equal(host.style.getPropertyValue(property), "none", property);
+        assert.equal(host.style.getPropertyPriority(property), "important", property);
+      }
+      for (const property of ["min-width", "min-height"]) {
+        assert.equal(host.style.getPropertyValue(property), "0", property);
+        assert.equal(host.style.getPropertyPriority(property), "important", property);
+      }
+      assert.equal(host.style.getPropertyValue("width"), "320px");
+      assert.equal(host.style.getPropertyValue("height"), "112px");
+    }
   }
 });
 
@@ -4116,6 +4282,9 @@ test("site popovers, spoofed iframes, closed toggles, and synthetic beforetoggle
     if (host.style) {
       assert.equal(host.style.getPropertyValue("transition"), "");
       assert.equal(host.style.getPropertyValue("animation"), "");
+      for (const property of ["min-width", "max-width", "min-height", "max-height"]) {
+        assert.equal(host.style.getPropertyValue(property), "");
+      }
     }
   }
   const subframe = loadPageScript({ top: false });

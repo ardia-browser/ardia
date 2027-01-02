@@ -43,6 +43,11 @@ fn hover(browser: &Browser, cx: &mut TestAppContext, selector: &'static str) {
 fn open_history(browser: &Browser, cx: &mut TestAppContext) {
     browser.open_history_by_keyboard(cx);
     browser.redraw(cx);
+    if let Some(row) = browser.bounds(cx, "history-row-0") {
+        let day = browser.bounds(cx, "history-day-0");
+        let above = day.is_some_and(|day| day.bottom() <= row.top());
+        assert!(above, "the first row stands under its day");
+    }
 }
 
 #[gpui::test]
@@ -75,10 +80,8 @@ fn selected_rows_are_deleted_after_confirming(cx: &mut TestAppContext) {
     let first = {
         let profile = profile(&browser);
         let state = browser.state();
-        let entries = crate::pages::history_model::entries_newest_first(
-            state.history_of(&profile).map(|h| h.as_ref()),
-        );
-        entries[0].url.clone()
+        let history = state.history_of(&profile).expect("history");
+        history.recent(1)[0].url.clone()
     };
     hover(&browser, cx, "history-link-0");
     browser.click(cx, "history-check-0");
@@ -334,6 +337,24 @@ fn native_row_menus_run_the_chosen_item(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_menu_of_checked_rows_lists_the_newest_page_first(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let urls = seed_pages(&browser, cx, 11, |i| format!("Page {i}"));
+    assert!(urls[10] < urls[2], "by name, the older page comes first");
+    hover(&browser, cx, "history-link-10");
+    browser.click(cx, "history-check-10");
+    browser.click(cx, "history-check-2");
+    browser.host.set_menu_pick(Some(Some("copy".to_owned())));
+    let row = browser.drawn(cx, "history-link-10");
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_down(row.center(), MouseButton::Right, Modifiers::none());
+    visual.simulate_mouse_up(row.center(), MouseButton::Right, Modifiers::none());
+    visual.run_until_parked();
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied, Some([&*urls[2], &*urls[10]].join("\n")));
+}
+
+#[gpui::test]
 fn copying_a_download_link_from_its_menu_is_counted_as_uncleaned(cx: &mut TestAppContext) {
     let _scope = telemetry::scope::isolated();
     let dir = std::env::temp_dir().join(format!(
@@ -467,9 +488,7 @@ fn a_finished_download_drags_out_as_its_file_and_drops_into_the_tab_list(cx: &mu
 }
 
 #[gpui::test]
-fn large_history_page_renders_selects_and_navigates_with_items_with_revision(
-    cx: &mut TestAppContext,
-) {
+fn large_history_page_renders_selects_and_navigates(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let prof = profile(&browser);
     let now = state::store::now_ms();
@@ -501,6 +520,75 @@ fn large_history_page_renders_selects_and_navigates_with_items_with_revision(
         browser.redraw(cx);
     }
     assert!(browser.bounds(cx, "history-list").is_some());
+}
+
+#[gpui::test]
+fn a_visit_while_history_is_open_adds_a_row_and_keeps_the_place_and_the_cursor(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    let two_days_ago = state::store::now_ms() - 2 * 86_400_000;
+    let entries = (0..2_000).map(|i| {
+        let at = two_days_ago - i * 1_800_000;
+        state::history::HistoryEntry {
+            url: format!("https://page{i}.example/"),
+            title: format!("Page {i}"),
+            favicon: None,
+            visits: 1,
+            last_visit: at,
+            visit_times: vec![at],
+            earlier_visit: None,
+        }
+    });
+    browser.act(
+        cx,
+        Action::ReplaceHistory {
+            profile: profile(&browser),
+            entries: entries.collect(),
+        },
+    );
+    open_history(&browser, cx);
+    hover(&browser, cx, "history-link-0");
+    browser.click(cx, "history-check-0");
+    browser.keys(cx, "escape");
+    for _ in 0..39 {
+        browser.keys(cx, "down");
+    }
+    browser.redraw(cx);
+    let cursor = browser.drawn(cx, "history-row-39");
+    assert!(browser.bounds(cx, "history-row-0").is_none());
+    visit(&browser, cx, "https://new.example/", "New");
+    browser.redraw(cx);
+    let list = format!("history-page:{}", browser.active());
+    assert!(crate::primitives::virtual_list::item_keys(&list).is_empty());
+    let moved = browser.drawn(cx, "history-row-40");
+    let today = crate::scale::px(crate::pages::history_model::DAY_HEADER);
+    assert_eq!(moved.top() - cursor.top(), today + cursor.size.height);
+    browser.keys(cx, "up");
+    browser.redraw(cx);
+    assert_eq!(browser.drawn(cx, "history-row-39").top(), cursor.top());
+}
+
+#[gpui::test]
+fn keys_show_the_whole_row_on_a_display_that_draws_rows_taller(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.patch(
+        cx,
+        state::settings::SettingsPatch::new().set("interfaceScale", 0.85),
+    );
+    cx.simulate_window_scale_factor_change(browser.handle.into(), 1.1);
+    seed_pages(&browser, cx, 120, |i| format!("Page {i}"));
+    hover(&browser, cx, "history-link-0");
+    browser.click(cx, "history-check-0");
+    browser.keys(cx, "escape");
+    for _ in 0..60 {
+        browser.keys(cx, "down");
+    }
+    browser.redraw(cx);
+    let row = browser.drawn(cx, "history-row-60");
+    let list = browser.drawn(cx, "history-list");
+    assert!(row.size.height > crate::scale::px(38.5));
+    assert!(row.bottom() <= list.bottom() + gpui::px(1.0));
 }
 
 fn six_pages(browser: &Browser, cx: &mut TestAppContext) -> Vec<String> {
@@ -862,5 +950,501 @@ fn the_arrow_key_row_is_the_one_a_screen_reader_is_on(cx: &mut TestAppContext) {
     assert_eq!(
         a11y_focus(&browser, cx),
         (gpui::accesskit::Role::CheckBox, "Row 39".to_owned())
+    );
+}
+
+#[gpui::test]
+fn history_search_query_and_scroll_position_persist_across_tab_switches(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    seed_pages(&browser, cx, 80, |i| {
+        if i % 2 == 0 {
+            format!("Rust Guide {i}")
+        } else {
+            format!("Other Note {i}")
+        }
+    });
+    let history_tab = browser.active();
+    browser.click(cx, "page-search");
+    browser.typed(cx, "Rust");
+    browser.redraw(cx);
+    let key = format!("history-page:{history_tab}");
+    let scrolled = gpui::point(gpui::px(0.0), gpui::px(-500.0));
+    crate::primitives::virtual_list::scroll_handle(key.clone()).set_offset(scrolled);
+    browser.redraw(cx);
+    let before = crate::primitives::virtual_list::scroll_handle(key.clone()).offset();
+    assert!(before.y < gpui::px(-100.0));
+    assert!(browser.bounds(cx, "history-row-0").is_none());
+
+    browser.new_tab(cx, "https://other.example/");
+    browser.redraw(cx);
+    browser.redraw(cx);
+
+    browser.activate_tab(cx, &history_tab);
+    browser.redraw(cx);
+    let after = crate::primitives::virtual_list::scroll_handle(key.clone()).offset();
+    assert_eq!(after.y, before.y);
+    assert!(browser.bounds(cx, "history-row-0").is_none());
+
+    crate::primitives::virtual_list::scroll_handle(key)
+        .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
+    browser.redraw(cx);
+    browser.click(cx, "history-link-1");
+    assert!(browser.host.calls().iter().any(|call| matches!(
+        call,
+        HostCall::Navigate { tab, input, .. } if *tab == history_tab && input == "https://page2.example/"
+    )));
+}
+
+#[gpui::test]
+fn downloads_search_query_and_scroll_position_persist_across_tab_switches(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    for i in 0..50 {
+        let (id, filename) = if i < 40 {
+            (format!("report-{i}"), format!("report-{i}.pdf"))
+        } else {
+            (format!("archive-{i}"), format!("archive-{i}.zip"))
+        };
+        browser.upsert_download(
+            cx,
+            Download {
+                id: DownloadId::new(id),
+                url: format!("https://files.example/{filename}"),
+                filename,
+                path: format!("/tmp/ardia-test-{i}"),
+                state: DownloadState::Finished,
+                failure_reason: None,
+                paused: false,
+                dangerous: None,
+                received: 100.0,
+                total: 100.0,
+                speed: 0.0,
+                mime_type: "application/pdf".into(),
+                profile: None,
+                off_the_record: None,
+                staging: None,
+                start_time: None,
+                file: None,
+                tab: None,
+                extra: Default::default(),
+            },
+        );
+    }
+    let downloads_tab = browser.new_tab(cx, "ardia://downloads");
+    browser.redraw(cx);
+    browser.click(cx, "page-search");
+    browser.typed(cx, "report");
+    browser.redraw(cx);
+    let key = format!("downloads-page:{}:{downloads_tab}", browser.window);
+    let scrolled = gpui::point(gpui::px(0.0), gpui::px(-600.0));
+    crate::primitives::virtual_list::scroll_handle(key.clone()).set_offset(scrolled);
+    browser.redraw(cx);
+    let before = crate::primitives::virtual_list::scroll_handle(key.clone()).offset();
+    assert!(before.y < gpui::px(-100.0));
+    assert!(browser.bounds(cx, "download-more-report-39").is_none());
+
+    browser.new_tab(cx, "https://other.example/");
+    browser.redraw(cx);
+    browser.redraw(cx);
+
+    browser.activate_tab(cx, &downloads_tab);
+    browser.redraw(cx);
+    let after = crate::primitives::virtual_list::scroll_handle(key.clone()).offset();
+    assert_eq!(after.y, before.y);
+    assert!(browser.bounds(cx, "download-more-report-39").is_none());
+
+    crate::primitives::virtual_list::scroll_handle(key)
+        .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "download-more-report-39").is_some());
+    assert!(browser.bounds(cx, "download-more-archive-49").is_none());
+}
+
+#[gpui::test]
+fn history_and_downloads_tab_view_state_cleans_up_on_close_and_window_move(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    browser.patch(
+        cx,
+        state::settings::SettingsPatch::new().set("autoHideTabs", true),
+    );
+    seed_pages(&browser, cx, 40, |i| {
+        if i % 2 == 0 {
+            format!("Rust Guide {i}")
+        } else {
+            format!("Other Note {i}")
+        }
+    });
+    let history_a = browser.active();
+    browser.click(cx, "page-search");
+    browser.typed(cx, "Rust");
+    browser.redraw(cx);
+    let history_key = format!("history-page:{history_a}");
+    crate::primitives::virtual_list::scroll_handle(history_key.clone())
+        .set_offset(gpui::point(gpui::px(0.0), gpui::px(-320.0)));
+    browser.redraw(cx);
+    let history_offset =
+        crate::primitives::virtual_list::scroll_handle(history_key.clone()).offset();
+    assert!(history_offset.y < gpui::px(-100.0));
+
+    let history_b = browser.new_tab(cx, "ardia://history");
+    browser.redraw(cx);
+    assert!(crate::pages::tab_search_memory::remembers_history(
+        &history_a
+    ));
+    assert!(crate::pages::tab_search_memory::remembers_history(
+        &history_b
+    ));
+
+    for i in 0..30 {
+        let (id, filename) = if i < 20 {
+            (format!("spec-{i}"), format!("spec-{i}.pdf"))
+        } else {
+            (format!("log-{i}"), format!("log-{i}.txt"))
+        };
+        browser.upsert_download(
+            cx,
+            Download {
+                id: DownloadId::new(id),
+                url: format!("https://files.example/{filename}"),
+                filename,
+                path: format!("/tmp/ardia-move-{i}"),
+                state: DownloadState::Finished,
+                failure_reason: None,
+                paused: false,
+                dangerous: None,
+                received: 100.0,
+                total: 100.0,
+                speed: 0.0,
+                mime_type: "application/pdf".into(),
+                profile: None,
+                off_the_record: None,
+                staging: None,
+                start_time: None,
+                file: None,
+                tab: None,
+                extra: Default::default(),
+            },
+        );
+    }
+    let downloads_a = browser.new_tab(cx, "ardia://downloads");
+    browser.redraw(cx);
+    browser.click(cx, "page-search");
+    browser.typed(cx, "spec");
+    browser.redraw(cx);
+    let downloads_key_a = format!("downloads-page:{}:{downloads_a}", browser.window);
+    crate::primitives::virtual_list::scroll_handle(downloads_key_a.clone())
+        .set_offset(gpui::point(gpui::px(0.0), gpui::px(-360.0)));
+    browser.redraw(cx);
+    let downloads_offset =
+        crate::primitives::virtual_list::scroll_handle(downloads_key_a.clone()).offset();
+    assert!(downloads_offset.y < gpui::px(-100.0));
+
+    let downloads_b = browser.new_tab(cx, "ardia://downloads");
+    browser.redraw(cx);
+    assert!(crate::pages::tab_search_memory::remembers_downloads(
+        &downloads_a
+    ));
+    assert!(crate::pages::tab_search_memory::remembers_downloads(
+        &downloads_b
+    ));
+
+    browser.close_tabs(cx, vec![history_b.clone(), downloads_b.clone()]);
+    browser.redraw(cx);
+    assert!(!crate::pages::tab_search_memory::remembers_history(
+        &history_b
+    ));
+    assert!(!crate::pages::tab_search_memory::remembers_downloads(
+        &downloads_b
+    ));
+    assert!(!crate::primitives::virtual_list::holds(&format!(
+        "history-page:{history_b}"
+    )));
+    assert!(!crate::primitives::virtual_list::holds(&format!(
+        "downloads-page:{}:{downloads_b}",
+        browser.window
+    )));
+
+    let second = browser
+        .host
+        .open_window(state::windows::WindowKind::Main, None)
+        .expect("a second window");
+    let shared: Arc<dyn UiHost> = browser.host.clone();
+    let second_handle = cx
+        .update(|cx| {
+            crate::open_browser_window(
+                shared,
+                crate::OpenWindowTarget {
+                    window_id: second.clone(),
+                    background: true,
+                    ..crate::OpenWindowTarget::default()
+                },
+                cx,
+            )
+        })
+        .expect("second window opens");
+    let mut second_visual = gpui::VisualTestContext::from_window(second_handle, cx);
+    second_visual.run_until_parked();
+
+    browser.act(
+        cx,
+        Action::MoveTab {
+            tab: history_a.clone(),
+            window: second.clone(),
+            index: 0,
+        },
+    );
+    browser.act(
+        cx,
+        Action::MoveTab {
+            tab: downloads_a.clone(),
+            window: second.clone(),
+            index: 1,
+        },
+    );
+    let existing_in_second = browser
+        .state()
+        .window(second.as_str())
+        .unwrap()
+        .tab_ids
+        .iter()
+        .filter(|id| **id != history_a && **id != downloads_a)
+        .cloned()
+        .collect::<Vec<_>>();
+    browser.close_tabs(cx, existing_in_second);
+    browser.act(
+        cx,
+        Action::ActivateTab {
+            tab: history_a.clone(),
+        },
+    );
+    second_visual.update(|window, _| window.refresh());
+    second_visual.run_until_parked();
+    browser.act(
+        cx,
+        Action::ActivateTab {
+            tab: downloads_a.clone(),
+        },
+    );
+    second_visual.update(|window, _| window.refresh());
+    second_visual.run_until_parked();
+
+    browser.act(
+        cx,
+        Action::MoveTab {
+            tab: history_a.clone(),
+            window: browser.window.clone(),
+            index: 0,
+        },
+    );
+    browser.act(
+        cx,
+        Action::MoveTab {
+            tab: downloads_a.clone(),
+            window: browser.window.clone(),
+            index: 1,
+        },
+    );
+    browser.act(cx, Action::ActivateTab { tab: history_a });
+    browser.redraw(cx);
+    assert_eq!(
+        crate::primitives::virtual_list::scroll_handle(history_key.clone())
+            .offset()
+            .y,
+        history_offset.y
+    );
+    crate::primitives::virtual_list::scroll_handle(history_key)
+        .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
+    browser.redraw(cx);
+    browser.click(cx, "history-link-1");
+    assert!(browser.host.calls().iter().any(|call| matches!(
+        call,
+        HostCall::Navigate { input, .. } if input == "https://page2.example/"
+    )));
+    browser.act(cx, Action::ActivateTab { tab: downloads_a });
+    browser.redraw(cx);
+    assert_eq!(
+        crate::primitives::virtual_list::scroll_handle(downloads_key_a.clone())
+            .offset()
+            .y,
+        downloads_offset.y
+    );
+    crate::primitives::virtual_list::scroll_handle(downloads_key_a)
+        .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "download-more-spec-19").is_some());
+    assert!(browser.bounds(cx, "download-more-log-29").is_none());
+    assert!(
+        cx.update(|cx| crate::window::forget::kept_for(&second, cx))
+            .into_iter()
+            .all(|(_, count)| count == 0)
+    );
+}
+
+#[gpui::test]
+fn extension_style_window_moves_preserve_history_and_downloads_search_and_scroll(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    seed_pages(&browser, cx, 40, |i| {
+        if i % 2 == 0 {
+            format!("Rust Guide {i}")
+        } else {
+            format!("Other Note {i}")
+        }
+    });
+    for i in 0..30 {
+        let (id, filename) = if i < 20 {
+            (format!("spec-{i}"), format!("spec-{i}.pdf"))
+        } else {
+            (format!("log-{i}"), format!("log-{i}.txt"))
+        };
+        browser.upsert_download(
+            cx,
+            Download {
+                id: DownloadId::new(id),
+                url: format!("https://files.example/{filename}"),
+                filename,
+                path: format!("/tmp/ardia-ext-move-{i}"),
+                state: DownloadState::Finished,
+                failure_reason: None,
+                paused: false,
+                dangerous: None,
+                received: 100.0,
+                total: 100.0,
+                speed: 0.0,
+                mime_type: "application/pdf".into(),
+                profile: None,
+                off_the_record: None,
+                staging: None,
+                start_time: None,
+                file: None,
+                tab: None,
+                extra: Default::default(),
+            },
+        );
+    }
+
+    let history_tab = browser.active();
+    browser.click(cx, "page-search");
+    browser.typed(cx, "Rust");
+    browser.redraw(cx);
+    let history_key = format!("history-page:{history_tab}");
+    crate::primitives::virtual_list::scroll_handle(history_key.clone())
+        .set_offset(gpui::point(gpui::px(0.0), gpui::px(-300.0)));
+    browser.redraw(cx);
+    let history_offset =
+        crate::primitives::virtual_list::scroll_handle(history_key.clone()).offset();
+
+    let downloads_tab = browser.new_tab(cx, "ardia://downloads");
+    browser.redraw(cx);
+    browser.click(cx, "page-search");
+    browser.typed(cx, "spec");
+    browser.redraw(cx);
+    let downloads_key_a = format!("downloads-page:{}:{downloads_tab}", browser.window);
+    crate::primitives::virtual_list::scroll_handle(downloads_key_a)
+        .set_offset(gpui::point(gpui::px(0.0), gpui::px(-340.0)));
+    browser.redraw(cx);
+    let downloads_offset = crate::primitives::virtual_list::scroll_handle(format!(
+        "downloads-page:{}:{downloads_tab}",
+        browser.window
+    ))
+    .offset();
+
+    let second = browser
+        .host
+        .open_window(state::windows::WindowKind::Main, None)
+        .expect("a second window");
+    browser
+        .host
+        .store()
+        .dispatch(Action::MoveTab {
+            tab: downloads_tab.clone(),
+            window: second.clone(),
+            index: 0,
+        })
+        .unwrap();
+    browser
+        .host
+        .store()
+        .dispatch(Action::ActivateTab {
+            tab: downloads_tab.clone(),
+        })
+        .unwrap();
+    let shared: Arc<dyn UiHost> = browser.host.clone();
+    let second_handle = cx
+        .update(|cx| {
+            crate::open_browser_window(
+                shared,
+                crate::OpenWindowTarget {
+                    window_id: second.clone(),
+                    background: true,
+                    ..crate::OpenWindowTarget::default()
+                },
+                cx,
+            )
+        })
+        .expect("second window opens");
+    let mut second_visual = gpui::VisualTestContext::from_window(second_handle, cx);
+    second_visual.run_until_parked();
+
+    let downloads_key_b = format!("downloads-page:{second}:{downloads_tab}");
+    assert_eq!(
+        crate::primitives::virtual_list::scroll_handle(downloads_key_b.clone())
+            .offset()
+            .y,
+        downloads_offset.y
+    );
+
+    let others_in_first = browser
+        .state()
+        .window(browser.window.as_str())
+        .unwrap()
+        .tab_ids
+        .iter()
+        .filter(|id| **id != history_tab)
+        .cloned()
+        .collect::<Vec<_>>();
+    browser.close_tabs(cx, others_in_first);
+    browser.redraw(cx);
+
+    browser
+        .host
+        .store()
+        .dispatch(Action::MoveTab {
+            tab: history_tab.clone(),
+            window: second,
+            index: 0,
+        })
+        .unwrap();
+    browser
+        .host
+        .store()
+        .dispatch(Action::ActivateTab {
+            tab: history_tab.clone(),
+        })
+        .unwrap();
+    assert!(browser.state().window(browser.window.as_str()).is_none());
+    cx.run_until_parked();
+    second_visual.update(|window, _| window.refresh());
+    second_visual.run_until_parked();
+
+    assert!(crate::pages::tab_search_memory::remembers_history(
+        &history_tab
+    ));
+    assert_eq!(
+        crate::primitives::virtual_list::scroll_handle(history_key)
+            .offset()
+            .y,
+        history_offset.y
+    );
+    assert!(crate::pages::tab_search_memory::remembers_downloads(
+        &downloads_tab
+    ));
+    assert_eq!(
+        crate::primitives::virtual_list::scroll_handle(downloads_key_b)
+            .offset()
+            .y,
+        downloads_offset.y
     );
 }

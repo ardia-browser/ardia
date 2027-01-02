@@ -1,0 +1,76 @@
+id: mac-screen-assumed-present
+language: rust
+severity: error
+message: "macOS can list no screen at all, so expecting one here panics and can abort Ardia while it launches"
+note: "Use screens.firstObject()? and handle a missing display. This check also covers the raw screens() helper and cannot see earlier emptiness guards."
+utils:
+  screen-source:
+    kind: call_expression
+    has:
+      field: function
+      regex: '^(.*::NSScreen::|NSScreen::)?screens$'
+  screen-list:
+    any:
+      - all:
+          - kind: identifier
+          - pattern: $LIST
+          - inside:
+              stopBy: end
+              kind: function_item
+              has:
+                stopBy: end
+                any:
+                  - kind: let_declaration
+                    all:
+                      - has:
+                          field: pattern
+                          pattern: $LIST
+                      - has:
+                          field: value
+                          matches: screen-source
+                  - kind: parameter
+                    all:
+                      - has:
+                          field: pattern
+                          pattern: $LIST
+                      - has:
+                          field: type
+                          regex: '\bNSScreen\b'
+      - matches: screen-source
+      - kind: call_expression
+        has:
+          field: function
+          kind: field_expression
+          all:
+            - has:
+                field: field
+                regex: '^iter$'
+            - has:
+                field: value
+                matches: screen-list
+  screen-lookup:
+    kind: call_expression
+    has:
+      field: function
+      any:
+        - regex: '(^|::)NSScreen::(mainScreen|deepestScreen)$'
+        - kind: field_expression
+          all:
+            - has:
+                field: field
+                regex: '^(firstObject|first|next)$'
+            - has:
+                field: value
+                matches: screen-list
+rule:
+  kind: call_expression
+  has:
+    field: function
+    kind: field_expression
+    all:
+      - has:
+          field: field
+          regex: '^(expect|unwrap)$'
+      - has:
+          field: value
+          matches: screen-lookup

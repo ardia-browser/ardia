@@ -662,6 +662,7 @@ constexpr TimeDelta Milliseconds(double ms) { return TimeDelta{ms / 1000.0, fals
 #include <vector>
 namespace base {
 class Value;
+class DictValue;
 class ListValue {
  public:
   ListValue();
@@ -670,6 +671,7 @@ class ListValue {
   ~ListValue();
   void Append(std::string v);
   void Append(Value v);
+  void Append(DictValue v);
   size_t size() const;
   const Value& operator[](size_t i) const;
   std::vector<Value> items_;
@@ -732,6 +734,7 @@ inline ListValue& ListValue::operator=(ListValue&&) = default;
 inline ListValue::~ListValue() = default;
 inline void ListValue::Append(std::string v) { items_.push_back(Value(std::move(v))); }
 inline void ListValue::Append(Value v) { items_.push_back(std::move(v)); }
+inline void ListValue::Append(DictValue v) { Append(Value(std::move(v))); }
 inline size_t ListValue::size() const { return items_.size(); }
 inline const Value& ListValue::operator[](size_t i) const { return items_[i]; }
 inline DictValue& DictValue::Set(std::string_view key, Value value) { entries_[std::string(key)] = std::move(value); return *this; }
@@ -1121,6 +1124,14 @@ inline void CallDevTools(content::WebContents*, const std::string&, base::DictVa
 }
 #endif
 ''',
+    'chrome/browser/ardia/ac_auto_pip.h': r'''
+#pragma once
+namespace content { class WebContents; }
+namespace ardia {
+inline content::WebContents* pip_request = nullptr;
+inline void NotePictureInPictureRequest(content::WebContents* tab) { pip_request = tab; }
+}
+''',
     'chrome/browser/ardia/ac_page_commands.h': r'''
 #ifndef AC_PAGE_COMMANDS_H_
 #define AC_PAGE_COMMANDS_H_
@@ -1155,7 +1166,7 @@ inline bool ExecuteChromeCommand(Browser*, int command_id) {
 #include "base/values.h"
 namespace content { class WebContents; }
 namespace ardia {
-inline base::ListValue NavigationEntriesFor(content::WebContents*, bool) { return base::ListValue(); }
+base::ListValue NavigationEntriesFor(content::WebContents*, bool);
 inline base::DictValue SecurityInfoFor(content::WebContents*) { return base::DictValue(); }
 }
 #endif
@@ -1395,11 +1406,18 @@ inline base::SingleThreadTaskRunner* GetUIThreadTaskRunner(BrowserThreadTraits) 
     'content/public/browser/navigation_entry.h': r'''
 #ifndef CONTENT_PUBLIC_BROWSER_NAVIGATION_ENTRY_H_
 #define CONTENT_PUBLIC_BROWSER_NAVIGATION_ENTRY_H_
+#include <string>
 #include "url/gurl.h"
 namespace content {
 struct NavigationEntry {
-  explicit NavigationEntry(GURL u = {}) : url(std::move(u)) {}
+  explicit NavigationEntry(GURL u = {}, int id = 0) : url(std::move(u)), id(id) {}
+  const GURL& GetURL() const { return url; }
+  const GURL& GetVirtualURL() const { return url; }
+  std::u16string GetTitle() const { return u"Same title"; }
+  std::u16string GetTitleForDisplay() const { return GetTitle(); }
+  int GetUniqueID() const { return id; }
   GURL url;
+  int id;
 };
 }
 #endif
@@ -1417,6 +1435,11 @@ enum class RestoreType { kRestored };
 enum class ReloadType { NORMAL, BYPASSING_CACHE };
 class NavigationController {
  public:
+  std::vector<NavigationEntry> entries;
+  int GetCurrentEntryIndex() const { return 0; }
+  int GetLastCommittedEntryIndex() const { return 0; }
+  int GetEntryCount() const { return static_cast<int>(entries.size()); }
+  NavigationEntry* GetEntryAtIndex(int i) { return &entries.at(i); }
   struct LoadURLParams {
     explicit LoadURLParams(GURL u) : url(std::move(u)) {}
     GURL url;
@@ -1588,6 +1611,7 @@ namespace content { enum class Visibility { HIDDEN, VISIBLE }; }
 #include "content/public/browser/visibility.h"
 class Profile;
 namespace content {
+class RenderWidgetHostView;
 class WebContentsObserver;
 class WebContents {
  public:
@@ -1609,6 +1633,8 @@ class WebContents {
   NavigationController& GetController() { return controller_; }
   RenderFrameHost* GetPrimaryMainFrame() { return &main_frame_; }
   RenderFrameHost* GetFocusedFrame() { return focused_frame_; }
+  RenderWidgetHostView* GetRenderWidgetHostView() const { return view; }
+  RenderWidgetHostView* view = nullptr;
   Visibility GetVisibility() const { return visibility_; }
   bool WasDiscarded() const { return discarded_; }
   bool IsFullscreen() const { return false; }
@@ -1630,7 +1656,8 @@ class WebContents {
   void Stop() {}
   void SetAudioMuted(bool muted) { audio_muted_ = muted; }
   bool IsAudioMuted() const { return audio_muted_; }
-  void Focus() {}
+  void Focus() { ++focus_calls_; }
+  int focus_calls_ = 0;
   void SetPageFrozen(bool) {}
   std::unique_ptr<WebContents> Clone() {
     if (!allow_clone_) return nullptr;
@@ -2402,9 +2429,11 @@ TEST_MAIN = r'''
 #include "base/base64.h"
 #include "base/functional/bind.h"
 #include "base/pickle.h"
+#include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/ardia/ac_container_partitions.h"
+#include "chrome/browser/ardia/ac_auto_pip.h"
 #include "chrome/browser/ardia/ac_page_commands.h"
 #include "chrome/browser/devtools/devtools_window.h"
 #include "chrome/browser/browser_process.h"
@@ -2450,6 +2479,14 @@ WebContents::~WebContents() {
     o->ClearWebContents();
   }
 }
+}
+
+namespace ardia::desktop {
+std::string answered_app_link;
+void ResolveDesktopExternalApp(const std::string& id, bool open, bool remember) {
+  answered_app_link = id + (open ? " open" : " closed") + (remember ? " always" : "");
+}
+base::ListValue DesktopExternalLaunchesForTest() { return {}; }
 }
 
 namespace {
@@ -2669,6 +2706,12 @@ void TestTabOps() {
   }
   assert(GetTabAudioMutedReason(tab1) == TabMutedReason::kNone);
 
+  assert(CallDesktopExtensionView(tab0, "focus", true).FindBool("ok") == true);
+  assert(tab0->focus_calls_ == 1);
+  assert(CallDesktopExtensionView(tab0, "focus", false).FindBool("ok") == true);
+  assert(*CallDesktopExtensionView(tab0, "loadUrl", true).FindString("error") == "unsupported");
+  assert(tab0->focus_calls_ == 1);
+
   {
     DevToolsWindow active, background;
     DevToolsWindow::windows = {{tab0, &active}, {tab1, &background}};
@@ -2824,6 +2867,15 @@ void TestEngineOpsAndInstallPrompt() {
     assert(HostContentSettingsMapFactory::GetForProfile(&later_profile)->settings_[ContentSettingsType::AUTO_PICTURE_IN_PICTURE] == CONTENT_SETTING_ALLOW);
   }
 
+  {
+    base::DictValue answer;
+    answer.Set("requestId", "x7");
+    answer.Set("open", true);
+    answer.Set("remember", true);
+    auto taken = DispatchDesktopEngineOp("resolveExternalApp", answer, hooks);
+    assert(taken && taken->GetDict().FindBool("ok") == true);
+    assert(ardia::desktop::answered_app_link == "x7 open always");
+  }
   {
     base::DictValue args;
     args.Set("pauses", true);
@@ -3251,8 +3303,11 @@ void TestEnterPipAndMediaCommands() {
     auto enter = [&](bool opened = false) {
       base::Value answer;
       DesktopTabCallReply done = base::BindOnce([&](base::Value v) { answer = std::move(v); });
+      ardia::pip_request = nullptr;
       assert(DispatchDesktopTabOp(&tab, "enterPip", base::DictValue(), done, hooks));
       assert(answer.GetDict().FindBool("opened") == opened);
+      const bool dispatched = !opened && *answer.GetDict().FindString("route") != "none";
+      assert(ardia::pip_request == (dispatched ? &tab : nullptr));
       return *answer.GetDict().FindString("route");
     };
     auto* manager = PictureInPictureWindowManager::GetInstance();
@@ -3417,6 +3472,32 @@ base::Value RunTabCall(content::WebContents* contents, std::string_view method, 
   return reply_val;
 }
 
+void TestNavigationEntryIds() {
+  Profile profile("/profiles/Default", false);
+  content::WebContents tab(&profile, 70);
+  const GURL url("https://example.test/");
+  auto& history = tab.GetController().entries;
+  history.emplace_back(url, 41);
+  history.emplace_back(url, 83);
+  auto check = [&](int second_id) {
+    for (bool display : {false, true}) {
+      DesktopTabCallHooks hooks;
+      hooks.navigation_entries_display_urls = display;
+      const auto reply = RunTabCall(&tab, "navigationEntries", {}, hooks);
+      const auto* entries = reply.GetDict().FindList("entries");
+      assert(entries && entries->size() == 2);
+      assert((*entries)[0].GetDict().FindInt("id") == 41);
+      assert((*entries)[1].GetDict().FindInt("id") == second_id);
+      assert((*entries)[1].GetDict().FindInt("index").has_value() == display);
+      assert((*entries)[1].GetDict().FindBool("committed").has_value() == !display);
+    }
+  };
+  check(83);
+  check(83);
+  history[1] = content::NavigationEntry(url, 97);
+  check(97);
+}
+
 void TestDiscardAndUnloadShareOneOutcome() {
   Profile profile("/profiles/Default", false);
   DesktopTabCallHooks hooks;
@@ -3493,6 +3574,7 @@ void TestSharedEngineOpsServeEveryDesktopHost() {
 int main() {
   TestWindowOps();
   TestTabOps();
+  TestNavigationEntryIds();
   TestDiscardAndUnloadShareOneOutcome();
   TestNativeViewReplyShape();
   TestSharedEngineOpsServeEveryDesktopHost();
@@ -3526,13 +3608,21 @@ class BrowserWindowInterface {
 #pragma once
 #include "base/values.h"
 class BrowserWindowInterface;
+class Profile;
 namespace ardia::desktop {
 class DesktopExtensionWindowsDelegate {
  public:
+  Profile* work = nullptr;
+  std::optional<std::string> DesktopNameOf(Profile* profile) const {
+    if (profile != work) return std::nullopt;
+    return "Work";
+  }
   BrowserWindowInterface* owned = nullptr;
   int parent = 0;
   bool HostsBrowser(BrowserWindowInterface* browser) { return owned == browser; }
   int ParentOfBrowser(BrowserWindowInterface*) { return parent; }
+  std::string shown;
+  std::string KeyShownIn(const BrowserWindowInterface*) const { return shown; }
   std::vector<base::DictValue> events;
   void EmitToApp(std::string_view, base::DictValue event) { events.push_back(std::move(event)); }
 };
@@ -3543,6 +3633,8 @@ class DesktopExtensionWindowsDelegate {
 namespace content {
 class RenderWidgetHostView {
  public:
+  bool focused = false;
+  bool HasFocus() const { return focused; }
   bool popup = false;
   bool IsHTMLFormPopup() const { return popup; }
 };
@@ -4183,9 +4275,11 @@ OBSERVER_TEST_MAIN = r'''
 #include "ardia/desktop/ac_desktop_host_core.h"
 #include "ardia/desktop/ac_desktop_extension_windows.h"
 #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "content/public/browser/render_widget_host_view.h"
 
+bool (*g_ardia_linux_off_the_record_navigation)(content::WebContents*, const GURL&) = nullptr;
 bool (*g_ardia_linux_present_companion)(BrowserWindowInterface*, bool) = nullptr;
 bool (*g_ardia_linux_target_url)(content::WebContents*, const GURL&) = nullptr;
 bool (*g_ardia_linux_renderer_unresponsive)(content::WebContents*, content::RenderWidgetHost*,
@@ -4234,6 +4328,32 @@ media_session::mojom::MediaSessionInfoPtr MakeInfo(
   return info;
 }
 
+void TestPrivateLinks(DesktopExtensionWindowsDelegate& host, content::WebContents* page,
+                      std::vector<base::DictValue>& sent) {
+  auto& open = g_ardia_linux_off_the_record_navigation;
+  assert(open && !open(nullptr, GURL("https://example.org/")));
+  for (const char* other : {"", "javascript:alert(1)", "chrome://settings/", "chrome-extension://id/page.html"}) {
+    assert(!open(page, GURL(other)));
+  }
+  assert(!open(page, GURL("https://example.org/" + std::string(32 * 1024, 'a'))));
+  assert(open(page, GURL("https://example.org/")));
+  assert(sent.size() == 1 && *sent[0].FindString("name") == "openWindow");
+  const auto* data = sent[0].FindDict("data");
+  assert(*data->FindString("url") == "https://example.org/");
+  assert(*data->FindString("disposition") == "incognito" && data->FindBool("userGesture") == true);
+  sent.clear();
+  Profile work("/profiles/Work"), private_work("/profiles/Work", true, &work);
+  content::WebContents popup(&private_work);
+  assert(!open(&popup, GURL("https://example.org/")));
+  host.work = &work;
+  assert(open(&popup, GURL("file:///tmp/a.html")));
+  assert(host.events.size() == 1 && *host.events[0].FindString("event") == "openPrivateLink");
+  assert(*host.events[0].FindString("profile") == "Work");
+  assert(*host.events[0].FindString("url") == "file:///tmp/a.html");
+  host.events.clear();
+  host.work = nullptr;
+}
+
 void TestHostHooks() {
   DesktopExtensionWindowsDelegate host;
   BrowserWindowInterface browser, other;
@@ -4263,20 +4383,30 @@ void TestHostHooks() {
     sent.push_back(std::move(data));
   });
   auto* tab = DesktopTabObserver::Attach(page, "tab", delegate);
+  TestPrivateLinks(host, page, sent);
+  enum class View { Missing, Blurred, Focused };
   for (bool attached : {false, true}) {
     host.parent = attached;
     for (bool pip : {false, true}) {
       PictureInPictureWindowManager::GetInstance()->active_ = pip ? page : nullptr;
-      for (bool activate : {false, true}) {
-        assert(present(&browser, activate) == activate);
-        if (activate && attached) {
-          assert(host.events.size() == 1);
-          auto& event = host.events[0];
-          assert(*event.FindString("event") == "activation" && *event.FindString("key") == "tab");
-          assert(*event.FindString("reason") == (pip ? "pictureInPicture" : "page"));
-          host.events.clear();
+      for (const char* shown : {"", "other", "tab"}) {
+        host.shown = shown;
+        for (View focus : {View::Missing, View::Blurred, View::Focused}) {
+          page->view = focus == View::Missing ? nullptr : &view;
+          view.focused = focus == View::Focused;
+          for (bool activate : {false, true}) {
+            assert(present(&browser, activate) == activate);
+            const bool already_active = host.shown == "tab" && focus == View::Focused;
+            if (activate && attached && !already_active) {
+              assert(host.events.size() == 1);
+              auto& event = host.events[0];
+              assert(*event.FindString("event") == "activation" && *event.FindString("key") == "tab");
+              assert(*event.FindString("reason") == (pip ? "pictureInPicture" : "page"));
+              host.events.clear();
+            }
+            assert(host.events.empty());
+          }
         }
-        assert(host.events.empty());
       }
     }
   }
@@ -4327,7 +4457,7 @@ void TestHostHooks() {
   assert(!hover(page, link) && !hang(page, &first, restart));
   assert(present(&browser, true) && host.events.empty());
   UninstallDesktopHostHooks();
-  assert(!hover && !present && !hang && !recover);
+  assert(!hover && !present && !hang && !recover && !g_ardia_linux_off_the_record_navigation);
   browser.model.tabs_.clear();
   assert(!first.observer && !second.observer);
 }
@@ -4558,6 +4688,9 @@ void TestDesktopTabObserverMediaSession() {
   assert(sent.size() == 12);
 
   obs->WasDiscarded();
+  assert(obs->media_session_active() && sent.size() == 12);
+  wc->discarded_ = true;
+  obs->WasDiscarded();
   assert(!obs->media_session_active());
   assert(sent.size() == 14);
   assert(sent[12].topic == "bridge" && *sent[12].payload.FindString("json") == "null");
@@ -4786,6 +4919,9 @@ void TestMainFrameStartWhileLoadingUpdatesVisibleUrl() {
   assert(sent[0].payload.FindDict("data")->FindBool("isLoading") == true);
 
   sent.clear();
+  observer->WasDiscarded();
+  assert(sent.empty());
+
   content::NavigationHandle second;
   second.url_ = GURL("https://second.ardia.test/");
   wc->main_frame_.url_ = second.url_;
@@ -4897,7 +5033,10 @@ class SharedDesktopOpsTests(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(content)
             main_cc = pathlib.Path(scratch, 'main.cc')
-            main_cc.write_text(TEST_MAIN)
+            source = (ROOT.parent / 'chromium/src/chrome/browser/ardia/ac_tab_info_shared.cc').read_text()
+            start = source.index('base::ListValue NavigationEntriesFor(content::WebContents* contents,')
+            end = source.index('\n}', start) + 2
+            main_cc.write_text(TEST_MAIN + '\nnamespace ardia {\n' + source[start:end] + '\n}\n')
             binary = pathlib.Path(scratch, 'shared_ops_test')
             sanitizers = _sanitizer_flags(compiler, scratch)
             built = subprocess.run(

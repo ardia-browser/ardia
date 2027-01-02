@@ -784,3 +784,160 @@ fn sidebar_address_field_keeps_url_clickable_on_left_and_reveals_capped_actions_
         "moving back onto the URL text collapses trailing buttons"
     );
 }
+
+#[gpui::test]
+fn revealed_copy_and_site_controls_sit_right_of_the_pinned_extensions(cx: &mut TestAppContext) {
+    let browser = Browser::open_with(cx, |host| host.set_extensions(vec![pinned("fixture")]));
+    setting(&browser, cx, "addressBar", "sidebar");
+    browser.new_tab(cx, "https://example.com/");
+    browser.redraw(cx);
+    point_at(&browser, cx, "side-address-actions");
+    let extensions = browser.drawn(cx, "sidebar-field-extensions");
+    let copy = browser.drawn(cx, "field-copy");
+    let site = browser.drawn(cx, "field-site-trailing");
+    assert!(copy.left() >= extensions.right());
+    assert!(site.left() >= copy.right());
+
+    setting(&browser, cx, "addressBarButtons", "always");
+    browser.redraw(cx);
+    let extensions = browser.drawn(cx, "sidebar-field-extensions");
+    let copy = browser.drawn(cx, "field-copy");
+    assert!(
+        extensions.left() >= copy.right(),
+        "Always show keeps its own order"
+    );
+}
+
+fn revealed_field_with_two_extensions(cx: &mut TestAppContext) -> Browser {
+    let pins = ["a", "b"].into_iter().enumerate();
+    let pins = pins.map(|(index, id)| ExtensionItem {
+        pinned_index: Some(index as u32),
+        ..pinned(id)
+    });
+    let browser = Browser::open_with(cx, |host| host.set_extensions(pins.collect()));
+    setting(&browser, cx, "addressBar", "sidebar");
+    browser.patch(
+        cx,
+        state::settings::SettingsPatch::new().set("sidebarWidth", 300.0),
+    );
+    browser.new_tab(cx, "https://example.com/");
+    browser.redraw(cx);
+    point_at(&browser, cx, "side-address-actions");
+    browser
+}
+
+fn drag_held(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+    from: gpui::Point<gpui::Pixels>,
+    to: gpui::Point<gpui::Pixels>,
+) {
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_down(from, gpui::MouseButton::Left, Modifiers::none());
+    for step in 1..=8 {
+        let t = step as f32 / 8.0;
+        let at = gpui::point(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
+        visual.simulate_mouse_move(at, Some(gpui::MouseButton::Left), Modifiers::none());
+    }
+    visual.run_until_parked();
+    browser.redraw(cx);
+}
+
+#[gpui::test]
+fn the_revealed_buttons_follow_the_pointer_when_an_extension_drag_ends(cx: &mut TestAppContext) {
+    let browser = revealed_field_with_two_extensions(cx);
+    let from = browser.drawn(cx, "toolbar-action:b").center();
+    let page = gpui::point(from.x + gpui::px(300.0), from.y + gpui::px(200.0));
+    for (target, stays) in [
+        ("toolbar-action:a", true),
+        ("field-copy", true),
+        ("field-site-trailing", true),
+        ("side-address-text", false),
+    ] {
+        for button in [gpui::MouseButton::Left, gpui::MouseButton::Right] {
+            point_at(&browser, cx, "side-address-actions");
+            let to = browser.drawn(cx, target).center();
+            drag_held(&browser, cx, from, to);
+            assert!(browser.bounds(cx, "field-site-trailing").is_some());
+            let mut visual = browser.visual(cx);
+            visual.simulate_mouse_up(to, button, Modifiers::none());
+            visual.run_until_parked();
+            browser.redraw(cx);
+            assert_eq!(
+                browser.bounds(cx, "field-site-trailing").is_some(),
+                stays,
+                "released {button:?} over {target}"
+            );
+            let mut visual = browser.visual(cx);
+            visual.simulate_mouse_up(to, gpui::MouseButton::Left, Modifiers::none());
+            visual.simulate_mouse_move(page, None, Modifiers::none());
+            visual.run_until_parked();
+            browser.redraw(cx);
+            assert!(
+                browser.bounds(cx, "field-site-trailing").is_none(),
+                "the buttons go once the pointer leaves {target}"
+            );
+        }
+    }
+}
+
+#[gpui::test]
+fn a_pointer_gone_before_the_next_frame_leaves_no_buttons_behind(cx: &mut TestAppContext) {
+    let browser = revealed_field_with_two_extensions(cx);
+    let from = browser.drawn(cx, "toolbar-action:b").center();
+    let to = browser.drawn(cx, "toolbar-action:a").center();
+    let page = gpui::point(from.x + gpui::px(300.0), from.y + gpui::px(200.0));
+    drag_held(&browser, cx, from, to);
+    browser.visual(cx).update(|window, cx| {
+        window.dispatch_event(
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                position: to,
+                button: gpui::MouseButton::Left,
+                click_count: 1,
+                ..Default::default()
+            }),
+            cx,
+        );
+        window.dispatch_event(
+            gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                position: page,
+                ..Default::default()
+            }),
+            cx,
+        );
+    });
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "field-site-trailing").is_none());
+}
+
+#[gpui::test]
+fn an_extension_dragged_in_the_revealed_sidebar_field_drops_where_it_was_aimed(
+    cx: &mut TestAppContext,
+) {
+    let sharing = sharing_on("sidebar-field-extension-drag");
+    let browser = revealed_field_with_two_extensions(cx);
+    let row = browser.drawn(cx, "sidebar-field-extensions");
+    let from = browser.drawn(cx, "toolbar-action:b").center();
+    let to = browser.drawn(cx, "toolbar-action:a").center();
+    let _ = sharing.taken();
+    drag_held(&browser, cx, from, to);
+    assert_eq!(browser.drawn(cx, "sidebar-field-extensions"), row);
+    assert!(browser.bounds(cx, "field-site-trailing").is_some());
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_up(to, gpui::MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(sharing.take_one("toolbar_extension_moves"), 1);
+
+    point_at(&browser, cx, "side-address-actions");
+    let page = gpui::point(from.x + gpui::px(300.0), from.y + gpui::px(200.0));
+    drag_held(&browser, cx, from, page);
+    assert!(browser.bounds(cx, "field-site-trailing").is_some());
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_up(page, gpui::MouseButton::Right, Modifiers::none());
+    visual.run_until_parked();
+    browser.redraw(cx);
+    assert!(
+        browser.bounds(cx, "field-site-trailing").is_none(),
+        "a drag that ends with another button lets go of the buttons"
+    );
+}

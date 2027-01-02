@@ -26,6 +26,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "chrome/app/chrome_command_ids.h"
+#include "chrome/browser/ardia/ac_auto_pip.h"
 #include "chrome/browser/ardia/ac_devtools_call_shared.h"
 #include "chrome/browser/ardia/ac_engine.h"
 #include "chrome/browser/ardia/ac_page_commands.h"
@@ -572,6 +573,18 @@ bool DispatchDesktopTabCall(content::WebContents* contents,
   return false;
 }
 
+base::DictValue CallDesktopExtensionView(content::WebContents* contents,
+                                         std::string_view method,
+                                         bool may_focus) {
+  if (method != "focus") {
+    return ErrorDict("unsupported");
+  }
+  if (may_focus) {
+    contents->Focus();
+  }
+  return OkDict();
+}
+
 bool DispatchDesktopTabOp(content::WebContents* contents,
                           std::string_view op,
                           const base::DictValue& args,
@@ -682,13 +695,16 @@ bool DispatchDesktopTabOp(content::WebContents* contents,
       result.Set("opened", false);
       if (session &&
           content::ArdiaMainFrameHandlesEnterPictureInPicture(contents)) {
+        NotePictureInPictureRequest(contents);
         session->EnterPictureInPicture();
         result.Set("route", "session");
       } else if (RequestPlayerPictureInPicture(contents)) {
+        NotePictureInPictureRequest(contents);
         result.Set("route", "element");
       } else {
         const auto info = session ? session->GetMediaSessionInfoSync() : nullptr;
         if (SessionIsActive(info) && SessionHasVideo(*info)) {
+          NotePictureInPictureRequest(contents);
           session->EnterPictureInPicture();
           result.Set("route", "session");
         } else {

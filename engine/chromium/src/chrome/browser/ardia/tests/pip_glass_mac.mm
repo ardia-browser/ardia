@@ -4,8 +4,10 @@
 #import <objc/message.h>
 #import <objc/runtime.h>
 
+#include <cmath>
 #include <cstdio>
 
+#include "chrome/browser/ardia/pip/ac_pip_glass_controls_mac.h"
 #include "chrome/browser/ardia/pip/ac_pip_glass_mac.h"
 
 @interface PipTestWindow : NSWindow
@@ -113,6 +115,100 @@ NSWindow* MakeWindow() {
                                               defer:NO];
 }
 
+bool HasWhiteGlyph(NSBitmapImageRep* pixels, NSRect button, CGFloat scale) {
+  const CGFloat x = NSMidX(button) * scale;
+  const CGFloat y = pixels.pixelsHigh - NSMidY(button) * scale;
+  const CGFloat inset = NSWidth(button) * scale / 4;
+  for (NSInteger row = y - inset; row < y + inset; ++row) {
+    for (NSInteger col = x - inset; col < x + inset; ++col) {
+      NSColor* color = [[pixels colorAtX:col y:row]
+          colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+      if (color.alphaComponent > 0.8 && color.redComponent > 0.8 &&
+          color.greenComponent > 0.8 && color.blueComponent > 0.8) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+void CheckButtons(NSWindow* pip, ardia_pip_glass::Material material,
+                  BOOL contrast, NSUInteger expected) {
+  NSView* root = pip.contentView;
+  NSMutableArray<ArdiaPipGlassControl*>* buttons = [NSMutableArray array];
+  for (NSView* view in Overlay(pip).subviews) {
+    if ([view isKindOfClass:ArdiaPipGlassControl.class]) {
+      ArdiaPipGlassControl* button = (ArdiaPipGlassControl*)view;
+      [button useMaterial:material contrast:contrast];
+      if (!button.hidden) {
+        [buttons addObject:button];
+      }
+    }
+  }
+  [root layoutSubtreeIfNeeded];
+  NSBitmapImageRep* pixels =
+      [root bitmapImageRepForCachingDisplayInRect:root.bounds];
+  [root cacheDisplayInRect:root.bounds toBitmapImageRep:pixels];
+  const CGFloat scale = pip.backingScaleFactor;
+  Expect(buttons.count == expected,
+         "the resize exercises every visible PiP button");
+  for (ArdiaPipGlassControl* button in buttons) {
+    const NSRect circle = [button convertRect:button.bounds toView:root];
+    NSView* background = [button valueForKey:@"material"];
+    Expect(material == ardia_pip_glass::Material::kGlass
+               ? [background isKindOfClass:NSClassFromString(@"NSGlassEffectView")]
+               : [background isKindOfClass:NSVisualEffectView.class],
+           "the button uses the requested material");
+    for (NSString* key in
+         @[@"material", @"face", @"wash", @"hairline", @"glyph"]) {
+      NSView* part = [button valueForKey:key];
+      const NSRect frame = [part convertRect:part.bounds toView:root];
+      const CGFloat raise = [key isEqualToString:@"glyph"]
+                                ? [[button valueForKey:@"glyphRaise"] doubleValue]
+                                : 0;
+      if (NSIsEmptyRect(frame) ||
+          std::abs(NSMidX(frame) - NSMidX(circle)) > 1 / scale ||
+          std::abs(NSMidY(frame) - NSMidY(circle) - raise) > 1 / scale) {
+        NSLog(@"%@ %@ outside PiP button %@", key, NSStringFromRect(frame),
+              NSStringFromRect(circle));
+        ++failures;
+      }
+    }
+    Expect(HasWhiteGlyph(pixels, circle, scale),
+           "each PiP button contains white symbol pixels");
+  }
+}
+
+void CheckMaterialChanges() {
+  using ardia_pip_glass::Material;
+  NSWindow* pip = MakeWindow();
+  pip.backgroundColor = NSColor.blackColor;
+  auto glass = ArdiaPipGlass::Create(gfx::NativeWindow{pip});
+  ArdiaPipGlassState state;
+  state.duration = 900;
+  state.shown = true;
+  state.show_details = true;
+  state.animate = false;
+  state.playback = ArdiaPipGlassState::Playback::kPlaying;
+  const struct {
+    NSSize size;
+    NSUInteger visible;
+  } cases[] = {{{437, 245}, 5}, {{480, 205}, 5}, {{700, 132}, 5},
+               {{120, 220}, 3}, {{874, 490}, 5}};
+  for (const auto& [size, visible] : cases) {
+    [pip setContentSize:size];
+    state.width = size.width;
+    state.height = size.height;
+    glass->Update(state);
+    for (BOOL contrast : {NO, YES}) {
+      if (@available(macOS 26.0, *)) {
+        CheckButtons(pip, Material::kGlass, contrast, visible);
+      }
+      CheckButtons(pip, Material::kVibrancy, contrast, visible);
+    }
+  }
+}
+
 int main() {
   @autoreleasepool {
     [NSApplication sharedApplication];
@@ -194,6 +290,7 @@ int main() {
     Expect(Marked(pip, @"hovered") == 0, "hidden controls are not hovered");
     glass.reset();
     Expect(!HasActiveAppearance(pip), "closing the overlay hands the window back to AppKit");
+    CheckMaterialChanges();
   }
   if (failures == 0) {
     std::printf("pip glass mac passed\n");

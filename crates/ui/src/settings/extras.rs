@@ -64,6 +64,15 @@ pub struct RemovalNote {
     pub removed: bool,
     pub title: String,
     pub reason: String,
+    pub secrets: String,
+}
+
+impl RemovalNote {
+    pub(crate) fn text(&self) -> String {
+        let parts = [self.reason.as_str(), self.secrets.as_str()];
+        let said: Vec<&str> = parts.into_iter().filter(|part| !part.is_empty()).collect();
+        said.join(" ")
+    }
 }
 
 pub struct Extras {
@@ -72,9 +81,12 @@ pub struct Extras {
     pub setup_result: Option<Result<Vec<String>, &'static str>>,
     pub how_to_add: bool,
     pub official_failures: HashMap<String, String>,
+    official_secret_warnings: HashMap<String, String>,
     pub relinking: HashMap<String, u64>,
     pub relinks: u64,
     pub removal_notes: HashMap<String, RemovalNote>,
+    pub clearing: HashMap<String, u64>,
+    pub clearings: u64,
     pub official_busy: Vec<String>,
     pub removing: Vec<String>,
     pub copied: Option<(String, Instant)>,
@@ -112,9 +124,12 @@ impl Extras {
             setup_result: None,
             how_to_add: false,
             official_failures: HashMap::new(),
+            official_secret_warnings: HashMap::new(),
             relinking: HashMap::new(),
             relinks: 0,
             removal_notes: HashMap::new(),
+            clearing: HashMap::new(),
+            clearings: 0,
             official_busy: Vec::new(),
             removing: Vec::new(),
             copied: None,
@@ -679,6 +694,15 @@ pub(crate) fn official_shown(
         .get(name)
         .map(String::as_str)
         .or(detail.is_some_and(|d| d.unsaved).then_some(UNSAVED));
+    let combined;
+    let failure = match (failure, view.extras.official_secret_warnings.get(name)) {
+        (Some(reason), Some(warning)) => {
+            combined = format!("{reason} {warning}");
+            Some(combined.as_str())
+        }
+        (None, Some(warning)) => Some(warning.as_str()),
+        (reason, None) => reason,
+    };
     official_view(
         plugin,
         programs,
@@ -833,7 +857,9 @@ fn removed_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
         .extras
         .removal_notes
         .iter()
-        .filter(|(name, note)| note.removed && view.host.plugin_detail(name).is_none())
+        .filter(|(name, note)| {
+            note.removed && (!note.secrets.is_empty() || view.host.plugin_detail(name).is_none())
+        })
         .collect();
     notes.sort_by(|a, b| a.0.cmp(b.0));
     notes
@@ -844,7 +870,7 @@ fn removed_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
                 id.clone(),
                 row(id, &p)
                     .title(format!("{} was removed", note.title))
-                    .description(note.reason.clone()),
+                    .description(note.text()),
             )
         })
         .collect()
@@ -964,7 +990,7 @@ pub fn plugin_page(view: &SettingsWindowView, name: &str) -> AnyElement {
     {
         blocks.push(tagged(
             "plugin-removal-note".into(),
-            intro(&p, &note.reason),
+            intro(&p, &note.text()),
         ));
     }
     let mut top: Vec<AnyElement> = Vec::new();
@@ -1131,7 +1157,8 @@ pub fn plugin_page(view: &SettingsWindowView, name: &str) -> AnyElement {
     let remove_line = if detail.official {
         "Removes its download and its commands on your PATH. Its data stays.".to_owned()
     } else {
-        "Removes it and the access you gave it. Its data stays.".to_owned()
+        "Removes it, the access you gave it and its saved secrets, such as sign-ins. Its other data stays."
+            .to_owned()
     };
     blocks.push(
         div()
@@ -1802,7 +1829,7 @@ fn install_official(
                         &name,
                     );
                     view.extras.official_failures.remove(&name);
-                    view.extras.removal_notes.remove(&name);
+                    view.extras.clear_removal_reason(&name);
                 }
                 Err(reason) if !reason.is_empty() && reason != "Cancelled" => {
                     crate::onboarding::plugins_step::note_official_plugin(

@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -10,8 +10,8 @@ use state::sync_engine::scope::{ApplyRecords, ScopeState};
 use state::{BrowserState, ProfileId};
 
 use super::{
-    PIN_GROUP, PIN_NEST_GROUP, PIN_NEST_TAB, PIN_ROW, PIN_TAB, choice_still_out, choices,
-    place_choice_key,
+    PIN_GROUP, PIN_HOME, PIN_NEST_GROUP, PIN_NEST_TAB, PIN_ROW, PIN_TAB, choice_still_out, choices,
+    place_choice_key, synced_home,
 };
 use crate::adapters::CycleContext;
 
@@ -35,6 +35,38 @@ pub fn pair_up<L, R>(
     pairs
 }
 
+pub fn pair_most<L, R>(
+    locals: &[L],
+    remotes: &[R],
+    same: impl Fn(&L, &R) -> bool,
+) -> Vec<(usize, usize)> {
+    let mut owner: Vec<Option<usize>> = vec![None; locals.len()];
+    for newcomer in 0..remotes.len() {
+        let mut asked_by: Vec<Option<usize>> = vec![None; locals.len()];
+        let mut asking = VecDeque::from([newcomer]);
+        let mut free = None;
+        while let (None, Some(r)) = (free, asking.pop_front()) {
+            for (l, local) in locals.iter().enumerate() {
+                if asked_by[l].is_some() || !same(local, &remotes[r]) {
+                    continue;
+                }
+                asked_by[l] = Some(r);
+                let Some(held_by) = owner[l] else {
+                    free = Some(l);
+                    break;
+                };
+                asking.push_back(held_by);
+            }
+        }
+        while let Some(l) = free {
+            free = owner.iter().position(|held_by| *held_by == asked_by[l]);
+            owner[l] = asked_by[l];
+        }
+    }
+    let pairs = owner.into_iter().enumerate();
+    pairs.filter_map(|(l, r)| Some((l, r?))).collect()
+}
+
 struct LocalPin {
     key: String,
     home: String,
@@ -44,6 +76,7 @@ struct LocalPin {
 
 struct RemotePin<'a> {
     key: &'a str,
+    home: Option<String>,
     url: &'a str,
     group: Option<&'a str>,
 }
@@ -75,7 +108,7 @@ fn claim_keys(
             claimed = true;
         }
     }
-    let pins = claim_pins(s, profile, visible, &unsynced);
+    let pins = claim_pins(s, profile, visible, records);
     rename_tabs(s, profile, &pins);
     claimed || !pins.is_empty()
 }
@@ -93,6 +126,58 @@ pub fn claim_in_host(cx: &CycleContext, profile: &ProfileId, records: &ApplyReco
 }
 
 pub fn claim_unsynced<'v>(
+    s: &mut BrowserState,
+    profile: &ProfileId,
+    visible: &'v IndexMap<String, Value>,
+    records: &ApplyRecords,
+) -> Cow<'v, IndexMap<String, Value>> {
+    let mut view = joining_view(s, profile, visible, records);
+    if !s
+        .tabs
+        .values()
+        .any(|t| t.profile_id == *profile && super::homes::is_local_file(t.pin_home()))
+    {
+        return view;
+    }
+    let base = |key: &str| records.base(key);
+    let local = super::extract::pinned_values(s, profile, &base, &HashMap::new(), records.now);
+    let files = super::extract::LocalFilePins::of(&local);
+    if files.tabs.is_empty() {
+        return view;
+    }
+    let merged = view.to_mut();
+    merged.retain(|k, _| !files.tabs.contains(k));
+    for (k, v) in local {
+        if files.tabs.contains(&k) || (files.groups.contains(&k) && !records.known(&k)) {
+            merged.insert(k, v);
+        }
+    }
+    for page in files
+        .tabs
+        .iter()
+        .filter_map(|k| k.strip_prefix(PIN_NEST_TAB))
+    {
+        update_root(merged, page);
+    }
+    view
+}
+
+fn update_root(view: &mut IndexMap<String, Value>, page: &str) {
+    let inner = view.get(&format!("{PIN_NEST_TAB}{page}"));
+    let Some(folder) = inner.and_then(|inner| text(inner, "g")) else {
+        return;
+    };
+    if !records_of(folder).iter().any(|key| view.contains_key(key)) {
+        return;
+    }
+    let root = root_in(view, folder);
+    let placed = view.get_mut(&format!("{PIN_TAB}{page}"));
+    if let Some(placed) = placed.and_then(Value::as_object_mut) {
+        placed.insert("g".into(), Value::String(root));
+    }
+}
+
+fn joining_view<'v>(
     s: &mut BrowserState,
     profile: &ProfileId,
     visible: &'v IndexMap<String, Value>,
@@ -119,14 +204,7 @@ pub fn claim_unsynced<'v>(
     let mut view = view.into_owned();
     view.extend(kept);
     for page in pages {
-        let inner = view.get(&format!("{PIN_NEST_TAB}{page}"));
-        let root = inner
-            .and_then(|inner| text(inner, "g"))
-            .map(|folder| root_in(&view, folder));
-        let placed = view.get_mut(&format!("{PIN_TAB}{page}"));
-        if let Some((placed, root)) = placed.and_then(Value::as_object_mut).zip(root) {
-            placed.insert("g".into(), Value::String(root));
-        }
+        update_root(&mut view, &page);
     }
     Cow::Owned(view)
 }
@@ -381,7 +459,7 @@ fn claim_pins(
     s: &BrowserState,
     profile: &ProfileId,
     visible: &IndexMap<String, Value>,
-    unsynced: &dyn Fn(&str, &str) -> bool,
+    records: &ApplyRecords,
 ) -> HashMap<String, String> {
     let mut member_of: HashMap<&str, (usize, String)> = HashMap::new();
     for g in s
@@ -398,22 +476,28 @@ fn claim_pins(
     }
     let mine = || s.tabs.values().filter(|t| t.profile_id == *profile);
     let held: HashSet<&str> = mine().map(|t| t.pin_key()).collect();
-    let remotes: Vec<RemotePin> = visible
+    let mut remotes: Vec<RemotePin> = visible
         .iter()
         .filter_map(|(k, v)| {
             let key = k.strip_prefix(PIN_TAB)?;
             let url = text(v, "u").filter(|u| !u.is_empty())?;
             let nested = visible.get(&format!("{PIN_NEST_TAB}{key}"));
+            let group = nested.and_then(|n| text(n, "g")).or_else(|| text(v, "g"));
             (!held.contains(key)).then(|| RemotePin {
                 key,
+                home: group.and_then(|_| {
+                    let saved = records.record(&format!("{PIN_HOME}{key}"))?;
+                    synced_home(Some(&saved.v))
+                }),
                 url,
-                group: nested.and_then(|n| text(n, "g")).or_else(|| text(v, "g")),
+                group,
             })
         })
         .collect();
+    remotes.sort_by_key(|remote| remote.home.is_none());
     let mut locals: Vec<LocalPin> = mine()
         .filter(|t| t.pin.is_some() || member_of.contains_key(t.id.as_str()))
-        .filter(|t| unsynced(PIN_TAB, t.pin_key()))
+        .filter(|t| unsynced(records, PIN_TAB, t.pin_key()))
         .map(|t| LocalPin {
             key: t.pin_key().to_owned(),
             home: t.pin_home().to_owned(),
@@ -424,16 +508,17 @@ fn claim_pins(
     locals.sort_by(|a, b| a.key.cmp(&b.key));
     locals.dedup_by(|a, b| a.key == b.key);
     let same = |local: &LocalPin, remote: &RemotePin| {
-        let pages: &[&String] = match local.group {
-            None => &[&local.home],
-            Some(_) => &[&local.home, &local.url],
-        };
-        local.group.as_deref() == remote.group
-            && pages
-                .iter()
-                .any(|u| !u.is_empty() && same_address(u, remote.url))
+        if local.group.as_deref() != remote.group {
+            return false;
+        }
+        if let Some(home) = &remote.home {
+            return same_address(&local.home, home);
+        }
+        let matches = |url: &str| !url.is_empty() && same_address(url, remote.url);
+        let page_counts = local.group.is_some() && !super::homes::is_local_file(&local.home);
+        matches(&local.home) || (page_counts && matches(&local.url))
     };
-    pair_up(&locals, &remotes, same)
+    pair_most(&locals, &remotes, same)
         .into_iter()
         .map(|(l, r)| (locals[l].key.clone(), remotes[r].key.to_owned()))
         .collect()

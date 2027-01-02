@@ -102,4 +102,15 @@ class DeckTransitionTest {
         assertFalse(controller.isActive)
         assertFalse(controller.isHandling("t1"))
     }
+
+    @Test
+    fun deckVisitsStaySteadyWhileExitingAndAdvanceOnReentry() {
+        val visits = DeckVisits()
+        assertEquals(1, visits.current(leaving = false))
+        assertEquals(1, visits.current(leaving = false))
+        assertEquals(1, visits.current(leaving = true))
+        assertEquals(1, visits.current(leaving = true))
+        assertEquals(2, visits.current(leaving = false))
+        assertEquals(2, visits.current(leaving = false))
+    }
 }

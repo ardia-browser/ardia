@@ -46,7 +46,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import com.ardia.android.browse.Browser
-import com.ardia.android.browse.parseTone
+import com.ardia.android.browse.PageTones
+import com.ardia.android.browse.tones
 import com.ardia.browser.Page
 import com.ardia.mobile.BarGestureKind
 import com.ardia.mobile.PagerConfig
@@ -496,7 +497,7 @@ fun TabSwipeCard(
     }
     val title = tab.title.ifBlank { shownHost(tab.url).ifBlank { "Untitled Tab" } }
     val liveState = browser.pageOf(tab.id)?.state?.collectAsState()?.value
-    val tone = (liveState?.themeColor ?: liveState?.backgroundColor ?: parseTone(tab.themeColor))?.let { Color(it) }
+    val tone = (liveState?.tones() ?: PageTones()).orStored(tab.themeColor)?.let { Color(it) }
     Box(modifier.fillMaxSize()) {
         if (edgeShadowSide != 0) {
             val colors = if (edgeShadowSide > 0) {

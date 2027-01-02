@@ -55,9 +55,11 @@ function pyIntText(text: string): number {
   return Number(trimmed);
 }
 
+const REACT_WORDS: ReadonlyMap<string | undefined, number> = new Map([["tree", 1], ["inspect", 2], ["renders", 2], ["suspense", 1]]);
+
 async function cmdReact(ctx: Ctx, argv: string[]): Promise<Result> {
   const [options, args] = parse(argv, { "--only-dynamic": "bool" });
-  need(args, 1, "react tree | inspect <id> | renders start|stop | suspense [--only-dynamic]");
+  need(args, 1, "react tree | inspect <id> | renders start|stop | suspense [--only-dynamic]", REACT_WORDS.get(args[0]));
   const action = args[0];
   if (action === "tree") {
     const rows = ((await reactCall(ctx, "window.__ardiaReact.tree()")) as Row[] | null) ?? [];

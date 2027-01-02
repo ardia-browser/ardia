@@ -403,6 +403,7 @@ impl BrowserWindowView {
         crate::sidebar::tab_strip::forget_window(&window_id);
         crate::sidebar::strip_drag::note_window_visibility(&window_id, window.is_visible());
         let (applied_revision, state) = host.store().current();
+        crate::pages::tab_search_memory::sync_windows(&state);
         crate::scale::sync(&state, cx);
         crate::look::note_window_glass(window);
         let look = Look::new(&state, window_id.as_str(), window.appearance());
@@ -1353,6 +1354,8 @@ impl BrowserWindowView {
         self.commit_refocus_after_menu.clear();
         self.commit_refocus_in_flight.clear();
         self.menu_overlay_active = false;
+        let (_, current) = self.host.store().current();
+        crate::pages::tab_search_memory::sync_windows(&current);
         crate::window::forget::forget_window(&self.window_id, cx);
         crate::window::viewports::forget(self.gpui_window);
         field_load::forget(self.gpui_window);

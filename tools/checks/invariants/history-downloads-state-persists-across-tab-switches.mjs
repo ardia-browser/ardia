@@ -43,6 +43,14 @@ test("history and downloads pages persist search query and scroll position acros
   const syncAt = applyStore.indexOf("crate::pages::tab_search_memory::sync_windows(&self.state)");
   const releaseAt = applyStore.indexOf("self.release(cx);");
   assert.ok(syncAt >= 0 && releaseAt > syncAt);
+
+  const windowNew = functionBody(browserWindow, "new") ?? "";
+  assert.match(windowNew, /\bcrate::pages::tab_search_memory::sync_windows\s*\(\s*&state\s*\)/);
+
+  const windowRelease = functionBody(browserWindow, "release") ?? "";
+  const releaseSyncAt = windowRelease.indexOf("crate::pages::tab_search_memory::sync_windows(");
+  const releaseForgetAt = windowRelease.indexOf("crate::window::forget::forget_window(");
+  assert.ok(releaseSyncAt >= 0 && releaseForgetAt > releaseSyncAt);
 });
 
 test("the history/downloads persistence check rejects forgetting virtual_list on init", () => {

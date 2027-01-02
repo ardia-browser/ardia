@@ -12,6 +12,7 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
 #include "chrome/browser/devtools/devtools_toggle_action.h"
+#include "chrome/browser/devtools/devtools_ui_bindings.h"
 #include "chrome/browser/devtools/devtools_window.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_commands.h"
@@ -34,6 +35,7 @@
 #include "components/web_modal/web_contents_modal_dialog_manager.h"
 #include "components/zoom/page_zoom.h"
 #include "components/zoom/zoom_controller.h"
+#include "content/public/browser/devtools_manager_delegate.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/render_frame_host.h"
@@ -213,14 +215,46 @@ bool ExecuteChromeCommand(BrowserWindowInterface* browser, int command_id) {
   return browser && chrome::ExecuteCommand(browser, command_id);
 }
 
+static void ShowDevToolsPanelIn(base::WeakPtr<content::WebContents> contents,
+                                const std::string& panel) {
+  DevToolsWindow* window =
+      contents ? DevToolsWindow::GetInstanceForInspectedWebContents(
+                     contents.get())
+               : nullptr;
+  if (DevToolsUIBindings* bindings =
+          window ? DevToolsUIBindings::ForWebContents(
+                       window->GetDevToolsWebContents())
+                 : nullptr) {
+    bindings->CallClientMethod("DevToolsAPI", "showPanel", base::Value(panel));
+  }
+}
+
+static void ShowDevToolsPanel(content::WebContents* contents,
+                              std::string_view panel) {
+  if (DevToolsWindow* window =
+          DevToolsWindow::GetInstanceForInspectedWebContents(contents)) {
+    window->SetLoadCompletedCallback(base::BindOnce(
+        &ShowDevToolsPanelIn, contents->GetWeakPtr(), std::string(panel)));
+    DevToolsWindow::OpenDevToolsWindow(contents, DevToolsToggleAction::Show(),
+                                       DevToolsOpenedByAction::kUnknown);
+    return;
+  }
+  DevToolsWindow::OpenDevToolsWindow(
+      contents, nullptr, DevToolsOpenedByAction::kUnknown,
+      content::DevToolsManagerDelegate::DevToolsOptions(std::string(panel)));
+}
+
 void ShowDevTools(content::WebContents* contents, std::string_view panel) {
   if (!contents) {
     return;
   }
-  const int command_id = panel == "console"   ? IDC_DEV_TOOLS_CONSOLE
-                        : panel == "inspect" ? IDC_DEV_TOOLS_INSPECT
-                        : panel == "toggle"  ? IDC_DEV_TOOLS_TOGGLE
-                                              : 0;
+  if (panel == "console" || panel == "network") {
+    ShowDevToolsPanel(contents, panel);
+    return;
+  }
+  const int command_id = panel == "inspect"  ? IDC_DEV_TOOLS_INSPECT
+                         : panel == "toggle" ? IDC_DEV_TOOLS_TOGGLE
+                                             : 0;
   if (command_id && ExecuteChromeCommand(contents, command_id)) {
     return;
   }

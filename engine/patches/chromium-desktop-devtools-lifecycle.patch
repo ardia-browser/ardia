@@ -52,3 +52,30 @@
  void DevToolsWindow::CloseWindow() {
    if (is_docked_) {
      Close(DevToolsClosedByAction::kCloseButton);
+--- a/chrome/browser/devtools/devtools_ui_bindings.h
++++ b/chrome/browser/devtools/devtools_ui_bindings.h
+@@ -127,6 +127,9 @@
+   };
+ 
+   static DevToolsUIBindings* ForWebContents(content::WebContents* web_contents);
++  static inline void (*ardia_user_metrics_action)(
++      content::WebContents* inspected,
++      const std::string& name) = nullptr;
+ 
+   static GURL SanitizeFrontendURL(const GURL& url);
+   static bool IsValidFrontendURL(const GURL& url);
+--- a/chrome/browser/devtools/devtools_ui_bindings.cc
++++ b/chrome/browser/devtools/devtools_ui_bindings.cc
+@@ -2512,6 +2512,12 @@
+   // Use RecordComputedAction instead of RecordAction as the name comes from
+   // DevTools frontend javascript and so will always have the same call site.
+   base::RecordComputedAction(name);
++  if (ardia_user_metrics_action) {
++    if (content::WebContents* inspected =
++            delegate_->GetInspectedWebContents()) {
++      ardia_user_metrics_action(inspected, name);
++    }
++  }
+ }
+ 
+ void DevToolsUIBindings::RecordNewBadgeUsage(const std::string& feature_name) {
